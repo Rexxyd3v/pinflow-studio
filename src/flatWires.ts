@@ -1,0 +1,155 @@
+import { Vector3 } from 'three';
+import { boundsOf,byId,isBoard,kindOf,socketPoint,worldPoint,type Layout,type Point,type Wire } from './bench.ts';
+
+type Surface={x:number;z:number;w:number;d:number;top:number;cost:number};
+type XY=Pick<Point,'x'|'z'>;
+const distance=(a:XY,b:XY)=>Math.hypot(b.x-a.x,b.z-a.z);
+const cell=(x:number,z:number)=>Math.round(x)*2048+Math.round(z);
+
+// Height and routing cost are independent. A breadboard supports a jumper,
+// whereas a lens, screen or actuator should be avoided even if it can be crossed.
+function terrain(layout:Layout) {
+  const surfaces:Surface[]=[];
+  for(const [key,p] of Object.entries(layout.parts)) {
+    if(p.hidden) continue;
+    const kind=kindOf(key);
+    const [w,d]=boundsOf(key,p.turn);
+    const add=(w:number,d:number,top:number,cost:number)=>surfaces.push({x:p.x,z:p.z,w,d,top,cost});
+    if(isBoard(key)) add(w,d,8.15,0);
+    else if(kind==='uno') {
+      add(w,d,12.5,2.5);
+      add(w-4,d-6,16,5);
+    } else if(kind==='servo') {
+      const centre=worldPoint(p,{x:0,z:-3});
+      surfaces.push({...centre,w:(p.turn??0)%2?11:18,d:(p.turn??0)%2?18:11,top:38,cost:15});
+    }
+    else if(kind==='lcd') add(w,d,17,18);
+    else if(kind==='sonar') {
+      const centre=worldPoint(p,{x:0,z:6});
+      surfaces.push({...centre,w:(p.turn??0)%2?8:23,d:(p.turn??0)%2?23:8,top:32,cost:16});
+    }
+    else {
+      if(!p.holes) add(w,d,kind==='button'?2.6:7,.6);
+      if(kind==='resistor') add((p.turn??0)%2?1.3:4,(p.turn??0)%2?4:1.3,13,5);
+      else if(kind==='button') add(3.2,3.2,p.holes?15:9,12);
+      else add(3,3,21,15);
+    }
+  }
+  return surfaces;
+}
+
+// Rounded rectangular routes, with a short diagonal fan-out for parallel pins.
+function candidates(a:XY,b:XY) {
+  const paths:XY[][]=[[a,b]];
+  const dx=Math.abs(b.x-a.x),dz=Math.abs(b.z-a.z);
+  if(dx>2 && dz>2) paths.push([a,{x:a.x,z:b.z},b],[a,{x:b.x,z:a.z},b]);
+  for(const axis of ['x','z'] as const) {
+    const other=axis==='x'?'z':'x';
+    if(Math.abs(a[other]-b[other])<2) continue;
+    const lo=Math.min(a[axis],b[axis]),hi=Math.max(a[axis],b[axis]);
+    const lanes=[lo-5,hi+5,lo-10,hi+10,lo-17,hi+17];
+    if(hi-lo>6) lanes.push((hi+lo)/2,lo+3,hi-3);
+    for(const lane of lanes) paths.push([a,{x:a.x,z:a.z,[axis]:lane},{x:b.x,z:b.z,[axis]:lane},b]);
+  }
+  return paths;
+}
+
+export function flatRouter(layout:Layout) {
+  const blocks=terrain(layout);
+  const pins=layout.wires.flatMap(w=>[w.a,w.b]).flatMap(id=>{
+    const s=byId.get(id);
+    if(!s) return [];
+    return [{id,...socketPoint(layout.parts[s.part],s)}];
+  });
+  const occupied=new Map<number,number>();
+  function route(wire:Wire,start:Vector3,end:Vector3) {
+    const plugs=pins.filter(p=>p.id!==wire.a && p.id!==wire.b);
+    const manual=wire.bends?.length;
+    let path:XY[]=[start,...wire.bends??[],end];
+    let best=Infinity;
+    if(!manual) for(const trial of candidates(start,end)) {
+      let cost=(trial.length-2)*4;
+      for(let i=1;i<trial.length && cost<best;i++) {
+        const a=trial[i-1],b=trial[i];
+        const length=distance(a,b),steps=Math.ceil(length/2);
+        cost+=length;
+        for(let j=1;j<steps && cost<best;j++) {
+          const x=a.x+(b.x-a.x)*j/steps,z=a.z+(b.z-a.z)*j/steps;
+          for(const s of blocks) if(s.cost && Math.abs(x-s.x)<s.w+1.4 && Math.abs(z-s.z)<s.d+1.4) cost+=s.cost;
+          for(const p of plugs) if((p.x-x)**2+(p.z-z)**2<5) cost+=12;
+          if(occupied.has(cell(x,z))) cost+=8;
+        }
+      }
+      if(cost<best) {best=cost;path=trial;}
+    }
+    const points:Vector3[]=[start.clone()];
+    const knots:number[]=[];
+    const append=(x:number,z:number)=>{
+      let y=.85;
+      for(const s of blocks) if(Math.abs(x-s.x)<s.w+1.3 && Math.abs(z-s.z)<s.d+1.3)
+        y=Math.max(y,s.top+.95);
+      for(const p of plugs) if((p.x-x)**2+(p.z-z)**2<5) y=Math.max(y,p.y+14.6);
+      y=Math.max(y,(occupied.get(cell(x,z))??-2)+1.8);
+      points.push(new Vector3(x,y,z));
+    };
+    const lineTo=(to:XY)=>{
+      const a=points.at(-1)!;
+      const steps=Math.ceil(distance(a,to)/1.1);
+      for(let j=1;j<=steps;j++) append(a.x+(to.x-a.x)*j/steps,a.z+(to.z-a.z)*j/steps);
+    };
+    for(let i=1;i<path.length-1;i++) {
+      const p=path[i],a=path[i-1],b=path[i+1];
+      const radius=Math.min(manual?1.7:4,distance(a,p)*.35,distance(b,p)*.35);
+      const inset=(q:XY)=>{const t=radius/(distance(q,p)||1);return {x:p.x+(q.x-p.x)*t,z:p.z+(q.z-p.z)*t};};
+      const left=inset(a),right=inset(b);
+      lineTo(left);
+      for(let j=1;j<=6;j++) {
+        const t=j/6,u=1-t;
+        append(u*u*left.x+2*t*u*p.x+t*t*right.x,u*u*left.z+2*t*u*p.z+t*t*right.z);
+        if(j===3 && manual) knots.push(points.length-1);
+      }
+    }
+    lineTo(end);
+    if(points.length===1) points.push(end.clone());
+    points[points.length-1]=end.clone();
+    // Leave the full-size housings vertically, then roll over each shoulder.
+    // Side-facing headers already extend horizontally beyond their modules.
+    for(const [id,tip] of [[wire.a,start],[wire.b,end]] as const) {
+      const socket=byId.get(id);
+      if(!socket || ['lcd','sonar'].includes(kindOf(socket.part))) continue;
+      const first=tip===start;
+      const neck=tip.clone();
+      neck.y+=1.55;
+      if(first) {
+        points.splice(1,0,neck);
+        knots.forEach((k,i)=>knots[i]=k+1);
+      } else points.splice(points.length-1,0,neck);
+      for(let i=1;i<points.length-1;i++) {
+        const p=points[i],d=distance(p,tip);
+        if(d>0 && d<5) p.y=Math.max(p.y,tip.y+1.55+Math.sqrt(d*(5-d)));
+      }
+    }
+    // Ramp up before an edge and back down to the surface after a crossing.
+    for(const step of [1,-1]) {
+      for(let i=step===1?1:points.length-2;i>0 && i<points.length-1;i+=step) {
+        const p=points[i],prev=points[i-step];
+        p.y=Math.max(p.y,prev.y-1.45*distance(p,prev));
+      }
+    }
+    // Soften the shoulders of the ramps without dipping into a board or wire.
+    const minimum=points.map(p=>p.y);
+    for(let pass=0;pass<6;pass++) {
+      const previous=points.map(p=>p.y);
+      for(let i=1;i<points.length-1;i++)
+        points[i].y=Math.max(minimum[i],(previous[i-1]+2*previous[i]+previous[i+1])/4);
+    }
+    for(const p of points) {
+      for(let x=-1;x<=1;x++) for(let z=-1;z<=1;z++) {
+        const key=cell(p.x+x,p.z+z);
+        occupied.set(key,Math.max(occupied.get(key)??0,p.y));
+      }
+    }
+    return {points,knots};
+  }
+  return route;
+}

@@ -1,0 +1,97 @@
+import {useCallback, useEffect, useRef, useState } from 'react';
+import { desktop, message } from './desktop.ts';
+import type { BoardId } from './boards.ts';
+
+import {emptyDigitalWiring,type DigitalWiring} from './digital.ts';
+import type {LcdBus,LcdFrames} from './lcd.ts';
+
+export type Sample = { ms: number; outputs: number; driven:number;servoPulseUs?:Record<number,number>;pwm?:Record<number,number>;lcd?:LcdFrames;listening?:boolean;queued?:number };
+export type Simulation = ReturnType<typeof useSimulation>;
+
+export function useSimulation(board: BoardId, code: string, firmware: () => Promise<string | null | undefined>) {
+  const [samples, setSamples] = useState<Sample[]>([]);
+  const [serialOutput,setSerialOutput]=useState('');
+  function sendSerial(command:string) {
+    if(worker.current && samples.at(-1)?.listening) worker.current.postMessage({command});
+  }
+  const [starting, setStarting] = useState(false);
+  const [error, setError] = useState('');
+  const worker = useRef<Worker | null>(null);
+  const bus=useRef<LcdBus>({});
+  const setBus=useCallback((next:LcdBus)=>{
+    if(JSON.stringify(bus.current)===JSON.stringify(next)) return;
+    bus.current=next;
+    worker.current?.postMessage({bus:next});
+  },[]);
+  const wiring=useRef(emptyDigitalWiring);
+  const setWiring=useCallback((next:DigitalWiring)=>{
+    if(JSON.stringify(wiring.current)===JSON.stringify(next)) return;
+    wiring.current=next;
+    worker.current?.postMessage({wiring:next});
+  },[]);
+  const request = useRef(0);
+  const running = samples.length > 0;
+
+  function stop() {
+    request.current++;
+    worker.current?.terminate();
+    worker.current = null;
+    setSamples([]);
+    setStarting(false);
+    setError('');
+  }
+
+  // A run belongs to exactly one compiled sketch. Editing blocks invalidates it.
+  useEffect(() => {
+    stop();
+    return () => {
+      request.current++;
+      worker.current?.terminate();
+    };
+  }, [board, code]);
+
+  async function start() {
+    if (starting || running || !desktop || board !== 'uno' || !code) return;
+    const token = ++request.current;
+    setStarting(true);
+    setError('');
+    try {
+      const hex = await firmware();
+      if (token !== request.current) return;
+      if (!hex) throw new Error('Check Build output before starting the simulation.');
+      const cpu = new Worker(new URL('./uno.worker.ts', import.meta.url), { type: 'module' });
+      worker.current = cpu;
+      setSerialOutput('');
+      cpu.onmessage = (event:MessageEvent<Sample & {text:string}>) => {
+        if (request.current !== token) return;
+        const {text,...data}=event.data;
+        if(text) setSerialOutput(old=>(old+text).slice(-80000));
+        setStarting(false);
+        setSamples(old => {
+          const cutoff = old.findIndex(point => point.ms >= data.ms - 8500);
+          return [...old.slice(Math.max(0, cutoff - 1)), data];
+        });
+      };
+      cpu.onerror = () => {
+        if (request.current !== token) return;
+        stop();
+        setError('Could not simulate this firmware. Try the Blink example.');
+      };
+      cpu.postMessage({hex,bus:bus.current,wiring:wiring.current});
+    } catch (failure) {
+      if (token !== request.current) return;
+      stop();
+      setError(message(failure));
+    }
+  }
+
+  const unavailable = board !== 'uno' ? 'Simulation requires Arduino Uno R3.'
+    : !desktop ? 'Open the Windows app to simulate.' : !code ? 'Fix the block errors first.' : '';
+  return { start, stop,setBus,setWiring, starting, running, error, samples, latest: samples.at(-1), unavailable,
+    serialOutput,sendSerial,clearSerial:()=>setSerialOutput('') };
+}
+
+export function elapsed(ms: number) {
+  const pad = (value: number) => String(Math.floor(value)).padStart(2, '0');
+  return pad(ms / 60000) + ':' + pad(ms / 1000 % 60) + '.' + pad(ms / 10 % 100);
+}

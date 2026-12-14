@@ -1,0 +1,69 @@
+.lab {
+  width: min(1120px, calc(100vw - 24px));
+  height: min(780px, calc(100vh - 24px));
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  background: #fff;
+  color: inherit;
+}
+
+.lab[open] { display: flex; flex-direction: column; }
+.lab::backdrop { background: #17243880; }
+
+.lab-bar, .lab-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  padding: 9px 12px;
+  background: #fff;
+}
+
+.lab-bar { justify-content: space-between; }
+.lab-bar:first-child { border-bottom: 1px solid var(--border); }
+.lab-bar:last-child { border-top: 1px solid var(--border); }
+.lab-bar button { flex-shrink: 0; }
+.lab-body { display: grid; grid-template-columns: 152px minmax(0, 1fr); flex: 1; min-height: 0; }
+.lab-body nav {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  overflow: auto;
+  padding: 8px;
+  background: #f3f6fa;
+  border-right: 1px solid var(--border);
+}
+
+.lab-body nav button { display: flex; flex-direction: column; align-items: center; gap: 4px; padding: 4px 4px 6px; }
+.lab-body nav button[aria-pressed="true"] { border-color: var(--accent); background: #eaf2ff; }
+.lab-body nav img { width: 100%; height: 58px; object-fit: contain; }
+.lab-view { display: flex; flex-direction: column; min-height: 0; }
+.lab-tools > div:first-child { margin-right: auto; }
+.lab-signal { color: var(--muted); min-width: 65px; text-align: center; font: 600 12px Consolas, monospace; }
+.lab-signal[data-lit="true"] { color: #a23c12; }
+.lab-stage { position: relative; flex: 1; min-height: 0; background: radial-gradient(ellipse, #fff 12%, #e8eef5 100%); }
+.lab-stage canvas, .lab-still { position: absolute; width: 100%; height: 100%; inset: 0; }
+.lab-stage canvas { touch-action: none; cursor: grab; }
+.lab-stage canvas:active { cursor: grabbing; }
+.lab-still { object-fit: contain; pointer-events: none; }
+.lab-stage-actions {
+  position: absolute;
+  inset: auto 8px 8px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  pointer-events: none;
+}
+.lab-stage-actions span { color: var(--muted); background: #fffd; font-size: 12px; padding: 4px 6px; border-radius: 4px; }
+.lab-stage-actions button { pointer-events: auto; }
+
+@media (max-width: 620px) {
+  .lab-body { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
+  .lab-body nav { flex-direction: row; border-right: 0; border-bottom: 1px solid var(--border); }
+  .lab-body nav button { min-width: 100px; }
+  .lab-body nav img { height: 38px; }
+}

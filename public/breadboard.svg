@@ -1,0 +1,8 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 94">
+<defs><pattern id="holes" width="5" height="5" patternUnits="userSpaceOnUse"><rect width="3" height="3" rx=".4" fill="#545b65"/></pattern></defs>
+<g transform="translate(1 14) rotate(-9 60 35) skewX(8)">
+<rect x="6" y="3" width="99" height="69" rx="4" fill="#aab1b7"/>
+<rect x="6" width="99" height="69" rx="4" fill="#eee" stroke="#ccc"/>
+<path fill="url(#holes)" d="M15 5h85v25H15zM15 40h85v25H15z"/>
+<path stroke="#c6c8c9" stroke-width="4" d="M6 34h99"/>
+</g></svg>

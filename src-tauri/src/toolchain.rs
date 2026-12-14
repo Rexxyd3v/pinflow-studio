@@ -1,0 +1,409 @@
+use crate::hardware::{verify_port, Hardware};
+use serde::{Deserialize, Serialize};
+use std::{
+    env,
+    ffi::OsStr,
+    fs,
+    io::{BufRead, BufReader, Read},
+    path::{Path, PathBuf},
+    process::{Command, ExitStatus, Stdio},
+    sync::atomic::{AtomicU32, Ordering},
+    thread,
+};
+use tauri::{ipc::Channel, AppHandle, Manager};
+use tempfile::TempDir;
+
+const ESP32_INDEX: &str = "https://espressif.github.io/arduino-esp32/package_esp32_index.json";
+const INSTALL_CLI: &str =
+    "Arduino CLI was not found. Install Arduino CLI or set PINFLOW_ARDUINO_CLI to its full executable path and restart PinFlow.";
+static BUILD_ID: AtomicU32 = AtomicU32::new(1);
+
+#[derive(Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Board {
+    Uno,
+    Esp32,
+}
+
+impl Board {
+    fn fqbn(self) -> &'static str {
+        match self {
+            Self::Uno => "arduino:avr:uno",
+            Self::Esp32 => "esp32:esp32:esp32",
+        }
+    }
+
+    fn core(self) -> &'static str {
+        match self {
+            Self::Uno => "arduino:avr",
+            Self::Esp32 => "esp32:esp32",
+        }
+    }
+
+    fn artifact(self) -> &'static str {
+        match self {
+            Self::Uno => "PinFlowSketch.ino.hex",
+            Self::Esp32 => "PinFlowSketch.ino.bin",
+        }
+    }
+
+    fn install(self) -> String {
+        match self {
+            Self::Uno => "arduino-cli core update-index\narduino-cli core install arduino:avr".into(),
+            Self::Esp32 => format!(
+                "arduino-cli core update-index --additional-urls {ESP32_INDEX}\narduino-cli core install esp32:esp32 --additional-urls {ESP32_INDEX}"
+            ),
+        }
+    }
+}
+
+pub struct Build {
+    id: u32,
+    folder: TempDir,
+    board: Board,
+    cli: PathBuf,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BuildResult {
+    id: u32,
+    firmware: String,
+    artifacts: Vec<String>,
+    uno_hex: Option<String>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ToolchainStatus {
+    executable: String,
+    version: String,
+    uno: Option<String>,
+    esp32: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct CoreList {
+    platforms: Option<Vec<Core>>,
+}
+
+#[derive(Deserialize)]
+struct Core {
+    id: String,
+    installed_version: Option<String>,
+}
+
+fn arduino_cli() -> Result<PathBuf, String> {
+    if let Some(configured) = env::var_os("PINFLOW_ARDUINO_CLI") {
+        let path = PathBuf::from(configured);
+        if path.is_absolute() && path.is_file()
+            && (!cfg!(windows) || path.extension().is_some_and(|ext| ext.eq_ignore_ascii_case("exe")))
+        {
+            return Ok(path);
+        }
+        return Err("PINFLOW_ARDUINO_CLI must point to an existing, absolute Arduino CLI executable.".into());
+    }
+    let binary = if cfg!(windows) { "arduino-cli.exe" } else { "arduino-cli" };
+    if let Some(path) = env::var_os("PATH")
+        .into_iter()
+        .flat_map(|path| env::split_paths(&path).collect::<Vec<_>>())
+        .filter(|directory| directory.is_absolute())
+        .map(|directory| directory.join(binary))
+        .find(|file| file.is_file())
+    {
+        return Ok(path);
+    }
+    if cfg!(windows) {
+        let program_files = [env::var_os("ProgramFiles"), env::var_os("ProgramFiles(x86)")]
+            .into_iter().flatten().map(PathBuf::from);
+        let user_programs = env::var_os("LOCALAPPDATA")
+            .map(|path| PathBuf::from(path).join("Programs"));
+        if let Some(path) = program_files.chain(user_programs)
+            .map(|folder| folder.join("Arduino IDE/resources/app/lib/backend/resources/arduino-cli.exe"))
+            .find(|file| file.is_file())
+        {
+            return Ok(path);
+        }
+    }
+    Err(INSTALL_CLI.into())
+}
+
+fn command(cli: &Path) -> Command {
+    let mut command = Command::new(cli);
+    command.stdin(Stdio::null());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+    }
+    command
+}
+
+fn checked_output(cli: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
+    let output = command(cli).args(args).output()
+        .map_err(|error| format!("Could not start Arduino CLI. {error}"))?;
+    if !output.status.success() {
+        return Err(format!("Arduino CLI {} failed ({}). {}{}",
+            args.join(" "), output.status,
+            String::from_utf8_lossy(&output.stderr), String::from_utf8_lossy(&output.stdout)));
+    }
+    Ok(output.stdout)
+}
+
+fn cores(cli: &Path) -> Result<Vec<Core>, String> {
+    let data = checked_output(cli, &["core", "list", "--json"])?;
+    let value: CoreList = serde_json::from_slice(&data)
+        .map_err(|error| format!("Could not read the Arduino CLI core list. {error}"))?;
+    Ok(value.platforms.unwrap_or_default())
+}
+
+fn installed(cores: &[Core], board: Board) -> Option<String> {
+    cores.iter().find(|core| core.id == board.core())
+        .and_then(|core| core.installed_version.as_ref())
+        .filter(|version| !version.is_empty())
+        .cloned()
+}
+
+#[tauri::command]
+pub async fn toolchain_status() -> Result<ToolchainStatus, String> {
+    tauri::async_runtime::spawn_blocking(|| {
+        let cli = arduino_cli()?;
+        let version = checked_output(&cli, &["version"])?;
+        let cores = cores(&cli)?;
+        Ok(ToolchainStatus {
+            executable: cli.to_string_lossy().into_owned(),
+            version: String::from_utf8_lossy(&version).trim().into(),
+            uno: installed(&cores, Board::Uno),
+            esp32: installed(&cores, Board::Esp32),
+        })
+    }).await.map_err(|error| error.to_string())?
+}
+
+fn stream(reader: impl Read + Send + 'static, output: Channel<String>) -> thread::JoinHandle<()> {
+    thread::spawn(move || {
+        let mut buffered = BufReader::new(reader);
+        let mut line = Vec::new();
+        while let Ok(amount) = buffered.read_until(b'\n', &mut line) {
+            if amount == 0 {
+                break;
+            }
+            let _ = output.send(String::from_utf8_lossy(&line).into_owned());
+            line.clear();
+        }
+    })
+}
+
+fn run(cli: &Path, args: &[&OsStr], output: &Channel<String>) -> Result<ExitStatus, String> {
+    let mut child = command(cli)
+        .args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|error| format!("Could not start Arduino CLI. {error}"))?;
+    let stdout = stream(child.stdout.take().expect("piped stdout"), output.clone());
+    let stderr = stream(child.stderr.take().expect("piped stderr"), output.clone());
+    let result = child.wait();
+    let _ = stdout.join();
+    let _ = stderr.join();
+    result.map_err(|error| format!("Could not wait for Arduino CLI. {error}"))
+}
+
+#[tauri::command]
+pub async fn compile_sketch(
+    app: AppHandle,
+    board: Board,
+    source: String,
+    output: Channel<String>,
+) -> Result<BuildResult, String> {
+    if source.is_empty() || source.len() > 2 * 1024 * 1024 {
+        return Err("Generate a valid sketch of at most 2 MB first.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Hardware>();
+        let _operation = state.start()?;
+        state.build.lock().map_err(|_| "Firmware state is unavailable.")?.take();
+        let cli = arduino_cli()?;
+        let _ = output.send(format!("Checking {}…\n", board.core()));
+        let version = installed(&cores(&cli)?, board)
+            .ok_or_else(|| format!("The {} board core is missing. Install it using:\n{}", board.core(), board.install()))?;
+        if board == Board::Esp32 && version.split('.').next().and_then(|major| major.parse::<u32>().ok()).unwrap_or(0) < 3 {
+            return Err(format!("Update the ESP32 core to version 3 or newer for the ESP32 blocks.\n{}", board.install()));
+        }
+        let folder = tempfile::Builder::new().prefix("pinflow-").tempdir().map_err(|error| error.to_string())?;
+        let sketch = folder.path().join("PinFlowSketch");
+        let firmware = folder.path().join("firmware");
+        let build_path = folder.path().join("build");
+        fs::create_dir(&sketch).map_err(|error| format!("Could not create the sketch folder. {error}"))?;
+        fs::write(sketch.join("PinFlowSketch.ino"), source)
+            .map_err(|error| format!("Could not write the sketch. {error}"))?;
+        let _ = output.send(format!("Compiling {} (core {version})…\n", board.fqbn()));
+        let status = run(&cli, &[
+            "compile".as_ref(), "--fqbn".as_ref(), board.fqbn().as_ref(),
+            "--build-path".as_ref(), build_path.as_os_str(), "--output-dir".as_ref(), firmware.as_os_str(),
+            sketch.as_os_str(),
+        ], &output)?;
+        if !status.success() {
+            return Err(format!("Arduino CLI compile failed ({status}). Check the compiler output above."));
+        }
+        let primary = firmware.join(board.artifact());
+        if !primary.is_file() {
+            return Err(format!("Arduino CLI exited successfully, but {} is missing.", board.artifact()));
+        }
+        let mut artifacts: Vec<_> = fs::read_dir(&firmware).map_err(|error| error.to_string())?
+            .filter_map(Result::ok).map(|item| item.path())
+            .filter(|path| path.extension().and_then(OsStr::to_str).is_some_and(|ext| matches!(ext, "hex" | "bin")))
+            .map(|path| path.to_string_lossy().into_owned()).collect();
+        artifacts.sort();
+        let uno_hex = if board == Board::Uno {
+            Some(fs::read_to_string(&primary)
+                .map_err(|error| format!("Could not read Uno firmware: {error}"))?)
+        } else {
+            None
+        };
+        let id = BUILD_ID.fetch_add(1, Ordering::Relaxed);
+        *state.build.lock().map_err(|_| "Firmware state is unavailable.")? = Some(Build { id, folder, board, cli });
+        Ok(BuildResult { id, firmware: primary.to_string_lossy().into_owned(), artifacts, uno_hex })
+    }).await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn upload_sketch(
+    app: AppHandle,
+    board: Board,
+    port: String,
+    build_id: u32,
+    output: Channel<String>,
+) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Hardware>();
+        let _operation = state.start()?;
+        verify_port(&port)?;
+        let build = state.build.lock().map_err(|_| "Firmware state is unavailable.")?;
+        let build = build.as_ref().filter(|build| build.id == build_id && build.board == board)
+            .ok_or("Compile the current project for the selected board before uploading.")?;
+        let sketch = build.folder.path().join("PinFlowSketch");
+        let firmware = build.folder.path().join("firmware");
+        if !firmware.join(board.artifact()).is_file() {
+            return Err("The compiled firmware is missing. Compile again before uploading.".into());
+        }
+        if state.close_serial()? {
+            let _ = output.send("Serial Monitor disconnected for upload.\n".into());
+        }
+        let _ = output.send(format!("Uploading {} on {port}…\n", board.fqbn()));
+        let status = run(&build.cli, &[
+            "upload".as_ref(), "--fqbn".as_ref(), board.fqbn().as_ref(), "--port".as_ref(), port.as_ref(),
+            "--input-dir".as_ref(), firmware.as_os_str(), sketch.as_os_str(),
+        ], &output)?;
+        if !status.success() {
+            return Err(format!("Arduino CLI upload failed ({status}). Check the port, board, USB cable and upload log."));
+        }
+        Ok(())
+    }).await.map_err(|error| error.to_string())?
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct LibraryEntry {
+    name: String,
+    author: String,
+    description: String,
+    versions: Vec<String>,
+    installed: Vec<String>,
+    architectures: Vec<String>,
+}
+
+fn field(value: &serde_json::Value, key: &str) -> String {
+    value[key].as_str().unwrap_or_default().into()
+}
+
+#[tauri::command]
+pub async fn search_libraries(query: String) -> Result<impl Serialize, String> {
+    if query.len() > 160 || query.chars().any(char::is_control) {
+        return Err("Enter a library name or header of up to 160 bytes.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let cli = arduino_cli()?;
+        let parse = |args: &[&str]| -> Result<serde_json::Value, String> {
+            serde_json::from_slice(&checked_output(&cli, args)?).map_err(|error| error.to_string())
+        };
+        let local = parse(&["lib", "list", "--json"])?;
+        let installed = local["installed_libraries"].as_array().map(Vec::as_slice).unwrap_or_default();
+        let find_installed = |name: &str| -> Vec<String> {
+            installed.iter().map(|item| &item["library"])
+                .filter(|item| item["name"].as_str() == Some(name))
+                .map(|item| field(item, "version")).collect()
+        };
+        let query = query.trim();
+        let catalog = if query.is_empty() { serde_json::Value::Null }
+            else { parse(&["lib", "search", "--json", "--", query])? };
+        let architectures = |value: &serde_json::Value| -> Vec<String> {
+            value["architectures"].as_array().into_iter().flatten()
+                .filter_map(|item| item.as_str().map(str::to_owned)).collect()
+        };
+        let mut results = Vec::new();
+        if let Some(libraries) = catalog["libraries"].as_array() {
+            let mut libraries: Vec<_> = libraries.iter().collect();
+            libraries.sort_by_key(|item| {
+                let name = field(item, "name").to_lowercase();
+                let needle = query.to_lowercase();
+                let needle = needle.strip_suffix(".h").unwrap_or(&needle);
+                let rank = if name == needle { 0 } else if name.starts_with(needle) { 1 } else { 2 };
+                (rank, name)
+            });
+            for item in libraries.into_iter().take(100) {
+                let name = field(item, "name");
+                let latest = &item["latest"];
+                let preferred = field(latest, "version");
+                let mut versions: Vec<String> = item["available_versions"].as_array().into_iter().flatten().rev()
+                    .filter_map(|item| item.as_str()).filter(|version| *version != preferred)
+                    .map(str::to_owned).collect();
+                if !preferred.is_empty() { versions.insert(0, preferred); }
+                results.push(LibraryEntry {
+                    installed: find_installed(&name), name, versions, author: field(latest, "author"),
+                    description: field(latest, "sentence"), architectures: architectures(latest),
+                });
+            }
+        }
+        for item in installed.iter().map(|item| &item["library"]) {
+            let name = field(item, "name");
+            let matches = query.is_empty() || name.to_lowercase().contains(&query.to_lowercase()) ||
+                item["provides_includes"].as_array().into_iter().flatten().filter_map(|header| header.as_str())
+                    .any(|header| header.eq_ignore_ascii_case(query));
+            if matches && !results.iter().any(|entry| entry.name == name) {
+                results.push(LibraryEntry {
+                    installed: find_installed(&name), name, versions: Vec::new(),
+                    author: field(item, "author"), description: field(item, "sentence"),
+                    architectures: architectures(item),
+                });
+            }
+        }
+        Ok::<_, String>(results)
+    }).await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn update_library_index(app: AppHandle) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Hardware>();
+        let _operation = state.start()?;
+        checked_output(&arduino_cli()?, &["lib", "update-index"]).map(|_| ())
+    }).await.map_err(|error| error.to_string())?
+}
+
+#[tauri::command]
+pub async fn install_library(app: AppHandle, name: String, version: String) -> Result<(), String> {
+    if name.is_empty() || name.len() > 160 || name.starts_with('-') ||
+        !name.chars().all(|c| c.is_alphanumeric() || " ._+-()".contains(c)) ||
+        version.is_empty() || version.len() > 64 ||
+        !version.bytes().all(|c| c.is_ascii_alphanumeric() || b".+-".contains(&c)) {
+        return Err("Select an indexed library and version.".into());
+    }
+    tauri::async_runtime::spawn_blocking(move || {
+        let state = app.state::<Hardware>();
+        let _operation = state.start()?;
+        let cli = arduino_cli()?;
+        let package = format!("{name}@{version}");
+        checked_output(&cli, &["lib", "install", "--", &package])?;
+        Ok(())
+    }).await.map_err(|error| error.to_string())?
+}

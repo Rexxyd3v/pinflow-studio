@@ -1,0 +1,175 @@
+import {
+  AVRTWI, twiConfig, AVRIOPort, AVRTimer, AVRUSART, AVRADC, CPU, PinState, avrInstruction,
+  portBConfig, portCConfig, portDConfig, timer0Config, timer1Config, timer2Config, usart0Config, adcConfig,
+} from 'avr8js';
+
+import { echoDuration, emptyDigitalWiring, type DigitalWiring } from './digital.ts';
+import { ServoPulses } from './servo.ts';
+import type { LcdNetwork } from './lcd.ts';
+
+export const cyclesPerMs = 16000;
+
+// Arduino CLI emits Intel HEX with byte addresses. The AVR CPU addresses 16-bit words.
+export function decodeUno(hex: string) {
+  const program = new Uint16Array(16384);
+  const bytes = new Uint8Array(program.buffer);
+  let ended = false;
+  let hasCode = false;
+  for (const line of hex.trim().split(/\r?\n/)) {
+    if (ended || !/^:(?:[0-9a-f]{2}){5,}$/i.test(line)) throw new Error('Invalid firmware record.');
+    const record = line.slice(1).match(/../g)!.map(pair => parseInt(pair, 16));
+    const [length, high, low, type] = record;
+    if (record.length !== length + 5 || record.reduce((sum, b) => sum + b, 0) % 256) {
+      throw new Error('Corrupt firmware record.');
+    }
+    const address = high * 256 + low;
+    if (type === 0 && address + length <= bytes.length) {
+      bytes.set(record.slice(4, -1), address);
+      hasCode ||= length > 0;
+    } else if (type === 1 && length === 0 && address === 0) {
+      ended = true;
+    } else if (!([2, 4].includes(type) && length === 2 && !record[4] && !record[5])) {
+      throw new Error('Firmware is outside Uno flash memory.');
+    }
+  }
+  if (!ended || !hasCode) throw new Error('Incomplete Uno firmware.');
+  return program;
+}
+
+export type UnoSerial = { incoming:number[]; outgoing:number[]; listening:boolean };
+export function createUno(hex: string, pins?:{driven:number;servoPulseUs?:Record<number,number>;pwm?:Record<number,number>}, bus?:LcdNetwork, inputs?:{wiring:DigitalWiring;serial?:UnoSerial}) {
+  const cpu = new CPU(decodeUno(hex));
+  const b = new AVRIOPort(cpu, portBConfig);
+  new AVRIOPort(cpu, portCConfig);
+  const d = new AVRIOPort(cpu, portDConfig);
+  const pulses=new ServoPulses();
+  const gpio=Array.from({length:14},(_,pin)=>({port:pin<8?d:b,bit:pin<8?pin:pin-8}));
+  const state=(pin:number)=>gpio[pin].port.pinState(gpio[pin].bit);
+  const rising=new Float64Array(14).fill(-Infinity);
+  const falling=new Float64Array(14).fill(-Infinity);
+  const duty=new Float64Array(14);
+  let wiring=emptyDigitalWiring;
+  const echoes=new Map<string,{start:number;busy:boolean;high:boolean}>();
+
+  function updateInputs() {
+    const levels=gpio.map((_,pin)=>state(pin)===PinState.InputPullUp);
+    for(const net of wiring.nets) {
+      const sense=net.level ?? (net.pins.some(pin=>state(pin)===PinState.High) ||
+        (!net.pins.some(pin=>state(pin)===PinState.Low) && net.pins.some(pin=>levels[pin])));
+      for(const pin of net.pins) levels[pin]=sense;
+    }
+    for(const sensor of wiring.sonar) {
+      const echo=echoes.get(sensor.key)?.high??false;
+      const net=wiring.nets.find(net=>net.pins.includes(sensor.echo));
+      for(const pin of net?.pins??[sensor.echo]) levels[pin]=echo;
+    }
+    gpio.forEach(({port,bit},pin)=>port.setPin(bit,levels[pin]));
+  }
+
+  function triggerSensors(pin:number,high:boolean) {
+    for(const sensor of wiring.sonar) {
+      if(sensor.trig!==pin) continue;
+      const echo=echoes.get(sensor.key)!;
+      if(high) {echo.start=cpu.cycles;continue;}
+      if(echo.busy || cpu.cycles-echo.start<160 || !Number.isFinite(echo.start)) continue;
+      echo.start=-Infinity;
+      const duration=echoDuration(sensor.distance);
+      if(!duration) continue;
+      echo.busy=true;
+      cpu.addClockEvent(()=>{
+        if(echoes.get(sensor.key)!==echo) return;
+        echo.high=true;
+        updateInputs();
+        cpu.addClockEvent(()=>{
+          if(echoes.get(sensor.key)!==echo) return;
+          echo.high=echo.busy=false;
+          updateInputs();
+        },duration);
+      },3200);
+    }
+  }
+  if(pins || inputs) for(const [port,base,count] of [[d,0,8],[b,8,6]] as const) {
+    port.addListener((value,old)=>{
+      const changed=value^old;
+      for(let bit=0;bit<count;bit++) if(changed&(1<<bit)) {
+        const pin=base+bit, high=!!(value&(1<<bit));
+        if(state(pin)!==PinState.High && state(pin)!==PinState.Low) continue;
+        const us=cpu.cycles/(cyclesPerMs/1000);
+        pulses.edge(pin,high,us);
+        if(high) {
+          const period=us-rising[pin], on=falling[pin]-rising[pin];
+          duty[pin]=period>=350 && period<=4500 && on>0 && on<period?on/period:0;
+          rising[pin]=us;
+        } else {
+          falling[pin]=us;
+        }
+        triggerSensors(pin,high);
+      }
+      if(inputs) updateInputs();
+    });
+  }
+  for (const config of [timer0Config, timer1Config, timer2Config]) new AVRTimer(cpu, config);
+  const uart=new AVRUSART(cpu, usart0Config, cyclesPerMs * 1000);
+  const serial=inputs?.serial;
+  // Each byte takes one frame at the baud rate set by the sketch. Queue the
+  // next frame only after the AVR receives this one, even within a single tick.
+  function receive() {
+    if(!serial?.incoming.length || uart.rxBusy) return;
+    if(!uart.rxEnable) serial.incoming.length=0;
+    else uart.writeByte(serial.incoming.shift()!);
+  }
+  if(serial) {
+    uart.onByteTransmit=byte=>{if(uart.txEnable) serial.outgoing.push(byte);};
+    uart.onRxComplete=receive;
+  }
+  new AVRADC(cpu, adcConfig);
+  if(bus) {
+    const twi=new AVRTWI(cpu,twiConfig,16_000_000);
+    // Nine SCL periods per byte including the acknowledge bit.
+    const transfer=(fn:()=>void)=>cpu.addClockEvent(fn,Math.round(9*16_000_000/twi.sclFrequency));
+    twi.eventHandler={
+      start(){twi.completeStart();},
+      stop(){bus.stop();twi.completeStop();},
+      connectToSlave(address){transfer(()=>twi.completeConnect(bus.connect(address)));},
+      writeByte(value){transfer(()=>twi.completeWrite(bus.write(value)));},
+      readByte(){transfer(()=>twi.completeRead(bus.read()));},
+    };
+  }
+  let target = 0;
+  return function runFor(ms: number) {
+    if(inputs && inputs.wiring!==wiring) {
+      const previous=wiring;
+      wiring=inputs.wiring;
+      for(const [key] of echoes) if(!wiring.sonar.some(sensor=>sensor.key===key)) echoes.delete(key);
+      for(const sensor of wiring.sonar) {
+        const old=previous.sonar.find(previous=>previous.key===sensor.key);
+        if(!old || sensor.trig!==old.trig || sensor.echo!==old.echo)
+          echoes.set(sensor.key,{start:-Infinity,busy:false,high:false});
+      }
+      updateInputs();
+    }
+    receive();
+    target += ms * cyclesPerMs;
+    while (cpu.cycles < target) {
+      avrInstruction(cpu);
+      cpu.tick();
+    }
+    if(serial) serial.listening=uart.rxEnable;
+    let outputs = 0, driven=0;
+    for (let pin = 0; pin <= 13; pin++) {
+      const state = pin < 8 ? d.pinState(pin) : b.pinState(pin - 8);
+      if(state===PinState.High || state===PinState.Low) driven|=1<<pin;
+      if (state === PinState.High) outputs |= 1 << pin;
+    }
+    if(pins) {
+      pins.driven=driven;
+      const us=cpu.cycles/(cyclesPerMs/1000);
+      pins.servoPulseUs=pulses.sample(us,driven);
+      pins.pwm={};
+      for(let pin=0;pin<14;pin++) {
+        if((driven&(1<<pin)) && duty[pin]>0 && us-rising[pin]<9500) pins.pwm[pin]=duty[pin];
+      }
+    }
+    return outputs;
+  };
+}

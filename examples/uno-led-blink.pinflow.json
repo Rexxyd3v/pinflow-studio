@@ -1,0 +1,49 @@
+{
+  "formatVersion": 1,
+  "name": "Uno LED Blink",
+  "board": "uno",
+  "boardConfiguration": { "fqbn": "arduino:avr:uno" },
+  "workspace": {
+    "blocks": {
+      "languageVersion": 0,
+      "blocks": [
+        {
+          "type": "pf_setup",
+          "id": "blink-setup",
+          "x": 40,
+          "y": 42,
+          "inputs": {
+            "DO": { "block": { "type": "pf_mode", "id": "blink-pin-mode", "fields": { "PIN": "13", "MODE": "OUTPUT" } } }
+          }
+        },
+        {
+          "type": "pf_loop",
+          "id": "blink-loop",
+          "x": 338,
+          "y": 42,
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "pf_high", "id": "blink-high", "fields": { "PIN": "13" },
+                "next": { "block": {
+                  "type": "pf_wait", "id": "blink-wait-high",
+                  "inputs": { "MS": { "shadow": { "type": "math_number", "id": "blink-ms-high", "fields": { "NUM": 1000 } } } },
+                  "next": { "block": {
+                    "type": "pf_low", "id": "blink-low", "fields": { "PIN": "13" },
+                    "next": { "block": {
+                      "type": "pf_wait", "id": "blink-wait-low",
+                      "inputs": { "MS": { "shadow": { "type": "math_number", "id": "blink-ms-low", "fields": { "NUM": 1000 } } } }
+                    } }
+                  } }
+                } }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "pinConfiguration": { "13": ["output"] },
+  "requiredLibraries": [],
+  "metadata": { "createdAt": "2026-12-13T00:00:00.000Z", "updatedAt": "2026-12-13T00:00:00.000Z" }
+}

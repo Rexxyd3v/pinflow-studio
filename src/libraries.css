@@ -1,0 +1,32 @@
+.library-manager {
+  width:min(690px,calc(100vw - 30px)); max-height:min(720px,calc(100dvh - 42px));
+  padding:0; border:1px solid var(--line); border-radius:12px; color:var(--ink);
+  background:var(--panel); box-shadow:0 18px 80px #101e2c3a; font-size:13px;
+}
+.library-manager[open] {display:flex;flex-direction:column}
+.library-manager::backdrop {background:#111b2880}
+.library-manager header,.library-manager form,.library-suggestions {display:flex;align-items:center;gap:8px;padding:12px 18px}
+.library-manager header {justify-content:space-between;border-bottom:1px solid var(--line)}
+.library-manager header p {margin:4px 0 0;color:var(--muted)}
+.library-manager h2,.library-manager h3 {margin:0}
+.library-manager h2 {font-size:17px}
+.library-manager h3 {font-size:14px}
+.library-manager button,.library-manager select,.library-manager input {
+  font:inherit; color:inherit;min-height:31px;border:1px solid var(--line);
+  background:var(--panel);border-radius:6px;padding:4px 8px;
+}
+.library-manager button {display:inline-flex;align-items:center;justify-content:center;gap:5px;white-space:nowrap}
+.library-manager button:hover:not(:disabled) {background:var(--well)}
+.library-manager button:disabled {opacity:.55}
+.library-manager button svg {width:14px;height:14px}
+.library-manager form input {min-width:0;flex:1}
+.library-suggestions {padding-top:0;flex-wrap:wrap}
+.library-suggestions span,.library-results small,.library-results p {color:var(--muted)}
+.library-results {overflow:auto;min-height:110px;padding:0 18px 12px}
+.library-results article {display:grid;grid-template-columns:minmax(0,1fr) auto;gap:12px;align-items:center;border-top:1px solid var(--line);padding:12px 0}
+.library-results p {margin:5px 0}
+.library-results small {display:block;font-size:12px;line-height:1.4}
+.library-install {display:flex;gap:5px}
+.manager-status,.manager-error {margin:0 18px 10px}
+.manager-error {color:#b94b32;max-height:160px;overflow:auto;white-space:pre-wrap}
+@media(max-width:575px){.library-results article{grid-template-columns:1fr}.library-manager form{flex-wrap:wrap}.library-manager form input{flex-basis:100%}}

@@ -1,0 +1,124 @@
+{
+  "formatVersion": 1,
+  "name": "Uno LCD 1602",
+  "board": "uno",
+  "boardConfiguration": {
+    "fqbn": "arduino:avr:uno"
+  },
+  "workspace": {
+    "blocks": {
+      "languageVersion": 0,
+      "blocks": [
+        {
+          "type": "pf_setup",
+          "x": 32,
+          "y": 30,
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "pf_lcd_print",
+                "fields": {
+                  "ROW": "1",
+                  "COL": 1
+                },
+                "inputs": {
+                  "VALUE": {
+                    "shadow": {
+                      "type": "text",
+                      "fields": {
+                        "TEXT": "PinFlow Studio"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "pf_loop",
+          "x": 32,
+          "y": 206,
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "pf_lcd_print",
+                "fields": {
+                  "ROW": "2",
+                  "COL": 1
+                },
+                "inputs": {
+                  "VALUE": {
+                    "shadow": {
+                      "type": "text",
+                      "fields": {
+                        "TEXT": "Hello, world!   "
+                      }
+                    }
+                  }
+                },
+                "next": {
+                  "block": {
+                    "type": "pf_wait",
+                    "inputs": {
+                      "MS": {
+                        "shadow": {
+                          "type": "math_number",
+                          "fields": {
+                            "NUM": 1700
+                          }
+                        }
+                      }
+                    },
+                    "next": {
+                      "block": {
+                        "type": "pf_lcd_print",
+                        "fields": {
+                          "ROW": "2",
+                          "COL": 1
+                        },
+                        "inputs": {
+                          "VALUE": {
+                            "shadow": {
+                              "type": "text",
+                              "fields": {
+                                "TEXT": "I2C 0x27   READY"
+                              }
+                            }
+                          }
+                        },
+                        "next": {
+                          "block": {
+                            "type": "pf_wait",
+                            "inputs": {
+                              "MS": {
+                                "shadow": {
+                                  "type": "math_number",
+                                  "fields": {
+                                    "NUM": 1700
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "pinConfiguration": {},
+  "requiredLibraries": [
+    "Wire"
+  ],
+  "metadata": {
+    "createdAt": "2026-12-14T00:00:00.000Z",
+    "updatedAt": "2026-12-14T00:00:00.000Z"
+  }
+}
