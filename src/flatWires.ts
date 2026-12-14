@@ -1,5 +1,5 @@
 import { Vector3 } from 'three';
-import { boundsOf,byId,isBoard,kindOf,socketPoint,worldPoint,type Layout,type Point,type Wire } from './bench.ts';
+import { boundsOf,byId,isBuzzer,isBoard,kindOf,socketPoint,worldPoint,type Layout,type Point,type Wire } from './bench.ts';
 
 type Surface={x:number;z:number;w:number;d:number;top:number;cost:number};
 type XY=Pick<Point,'x'|'z'>;
@@ -22,6 +22,10 @@ function terrain(layout:Layout) {
     } else if(kind==='servo') {
       const centre=worldPoint(p,{x:0,z:-3});
       surfaces.push({...centre,w:(p.turn??0)%2?11:18,d:(p.turn??0)%2?18:11,top:38,cost:15});
+    }
+    else if(isBuzzer(key)) {
+      if(!p.holes) add(w,d,7,.6);
+      add(6.1,6.1,18,16);
     }
     else if(kind==='lcd') add(w,d,17,18);
     else if(kind==='sonar') {

@@ -37,7 +37,7 @@ export function decodeUno(hex: string) {
 }
 
 export type UnoSerial = { incoming:number[]; outgoing:number[]; listening:boolean };
-export function createUno(hex: string, pins?:{driven:number;servoPulseUs?:Record<number,number>;pwm?:Record<number,number>}, bus?:LcdNetwork, inputs?:{wiring:DigitalWiring;serial?:UnoSerial}) {
+export function createUno(hex: string, pins?:{driven:number;servoPulseUs?:Record<number,number>;pwm?:Record<number,number>;tones?:Record<number,{hz:number;duty:number}>}, bus?:LcdNetwork, inputs?:{wiring:DigitalWiring;serial?:UnoSerial}) {
   const cpu = new CPU(decodeUno(hex));
   const b = new AVRIOPort(cpu, portBConfig);
   new AVRIOPort(cpu, portCConfig);
@@ -48,6 +48,7 @@ export function createUno(hex: string, pins?:{driven:number;servoPulseUs?:Record
   const rising=new Float64Array(14).fill(-Infinity);
   const falling=new Float64Array(14).fill(-Infinity);
   const duty=new Float64Array(14);
+  const periods=new Float64Array(14), widths=new Float64Array(14);
   let wiring=emptyDigitalWiring;
   const echoes=new Map<string,{start:number;busy:boolean;high:boolean}>();
 
@@ -98,6 +99,10 @@ export function createUno(hex: string, pins?:{driven:number;servoPulseUs?:Record
         pulses.edge(pin,high,us);
         if(high) {
           const period=us-rising[pin], on=falling[pin]-rising[pin];
+          // Derive the audible waveform from pin edges, even when the UI
+          // samples a complete number of periods and sees only LOW.
+          periods[pin]=period>=50 && period<=33334 && on>0 && on<period?period:0;
+          widths[pin]=on;
           duty[pin]=period>=350 && period<=4500 && on>0 && on<period?on/period:0;
           rising[pin]=us;
         } else {
@@ -166,7 +171,11 @@ export function createUno(hex: string, pins?:{driven:number;servoPulseUs?:Record
       const us=cpu.cycles/(cyclesPerMs/1000);
       pins.servoPulseUs=pulses.sample(us,driven);
       pins.pwm={};
+      pins.tones={};
       for(let pin=0;pin<14;pin++) {
+        const period=periods[pin];
+        if((driven&(1<<pin)) && period && us-rising[pin]<period*1.55)
+          pins.tones[pin]={hz:Math.round(1e6/period),duty:widths[pin]/period};
         if((driven&(1<<pin)) && duty[pin]>0 && us-rising[pin]<9500) pins.pwm[pin]=duty[pin];
       }
     }

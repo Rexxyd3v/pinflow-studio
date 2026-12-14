@@ -479,7 +479,7 @@ export function App() {
         <button className="quiet" aria-label="Dismiss" onClick={()=>error?setError(''):sim.stop()}><X /></button></div>}
 
       {benchOpen && <Suspense fallback={<div style={{flex:1}}>Loading circuit…</div>}>
-        <Bench pwm={sim.latest?.pwm} setWiring={sim.setWiring} servoPulseUs={sim.latest?.servoPulseUs} frames={sim.latest?.lcd} setBus={sim.setBus} loadLcd={loadLcd} outputs={sim.latest?.outputs ?? 0} driven={sim.latest?.driven ?? 0} running={active} dc={dc}
+        <Bench tones={sim.latest?.tones} pwm={sim.latest?.pwm} setWiring={sim.setWiring} servoPulseUs={sim.latest?.servoPulseUs} frames={sim.latest?.lcd} setBus={sim.setBus} loadLcd={loadLcd} outputs={sim.latest?.outputs ?? 0} driven={sim.latest?.driven ?? 0} running={active} dc={dc}
           power={()=>setDC(!dc)} reportDigital={setDigital} reportIssue={setCircuitIssue} library={showLibrary} inspector={showInspector}/>
       </Suspense>}
       <div hidden={benchOpen && !circuitSerial} className={benchOpen?'circuit-terminal':'workspace'+(showInspector?' with-inspector':'')+(showLibrary?'':' no-library')}>

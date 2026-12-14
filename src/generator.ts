@@ -20,7 +20,8 @@ type Statement =
   | { kind:'cppFunction'; head:string; body:Statement[] }
   | { kind: 'mode'; pin: string; mode: 'INPUT' | 'INPUT_PULLUP' | 'OUTPUT' }
   | { kind: 'digital'; pin: string; level: 'HIGH' | 'LOW' }
-  | { kind: 'pwm' | 'servo'; pin: string; value: Expression }
+  | { kind:'noTone'; pin:string }
+  | { kind: 'pwm' | 'servo' | 'tone'; pin: string; value: Expression }
   | { kind: 'wait'; value: Expression }
   | { kind: 'assign'; name: string; value: Expression }
   | { kind: 'if'; condition: Expression; yes: Statement[]; no?: Statement[] }
@@ -176,6 +177,12 @@ export function generate(workspace: Blockly.Workspace, boardId: BoardId): Genera
         return { kind: 'digital', pin: id, level: block.type === 'pf_high' ? 'HIGH' : 'LOW' };
       }
       case 'pf_wait': return { kind: 'wait', value: bounded(block, 'MS', maxWait) };
+      case 'pf_tone': {
+        const value=bounded(block,'HZ',20000);
+        if(value.kind==='number' && value.value<31) issue('Use 31–20000 Hz for a tone.',block);
+        return { kind:'tone',pin:pin(block,'output'),value };
+      }
+      case 'pf_no_tone': return {kind:'noTone',pin:pin(block,'output')};
       case 'pf_pwm': {
         const id = pin(block, 'pwm');
         pwmPins.add(id);
@@ -337,6 +344,8 @@ export function generate(workspace: Blockly.Workspace, boardId: BoardId): Genera
       case 'cppFunction': return [emitCpp([statement])];
       case 'mode': return [`pinMode(${statement.pin}, ${statement.mode});`];
       case 'digital': return [`digitalWrite(${statement.pin}, ${statement.level});`];
+      case 'tone': return [`tone(${statement.pin}, max(31L, (long)${count(statement.value,20000)}));`];
+      case 'noTone': return [`noTone(${statement.pin});`];
       case 'pwm': return [`analogWrite(${statement.pin}, ${count(statement.value, 255)});`];
       case 'servo': {
         const angle = count(statement.value, 180);

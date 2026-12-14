@@ -1,6 +1,6 @@
 import {ledProfiles,resistanceBands,type LedColor} from './componentValues.ts';
 
-export type Part = 'button' | 'rgb' | 'sonar' | 'servo' | 'lcd' | 'halfboard' | 'fullboard' | 'breadboard' | 'uno' | 'led' | 'resistor';
+export type Part = 'activeBuzzer' | 'passiveBuzzer' | 'button' | 'rgb' | 'sonar' | 'servo' | 'lcd' | 'halfboard' | 'fullboard' | 'breadboard' | 'uno' | 'led' | 'resistor';
 export type Point = { x: number; z: number; hidden?: boolean; ledColor?:LedColor; resistance?:number; turn?: number; flipped?:boolean; holes?: string[] };
 export type Wire = { a: string; b: string; color: string; bends?: Pick<Point,"x"|"z">[]; flat?:boolean };
 export type Layout = { parts: Record<string, Point>; wires: Wire[]; flat?:boolean };
@@ -16,7 +16,7 @@ export const colors = {
   Indigo:'#5144cb', Violet:'#964bdd', Purple:'#732598', Magenta:'#d432bd', Pink:'#ff70aa', Rose:'#de185c',
   Brown:'#814528', Tan:'#c79968', White:'#ffffff', Silver:'#c6cbd3', Gray:'#78818e', Black:'#303239',
 };
-export const sizes = { button:[6,7], rgb:[11.5,5], sonar:[23,17], servo:[23,20], lcd:[55,19], halfboard:[42,28],fullboard:[83,28],breadboard:[24,19], uno: [41,28], resistor: [14,7], led: [11,8] };
+export const sizes = { activeBuzzer:[11,7], passiveBuzzer:[11,7], button:[6,7], rgb:[11.5,5], sonar:[23,17], servo:[23,20], lcd:[55,19], halfboard:[42,28],fullboard:[83,28],breadboard:[24,19], uno: [41,28], resistor: [14,7], led: [11,8] };
 export const initial: Layout = {
   parts: {
     uno:{x:-30,z:0}, breadboard:{x:44,z:0},
@@ -45,6 +45,18 @@ for (const sign of [-1,1]) {
   sockets.push({part:'resistor',id:sign<0?'R1 A':'R1 B',x:sign*10.5,y:7,z:0});
   sockets.push({part:'led',id:sign<0?'LED +':'LED −',x:sign*7,y:7,z:0});
 }
+
+export const buzzerTypes=['activeBuzzer','passiveBuzzer'] as const;
+export function isBuzzer(key:string) {
+  const kind=kindOf(key);
+  return kind==='activeBuzzer'||kind==='passiveBuzzer';
+}
+export function buzzerPins(key:string) {
+  const prefix=kindOf(key)==='activeBuzzer'?'ABZ':'PBZ';
+  return ['+','−'].map(sign=>pin(key,prefix+' '+sign));
+}
+for(const part of buzzerTypes) buzzerPins(part).forEach((id,i)=>
+  sockets.push({part,id,x:i?8.9:-8.9,y:7,z:0}));
 
 export const rgbChannels=['R','G','B'] as const;
 // The loose LED's adapter fans the four leads out to two pairs of sockets.
@@ -116,7 +128,7 @@ export function pin(key:string,id:string) {
   if(kind===key) return id;
   const n=key.slice(kind.length);
   if(kind==='uno') return 'U'+n+' '+id;
-  return id.replace(/^(BB[HF]?|SERVO|SONAR|RGB|SW|LCD|LED|R1)/,prefix=>(prefix==='R1'?'R':prefix)+n);
+  return id.replace(/^(BB[HF]?|SERVO|SONAR|ABZ|PBZ|RGB|SW|LCD|LED|R1)/,prefix=>(prefix==='R1'?'R':prefix)+n);
 }
 
 const templates=new Map<string,Socket[]>();
@@ -202,6 +214,7 @@ const grids=new Map(Object.entries(boardHoles).map(([kind,list])=>[kind,new Map(
 type Footprint=Point & ({r:number}|{w:number;h:number});
 
 function footprints(key:string,p:Point):Footprint[] {
+  if(isBuzzer(key)) return [{...p,r:6}];
   if(kindOf(key)==='led') return [{...p,r:2.52}];
   if(kindOf(key)==='rgb') return [{...p,r:2.68}];
   const rect=(w:number,h:number)=>p.turn && p.turn%2?{...p,w:h,h:w}:{...p,w,h};
@@ -223,6 +236,7 @@ function overlap(a:Footprint,b:Footprint) {
   return false;
 }
 const leadPatterns={
+  activeBuzzer:[[0,0],[3,0]],passiveBuzzer:[[0,0],[3,0]],
   led:[[0,0],[1,0]],resistor:[[0,0],[5,0]],rgb:[[0,0],[1,0],[2,0],[3,0]],
   button:[[0,0],[0,-4],[2,0],[2,-4]],
   sonar:[[0,0],[1,0],[2,0],[3,0]],
@@ -380,7 +394,7 @@ export function restoreBench():Layout {
     const saved:Layout=JSON.parse(localStorage.getItem('pinflow.bench.2') || 'null');
     if(!Array.isArray(saved.wires)) return initial;
     if([saved,...saved.wires].some(item=>item.flat!==undefined && typeof item.flat!=='boolean')) return initial;
-    if(parts.some(k=>!saved.parts[k]) || Object.keys(saved.parts).some(k=>!/^(button|rgb|sonar|servo|lcd|uno|breadboard|halfboard|fullboard|led|resistor)([2-9]|[1-9]\d+)?$/.test(k))) return initial;
+    if(parts.some(k=>!saved.parts[k]) || Object.keys(saved.parts).some(k=>!/^(activeBuzzer|passiveBuzzer|button|rgb|sonar|servo|lcd|uno|breadboard|halfboard|fullboard|led|resistor)([2-9]|[1-9]\d+)?$/.test(k))) return initial;
     const valid=new Set(getSockets(saved).map(s=>s.id));
     for(const key in saved.parts) {
       const p=saved.parts[key];

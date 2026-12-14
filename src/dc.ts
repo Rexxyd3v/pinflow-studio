@@ -1,12 +1,12 @@
 import {defaultOhms,ledLimits,ledProfile} from './componentValues.ts';
 import type {DigitalWiring} from './digital.ts';
 import type {LcdBus,LcdFrames} from './lcd.ts';
-import { kindOf, net, pin, rgbChannels, type Layout } from './bench.ts';
+import { buzzerPins,kindOf, net, pin, rgbChannels, type Layout } from './bench.ts';
 
 // Piecewise-linear LED profiles. Bench faults are simulated
 // open circuits, not estimates of junction temperature or failure time.
 export type Reading={key:string;volts:number;ma:number;state:'Off'|'On'|'Reversed'|'Bypassed'|'Burned out';source?:string;part?:string;channel?:typeof rgbChannels[number]};
-type Branch={key:string;a:string;b:string;kind:'led'|'resistor'|'lcd'|'servo'|'sonar';ohms:number;knee:number;part?:string;channel?:typeof rgbChannels[number]};
+type Branch={key:string;a:string;b:string;kind:'activeBuzzer'|'passiveBuzzer'|'led'|'resistor'|'lcd'|'servo'|'sonar';ohms:number;knee:number;part?:string;channel?:typeof rgbChannels[number]};
 
 export function solveDC(layout:Layout,outputs=0,driven=outputs,failed:ReadonlySet<string>=new Set(),frames:LcdFrames={},pressed:ReadonlySet<string>=new Set(),distances:Readonly<Record<string,number|null>>={}) {
   // Ideal wires and voltage sources constrain voltage differences. Floating
@@ -64,6 +64,10 @@ export function solveDC(layout:Layout,outputs=0,driven=outputs,failed:ReadonlySe
       connect(a1,a2);
       connect(b1,b2);
       if(pressed.has(key)) connect(a1,b1);
+    } else if(kind==='activeBuzzer'||kind==='passiveBuzzer') {
+      const [a,b]=(p.holes??buzzerPins(key)).map(net);
+      // Nominal active load at 5 V and winding resistance of the passive part.
+      branches.push({key,a,b,kind,knee:0,ohms:kind==='activeBuzzer'?5000/30:40});
     } else if(kind==='rgb') {
       const [r,gnd,g,b]=p.holes??['R','GND','G','B'].map(name=>pin(key,'RGB '+name));
       for(const [index,channel] of rgbChannels.entries()) {
@@ -236,5 +240,12 @@ export function solveDC(layout:Layout,outputs=0,driven=outputs,failed:ReadonlySe
     if(!issue) digital.sonar.push({key:c.key,trig,echo,distance});
     return {key:c.key,volts,issue,trig,echo,distance};
   });
-  return {readings,fault,bus,displays,servos,sonars,digital};
+  const buzzers=components.filter(c=>c.kind==='activeBuzzer'||c.kind==='passiveBuzzer').map(c=>{
+    const plus=trace(c.a,true),minus=trace(c.b,true);
+    const pins=gpio.flatMap((id,i)=>((driven&(1<<i)) && (plus.has(id)||minus.has(id)))?[i]:[]);
+    const volts=fault?0:drop(c);
+    return {key:c.key,active:c.kind==='activeBuzzer',volts,ma:1000*Math.abs(volts)/c.ohms,pins,
+      bypassed:trace(c.a,false).has(c.b)};
+  });
+  return {readings,fault,bus,displays,servos,sonars,digital,buzzers};
 }

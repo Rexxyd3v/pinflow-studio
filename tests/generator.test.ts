@@ -213,6 +213,16 @@ test('project validation reports broken JSON, outdated format, unknown blocks, m
   assert.throws(() => parseProject(projectWith(block('pf_setup', undefined, { DO: value(123) }))), /Incompatible block connection/);
 });
 
+test('passive buzzer blocks generate tone and stop on the selected pin',()=>{
+  const result=fromBlocks([block('pf_loop',undefined,{DO:stack(
+    block('pf_tone',{PIN:'8'},{HZ:value(440)}),
+    block('pf_wait',undefined,{MS:value(300)}),
+    block('pf_no_tone',{PIN:'8'}),
+  )})]);
+  assert.deepEqual(result.diagnostics,[]);
+  assert.match(result.code,/tone\(8, .*440.*\);[\s\S]*noTone\(8\);/);
+});
+
 test('LCD blocks use the board core Wire library and cover the block catalog', () => {
   const result=fromBlocks([
     block('pf_setup',undefined,{DO:stack(

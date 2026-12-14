@@ -5,7 +5,7 @@ import type { BoardId } from './boards.ts';
 import {emptyDigitalWiring,type DigitalWiring} from './digital.ts';
 import type {LcdBus,LcdFrames} from './lcd.ts';
 
-export type Sample = { ms: number; outputs: number; driven:number;servoPulseUs?:Record<number,number>;pwm?:Record<number,number>;lcd?:LcdFrames;listening?:boolean;queued?:number };
+export type Sample = { ms: number; outputs: number; driven:number;servoPulseUs?:Record<number,number>;pwm?:Record<number,number>;tones?:Record<number,{hz:number;duty:number}>;lcd?:LcdFrames;listening?:boolean;queued?:number };
 export type Simulation = ReturnType<typeof useSimulation>;
 
 export function useSimulation(board: BoardId, code: string, firmware: () => Promise<string | null | undefined>) {

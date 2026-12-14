@@ -12,7 +12,7 @@ self.onmessage = ({data}:MessageEvent<{hex?:string;bus?:LcdBus;wiring?:DigitalWi
   if(data.bus) network.update(data.bus);
   if(data.wiring) inputs.wiring=data.wiring;
   if(!data.hex) return;
-  const pins={driven:0,servoPulseUs:{} as Record<number,number>,pwm:{} as Record<number,number>};
+  const pins={driven:0,tones:{},servoPulseUs:{} as Record<number,number>,pwm:{} as Record<number,number>};
   const runFor = createUno(data.hex,pins,network,inputs);
   let last = performance.now();
   let previous = -1;
@@ -25,11 +25,11 @@ self.onmessage = ({data}:MessageEvent<{hex?:string;bus?:LcdBus;wiring?:DigitalWi
     ms += delta;
     const outputs = runFor(delta);
     last = now;
-    const animated=Object.keys(pins.servoPulseUs).length || Object.keys(pins.pwm).length;
+    const animated=Object.keys(pins.tones).length || Object.keys(pins.servoPulseUs).length || Object.keys(pins.pwm).length;
     if (outputs !== previous || ms - lastSent >= (animated?32:100)) {
       const text=serial.outgoing.length?decoder.decode(Uint8Array.from(serial.outgoing),{stream:true}):'';
       serial.outgoing.length=0;
-      self.postMessage({ outputs, ms, driven:pins.driven,servoPulseUs:pins.servoPulseUs,pwm:pins.pwm,lcd:network.frames(),
+      self.postMessage({ outputs, ms, driven:pins.driven,servoPulseUs:pins.servoPulseUs,pwm:pins.pwm,tones:pins.tones,lcd:network.frames(),
         text,listening:serial.listening,queued:serial.incoming.length });
       lastSent = ms;
       previous = outputs;

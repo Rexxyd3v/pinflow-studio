@@ -145,3 +145,7 @@
 .bench-list .rgb-monitor dl {display:block;margin:8px 0}
 .rgb-monitor dl>div {display:flex;justify-content:space-between;gap:8px;padding:3px 0}
 .rgb-monitor dd {margin:0;font-variant-numeric:tabular-nums}
+
+.bench-pin-picker {position:absolute;top:60px;left:16px;z-index:4;display:flex;gap:8px;align-items:center;padding:10px;background:var(--panel);color:var(--text);border:1px solid #8885;border-radius:8px}
+.bench-pin-picker label {display:flex;gap:5px;align-items:center}
+.bench-pin-picker select {max-width:160px}

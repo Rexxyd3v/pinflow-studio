@@ -1,12 +1,14 @@
 import { useMemo, useEffect, useRef, useState } from 'react';
 import { ArrowUp, Box, Maximize, Minus, Plus, RotateCcw, RotateCw, Trash2, Undo2, X } from 'lucide-react';
-import { colors, setWireHeight, nudgePart, rotatePart, place, snapMount, removePart, available, net, byId, parts, initial, lcdExample, powerExample, restoreBench, kindOf, nextId, getSockets, isMountable, rgbChannels, type Layout, type Part, type Point } from './bench';
+import { isBuzzer,colors, setWireHeight, nudgePart, rotatePart, place, snapMount, removePart, available, net, byId, parts, initial, lcdExample, powerExample, restoreBench, kindOf, nextId, getSockets, isBoard, isMountable, rgbChannels, type Layout, type Part, type Point } from './bench';
 import {sonarRange,type DigitalWiring} from './digital.ts';
 import type {LcdBus,LcdFrames} from './lcd.ts';
 import { solveDC } from './dc';
 import { servoTarget } from './servo.ts';
 import { defaultOhms,ledLimits,ledProfile } from './componentValues.ts';
 import { LedColorField,ResistorValueField,WireColors } from './PartSettings.tsx';
+import { buzzerStates,type Tones } from './buzzer';
+import { useBuzzerAudio } from './useBuzzerAudio';
 import { createBench } from './benchScene';
 import './bench.css';
 import { LibrarySearch } from './Library';
@@ -23,6 +25,8 @@ const catalog = [
   ['servo','SG90 Servo · 180°',new URL('../PinFlow-3D/servo-sg90-180.png',import.meta.url).href],
   ['button','Pushbutton',new URL('../PinFlow-3D/tactile-pushbutton.png',import.meta.url).href],
   ['sonar','HC-SR04 Ultrasonic',new URL('../PinFlow-3D/hc-sr04.png',import.meta.url).href],
+  ['activeBuzzer','Active buzzer',new URL('../PinFlow-3D/buzzer-active.png',import.meta.url).href],
+  ['passiveBuzzer','Passive buzzer',new URL('../PinFlow-3D/buzzer-passive.png',import.meta.url).href],
   ['rgb','RGB LED',new URL('../PinFlow-3D/rgb-led-5mm.png',import.meta.url).href],
 ] as const;
 type Item = Part | 'wire';
@@ -32,7 +36,8 @@ type Drag = {x:number;y:number;id:number} & (
   {index:number; height:number; slot:number; replace:boolean; result?:Layout}
 );
 
-export default function Bench({pwm,setWiring,servoPulseUs,frames,setBus,loadLcd,outputs,driven,running,dc,power,reportDigital,reportIssue,library,inspector}:{
+export default function Bench({tones,pwm,setWiring,servoPulseUs,frames,setBus,loadLcd,outputs,driven,running,dc,power,reportDigital,reportIssue,library,inspector}:{
+  tones?:Tones;
   pwm?:Record<number,number>;setWiring:(wiring:DigitalWiring)=>void;
   servoPulseUs?:Record<number,number>;frames?:LcdFrames;setBus:(bus:LcdBus)=>void;loadLcd:()=>boolean;
   outputs:number;running:boolean;library:boolean;inspector:boolean;driven:number;dc:boolean;power:()=>void;reportDigital:(used:boolean)=>void;reportIssue:(message:string)=>void;
@@ -58,6 +63,8 @@ export default function Bench({pwm,setWiring,servoPulseUs,frames,setBus,loadLcd,
   const [notice,tell]=useState('');
   const [guide,guideTo]=useState<string[]>([]);
   const [hover,highlight]=useState('');
+  const [pinPicker,setPinPicker]=useState(false);
+  const [pinBoard,setPinBoard]=useState('');
   const [status,setStatus]=useState('Loading models…');
   const [test,setTest]=useState(false);
   const [pressed,setPressed]=useState<ReadonlySet<string>>(new Set());
@@ -86,6 +93,9 @@ export default function Bench({pwm,setWiring,servoPulseUs,frames,setBus,loadLcd,
     return ()=>window.removeEventListener('blur',release);
   },[]);
   const sockets=useMemo(()=>getSockets(layout),[layout]);
+  const visibleSockets=useMemo(()=>sockets.filter(s=>!isBoard(s.part) ||
+    s.id===hover || s.id===pending || guide.includes(s.id)),[sockets,hover,pending,guide]);
+  useEffect(()=>{scene.current?.redraw()},[visibleSockets]);
   const [failed,setFailed]=useState<Set<string>>(()=>{
     try {
       const ids:string[]=JSON.parse(localStorage.getItem('pinflow.failedLEDs')||'[]');
@@ -110,6 +120,10 @@ export default function Bench({pwm,setWiring,servoPulseUs,frames,setBus,loadLcd,
   },[layout,reportDigital]);
   const result=useMemo(()=>solveDC(layout,test&&!running?0x3fff:outputs,test&&!running?0x3fff:driven,failed,frames,pressed,distances),
     [layout,test,running,outputs,driven,failed,frames,pressed,distances]);
+  const buzzers=useMemo(()=>buzzerStates(result,running,dc?{}:tones??{},(pin,high)=>
+    solveDC(layout,high?outputs|(1<<pin):outputs&~(1<<pin),driven,failed,frames,pressed,distances)),
+    [result,running,dc,tones,layout,outputs,driven,failed,frames,pressed,distances]);
+  const sound=useBuzzerAudio(buzzers);
   useEffect(()=>setWiring(result.digital),[setWiring,result.digital]);
   const rgbParts=Object.keys(layout.parts).filter(key=>kindOf(key)==='rgb'&&!layout.parts[key].hidden);
   const buttonParts=Object.keys(layout.parts).filter(key=>kindOf(key)==='button'&&!layout.parts[key].hidden);
@@ -559,7 +573,7 @@ export default function Bench({pwm,setWiring,servoPulseUs,frames,setBus,loadLcd,
         onPointerCancel={cancel} onLostPointerCapture={e=>{releaseButton(e.pointerId);if(drag.current?.id===e.pointerId)cancel()}}
         onPointerLeave={()=>{highlight('');guideTo([]);if(pending&&!drag.current)scene.current?.update(layout)}}>
         <canvas tabIndex={-1} ref={canvas} aria-label="3D circuit" />
-        {sockets.map(({id})=><button hidden={!!status || (!guide.includes(id) && !available(layout,byId.get(id)!))} data-guide={guide.includes(id)} key={id} data-socket={id} data-hover={hover===id} data-strip={id.startsWith('BB') && net(id)===net(hover)}
+        {visibleSockets.map(({id})=><button hidden={!!status || (!guide.includes(id) && !available(layout,byId.get(id)!))} data-guide={guide.includes(id)} key={id} data-socket={id} data-hover={hover===id} data-strip={id.startsWith('BB') && net(id)===net(hover)}
           className={id===hover || id===pending?'target':occupied(id)>=0?'taken':''}
           aria-label={id} onClick={()=>clickSocket(id)} onFocus={()=>highlight(id)} onBlur={()=>highlight('')}/>)}
         {bursts.map(key=><i key={key} data-burst={key} className="led-burst" aria-hidden="true"/>)}
@@ -567,12 +581,25 @@ export default function Bench({pwm,setWiring,servoPulseUs,frames,setBus,loadLcd,
       </div>
       <div className="bench-camera">
         <button onClick={()=>scene.current?.fit(true)}><ArrowUp/>Top</button>
+        <button aria-expanded={pinPicker} onClick={()=>setPinPicker(!pinPicker)}>Pins</button>
         <button onClick={()=>scene.current?.fit()}><Box/>Orbit</button>
         <button title="Zoom out" onClick={()=>scene.current?.zoom(.8)}><Minus/></button>
         <button title="Zoom in" onClick={()=>scene.current?.zoom(1.25)}><Plus/></button>
         <button title="Fit all" aria-label="Fit all" onClick={()=>scene.current?.fit()}><Maximize/></button>
       </div>
-      <div className="wire-height" role="group" aria-label="All jumper wires">
+       {pinPicker && <div className="bench-pin-picker">
+        <label>Board <select aria-label="Choose breadboard" value={pinBoard} onChange={e=>setPinBoard(e.target.value)}>
+          <option value="">Choose board</option>
+          {Object.keys(layout.parts).filter(key=>isBoard(key)&&!layout.parts[key].hidden).map(key=><option key={key} value={key}>{key}</option>)}
+        </select></label>
+        <label>Pin <select aria-label="Choose breadboard pin" value="" disabled={!pinBoard || !!status}
+          onChange={e=>{if(e.target.value){highlight(e.target.value);clickSocket(e.target.value)}}}>
+          <option value="">Choose pin</option>
+          {sockets.filter(s=>s.part===pinBoard).map(s=><option key={s.id} value={s.id} disabled={!available(layout,s)||occupied(s.id)>=0}>{s.id}</option>)}
+        </select></label>
+        <button onClick={()=>setPinPicker(false)}>Close</button>
+      </div>}
+      <div className="wire-height"  role="group" aria-label="All jumper wires">
         <span>Wires</span>
         {[true,false].map(flat=><button key={String(flat)}
           aria-pressed={!!layout.flat===flat && layout.wires.every(w=>(w.flat??flat)===flat)}
@@ -603,7 +630,7 @@ export default function Bench({pwm,setWiring,servoPulseUs,frames,setBus,loadLcd,
         {selectedKind==='resistor' && <ResistorValueField key={selectedPart+'-'+selectedProperties.resistance}
           ohms={selectedProperties.resistance??defaultOhms} change={resistance=>setPartOptions({resistance})}/>}
         {selectedPart && kindOf(selectedPart)==='lcd' && <button onClick={()=>flipLCD(selectedPart)}>Flip LCD</button>}
-        {selectedPart && (selectedKind==='led'||selectedKind==='resistor') && layout.parts[selectedPart]?.holes && <button title="Reverse leads in the same holes" onClick={()=>rotate(2)}>180°</button>}
+        {selectedPart && (selectedKind==='led'||selectedKind==='resistor'||isBuzzer(selectedPart)) && layout.parts[selectedPart]?.holes && <button title="Reverse leads in the same holes" onClick={()=>rotate(2)}>180°</button>}
         {(selectedWire || selectedPart) && <button aria-label="Delete selection" title="Delete selection (Backspace)" onClick={deleteSelection}><Trash2/></button>}
         {!!layout.wires[selected]?.bends?.length && <button onClick={()=>{
           const wires=[...layout.wires];
@@ -614,6 +641,17 @@ export default function Bench({pwm,setWiring,servoPulseUs,frames,setBus,loadLcd,
       </div>
     </div>
     {inspector && <aside className="bench-list">
+      {buzzers.length>0 && <section className="lcd-monitor">
+        <h2>Buzzers</h2>
+        <button onClick={sound.toggle} aria-pressed={sound.muted}>{sound.muted?'Unmute':sound.blocked?'Enable audio':'Mute'}</button>
+        {buzzers.map(b=><div key={b.key}>
+          <p><b>{b.active?'Active':'Passive'} {b.key.match(/\d+$/)?.[0]??'1'}</b> · {b.hz?b.hz+' Hz':'Silent'}</p>
+          <p>{b.volts.toFixed(2)} {b.ac?'Vpp':'V'} · ~{b.ma.toFixed(1)} mA{b.ac?' peak':''}</p>
+          {b.issue && <p>{b.issue}</p>}
+          {b.overload && <p>High pin load · Check drive current</p>}
+          {!running && <p>{b.active?'5 V DC · + to supply, − to GND':'1.5 Vpp nominal · Use tone() with a series resistor'}</p>}
+        </div>)}
+      </section>}
       {buttonParts.map(key=><section key={key} className="lcd-monitor">
         <h2>{key.toUpperCase()} <small>Momentary switch</small></h2>
         <p>Hold the cap to press. Drag the case to move.</p>

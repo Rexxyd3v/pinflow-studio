@@ -9,7 +9,7 @@ import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { boardSpecs,boardHoles,type BoardKind,net,available,byId,boundsOf,socketPoint,lcdFlipHeight,sockets,getSockets,kindOf,rgbWireGuide, type Layout, type Wire } from './bench';
+import { isBuzzer,buzzerTypes,isBoard,boardSpecs,boardHoles,type BoardKind,net,available,byId,boundsOf,socketPoint,lcdFlipHeight,sockets,getSockets,kindOf,rgbWireGuide, type Layout, type Wire } from './bench';
 
 const urls = [
   new URL('../PinFlow-3D/arduino-uno-r3-smd.glb',import.meta.url),
@@ -21,6 +21,8 @@ const urls = [
   new URL('../PinFlow-3D/tactile-pushbutton.glb',import.meta.url),
   new URL('../PinFlow-3D/hc-sr04.glb',import.meta.url),
   new URL('../PinFlow-3D/rgb-led-5mm.glb',import.meta.url),
+  new URL('../PinFlow-3D/buzzer-active.glb',import.meta.url),
+  new URL('../PinFlow-3D/buzzer-passive.glb',import.meta.url),
 ];
 
 function release(root:T.Object3D) {
@@ -279,7 +281,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
   grid.material.transparent=true;
   grid.material.opacity=.14;
   scene.add(floor,grid);
-  const groups:Record<string,T.Group>={button:new T.Group(),sonar:new T.Group(),rgb:new T.Group(),servo:new T.Group(),lcd:new T.Group(),halfboard:new T.Group(),fullboard:new T.Group(),breadboard:new T.Group(),uno:new T.Group(),led:new T.Group(),resistor:new T.Group()};
+  const groups:Record<string,T.Group>={activeBuzzer:new T.Group(),passiveBuzzer:new T.Group(),button:new T.Group(),sonar:new T.Group(),rgb:new T.Group(),servo:new T.Group(),lcd:new T.Group(),halfboard:new T.Group(),fullboard:new T.Group(),breadboard:new T.Group(),uno:new T.Group(),led:new T.Group(),resistor:new T.Group()};
   const servos=new Map<string,{horn:T.Object3D;angle:number;target:number}>();
   let lastMotion=0;
   const surfaces=new Map<string,ReturnType<typeof lcdSurface>>();
@@ -427,6 +429,10 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       const flip=part==='lcd' && p.flipped;
       group.position.set(p.x,flip?lcdFlipHeight:0,p.z);
       group.rotation.set(0,-(p.turn??0)*Math.PI/2,flip?Math.PI:0,'YXZ');
+      if(isBuzzer(key)) {
+        group.children[0].position.y=p.holes?8.12:7.1;
+        group.children.slice(1).forEach(node=>node.visible=!p.holes);
+      }
       if(part==='sonar') group.children[0].position.y=p.holes?2.35:0;
       if(part==='button'||part==='rgb') {
         group.children.slice(1).forEach(node=>node.visible=!p.holes);
@@ -515,7 +521,17 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       return model;
     }));
     if(disposed) return;
-    const [uno,led,resistor,jumper,lcd,servo,button,sonar,rgb]=models;
+    const [uno,led,resistor,jumper,lcd,servo,button,sonar,rgb,active,passive]=models;
+    for(const kind of buzzerTypes) {
+      const holder=groups[kind];
+      holder.add(kind==='activeBuzzer'?active:passive);
+      box(holder,0,3.2,0,21.5,6.4,12.4,0x35414b);
+      box(holder,0,6.55,0,21.2,.3,12.1,0x52606b);
+      for(const s of sockets.filter(s=>s.part===kind)) {
+        box(holder,s.x,6.8,0,3.3,.4,3.3,s.x<0?0xcb3638:0x141820);
+        box(holder,s.x,7,0,1.48,.08,1.48,0x080910);
+      }
+    }
     groups.button.add(button);
     groups.sonar.add(sonar);
     groups.rgb.add(rgb);
@@ -617,13 +633,50 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     ray.setFromCamera(new T.Vector2(2*p.x/rect.width-1,1-2*p.y/rect.height),camera);
     return p;
   }
+  // Index board contacts once per placement update. Pointer motion visits only
+  // grid cells around the ray's intersection with the top of each board.
+  let indexedSockets:typeof activeSockets|undefined;
+  let boardIndex=new Map<string,Map<string,typeof activeSockets[number]>>();
+  function candidates(radius:number) {
+    if(indexedSockets!==activeSockets) {
+      indexedSockets=activeSockets;
+      boardIndex=new Map();
+      for(const socket of activeSockets) {
+        if(!isBoard(socket.part)) continue;
+        let grid=boardIndex.get(socket.part);
+        if(!grid) {grid=new Map();boardIndex.set(socket.part,grid);}
+        grid.set(Math.round(socket.x/1.27)+','+Math.round(socket.z/1.27),socket);
+      }
+    }
+    const result=activeSockets.filter(s=>!isBoard(s.part));
+    const hit=ray.ray.intersectPlane(new T.Plane(new T.Vector3(0,1,0),-8),new T.Vector3());
+    if(!hit) return result;
+    // Account for foreshortening at oblique camera angles.
+    const reach=Math.min(30,radius/Math.max(.1,camera.zoom)/Math.max(.08,Math.abs(ray.ray.direction.y)));
+    for(const [key,grid] of boardIndex) {
+      const base=current.parts[key];
+      if(!base || base.hidden) continue;
+      const dx=hit.x-base.x,dz=hit.z-base.z;
+      const angle=(base.turn??0)*Math.PI/2;
+      const x=dx*Math.cos(angle)+dz*Math.sin(angle);
+      const z=-dx*Math.sin(angle)+dz*Math.cos(angle);
+      const [w,d]=boundsOf(key);
+      if(Math.abs(x)>w+reach || Math.abs(z)>d+reach) continue;
+      for(let ix=Math.floor((x-reach)/1.27);ix<=Math.ceil((x+reach)/1.27);ix++)
+        for(let iz=Math.floor((z-reach)/1.27);iz<=Math.ceil((z+reach)/1.27);iz++) {
+          const socket=grid.get(ix+','+iz);
+          if(socket) result.push(socket);
+        }
+    }
+    return result;
+  }
   function nearest(e:PointerEvent) {
     const p=pointer(e);
     const onCap=[...buttonCaps].some(([key,caps])=>groups[key].visible && ray.intersectObjects(caps,false).length>0);
     canvas.style.cursor=onCap?'pointer':'';
     if(onCap) return '';
     let distance=Math.min(16,Math.max(7,camera.zoom*1.35)),id='';
-    for(const socket of activeSockets) {
+    for(const socket of candidates(distance)) {
       if(!available(current,socket)) continue;
       const d=p.distanceTo(screen(position(socket.id)));
       if(d<distance){id=socket.id;distance=d}
@@ -638,7 +691,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       if(i!==index) {used.add(wire.a);used.add(wire.b);}
     });
     let closest='',distance=radius;
-    for(const socket of activeSockets) {
+    for(const socket of candidates(radius)) {
       const part=layout.parts[socket.part];
       if(part.hidden || part.holes) continue;
       const d=cursor.distanceTo(screen(position(socket.id)));
@@ -711,7 +764,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     if(part && current.parts[part].holes && body!.point.y>8.5) return part;
     return nearby || part;
   }
-  return {controls,fit,update,nearest,snapSocket,pick,ground,position,
+  return {controls,fit,update,redraw:draw,nearest,snapSocket,pick,ground,position,
     mark(value:number|string) {
       selection=value;
       draw();

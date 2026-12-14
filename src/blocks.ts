@@ -122,6 +122,8 @@ Blockly.common.defineBlocksWithJsonArray([
   statement('pf_wait', 265, 'Wait %1 ms', [value('MS', 'Number')]),
   statement('pf_mode', 190, 'Set pin %1 to %2', [pins(), mode]),
   statement('pf_high', 190, 'Write pin %1 to HIGH', [pins()]),
+  statement('pf_tone',190,'play tone on pin %1 at %2 Hz',[pins('PIN','8'),value('HZ','Number')]),
+  statement('pf_no_tone',190,'stop tone on pin %1',[pins('PIN','8')]),
   statement('pf_low', 190, 'Write pin %1 to LOW', [pins()]),
   expression('pf_digital', 190, 'read digital pin %1', [pins()], 'Number'),
   expression('pf_analog', 156, 'read analog pin %1', [pins('PIN', 'A0')], 'Number'),
@@ -146,7 +148,7 @@ Blockly.common.defineBlocksWithJsonArray([
 export const categories = [
   { name: 'Events', colour: '#a17113', types: ['pf_setup'] },
   { name: 'Control', colour: '#7353ac', types: ['pf_loop', 'pf_if', 'pf_if_else', 'pf_repeat', 'pf_wait'] },
-  { name: 'Digital I/O', colour: '#167b90', types: ['pf_mode', 'pf_digital', 'pf_high', 'pf_low'] },
+  { name: 'Digital I/O', colour: '#167b90', types: ['pf_mode', 'pf_digital', 'pf_high', 'pf_low', 'pf_tone', 'pf_no_tone'] },
   { name: 'Analog I/O', colour: '#168562', types: ['pf_analog', 'pf_pwm', 'pf_servo', 'pf_distance','pf_map'] },
   { name: 'Logic', colour: '#52729e', types: ['math_number', 'logic_boolean', 'logic_compare', 'logic_operation'] },
   { name: 'Variables', colour: '#a04b75', types: ['variables_set', 'variables_get'] },
@@ -182,7 +184,7 @@ export const toolbox = {
     };
 
     const defaults: Record<string, [string, number]> = {
-      pf_wait: ['MS', 1000], pf_repeat: ['COUNT', 5], pf_pwm: ['DUTY', 128], pf_servo: ['ANGLE', 90],
+      pf_tone: ['HZ', 440], pf_wait: ['MS', 1000], pf_repeat: ['COUNT', 5], pf_pwm: ['DUTY', 128], pf_servo: ['ANGLE', 90],
     };
     return {
       kind: 'category', name, colour,
