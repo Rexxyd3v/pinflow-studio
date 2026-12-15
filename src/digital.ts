@@ -1,4 +1,5 @@
 export type DigitalWiring={
+  analog?:number[];
   nets:{pins:number[];level?:boolean}[];
   sonar:{key:string;trig:number;echo:number;distance:number|null}[];
 };

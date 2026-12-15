@@ -3,3 +3,5 @@ dist/
 src-tauri/target/
 src-tauri/gen/
 .verification/
+/releases/
+/scripts/__pycache__/

@@ -17,8 +17,9 @@ import { useSimulation, elapsed } from './useSimulation.ts';
 import { LibraryBig, CircuitBoard, Blocks, Check, ChevronDown, ChevronUp, CircleCheck, CodeXml, Cpu, Link2, PanelLeft, PanelRight, Play, RefreshCw, Square, Terminal, Upload, X } from 'lucide-react';
 import {cppWorkspace,cppLibraries} from './cppImport.ts';
 import { generate } from './generator.ts';
-import { createProject, maxProjectBytes, parseProject, projectFilename, restoreProject } from './projects.ts';
+import { createProject, maxProjectBytes, parseProject, projectFilename, restoreProject, serializeProject } from './projects.ts';
 import type { Project } from './projects.ts';
+import { emptyBench, initial, lcdExample, restoreBench, recoveryBench, rememberBench, partCount, type Layout } from './bench';
 import { SerialMonitor } from './SerialMonitor.tsx';
 
 const Bench = lazy(()=>import('./Bench.tsx'));
@@ -49,6 +50,9 @@ export function App() {
   const created = useRef(new Date().toISOString());
   const [librariesOpen,setLibrariesOpen]=useState(false);
   const [draft,setDraft]=useState<string>();
+  const [layout, setLayout] = useState(restoreBench);
+  const [legacy,setLegacy]=useState<{backup?:Layout}>();
+  const [projectEpoch, setProjectEpoch] = useState(0);
   const [revision, setRevision] = useState(0);
   const [name, setName] = useState(blink.name);
   const [board, setBoard] = useState<BoardId>('uno');
@@ -195,6 +199,18 @@ export function App() {
     }
   }, [dirty]);
 
+  function editCircuit(next:Layout) {
+    setLegacy(undefined);
+    setLayout(next);
+    changeCounter.current += 1;
+    setDirty(true);
+  }
+
+  useEffect(()=>{
+    // Never cache a built-in fallback as if it were the user's design.
+    if(layout!==initial || projectEpoch>0) rememberBench(layout);
+  },[layout,projectEpoch]);
+
   function load(project: Project, path: string | null, text: string) {
     const workspace = canvas.current;
     if (!workspace) throw new Error('The Blockly workspace is still starting.');
@@ -209,8 +225,16 @@ export function App() {
       Blockly.Events.enable();
     }
     sim.stop();
-    setDraft(undefined);
-    setMode('blocks');
+    setDC(false);
+    const generatedCode=generate(workspace,project.board).code;
+    const pendingCode=project.code===generatedCode?undefined:project.code;
+    setDraft(pendingCode);
+    setLegacy(project.circuit===undefined?{backup:recoveryBench()}:undefined);
+    setLayout(project.circuit ?? emptyBench());
+    setProjectEpoch(epoch=>epoch+1);
+    const design=project.circuit && partCount(project.circuit)>0?project.circuit:undefined;
+    const editingCode=pendingCode!==undefined && project.view!=='circuit';
+    setMode(editingCode?'code':design?'circuit':project.view??'blocks');
     setPin('13');
     requestAnimationFrame(()=>fitBlocks(workspace));
     setName(project.name);
@@ -221,7 +245,7 @@ export function App() {
     setRevision((value) => value + 1);
     setCompiled(null);
     setDirty(false);
-    setStatus(text);
+    setStatus(design?text+' · '+partCount(design)+' parts · '+design.wires.length+' wires':text);
     setError('');
     setTab('build');
     setBuildLog('');
@@ -233,13 +257,13 @@ export function App() {
   }
 
   function newProject() {
-    if (mayReplace()) load(createProject('Untitled', board), null, 'New project');
+    if (mayReplace()) load({...createProject('Untitled', board),circuit:emptyBench()}, null, 'New project');
   }
 
   function loadLcd() {
     if(fileBusy || busy || sim.starting || !mayReplace()) return false;
     try {
-      load(parseProject(JSON.stringify(lcdProject)),null,'LCD example · Run simulation');
+      load({...parseProject(JSON.stringify(lcdProject)),circuit:lcdExample(),view:'circuit'},null,'LCD example · Run simulation');
       setDC(false);
       setMode('circuit');
       return true;
@@ -249,7 +273,7 @@ export function App() {
   function openExample() {
     if (!mayReplace()) return;
     try {
-      load(blinkProject(), null, 'Opened Uno LED Blink example');
+      load({...blinkProject(),circuit:initial}, null, 'Opened Uno LED Blink example');
     } catch (failure) {
       setError(message(failure));
     }
@@ -317,27 +341,33 @@ export function App() {
   }
 
   function openMode(next:Mode) {
-    if(next===mode || (mode==='code' && !applyDraft())) return;
+    if(next===mode || (next==='blocks' && !applyDraft())) return;
     setMode(next);
   }
 
   async function save(as: boolean) {
-    if(!applyDraft()) return;
     const workspace = canvas.current;
     if (!workspace) return;
     setError('');
     setFileBusy(true);
     const counter = changeCounter.current;
     try {
-      const project = createProject(name, board, Blockly.serialization.workspaces.save(workspace), generate(workspace, board), created.current);
-      const contents = JSON.stringify(project, null, 2) + '\n';
+      const generation=generate(workspace,board);
+      const project={
+        ...createProject(name,board,Blockly.serialization.workspaces.save(workspace),generation,created.current),
+        circuit:layout,
+        code:draft ?? generation.code,
+        view:mode,
+      };
+      if(draft!==undefined) project.requiredLibraries=cppLibraries(draft);
+      const contents = serializeProject(project);
       const filename = projectFilename(project.name);
-      if (new TextEncoder().encode(contents).length > maxProjectBytes) throw new Error('Project files are limited to 2 MB.');
+      const summary=partCount(layout)+' parts · '+layout.wires.length+' wires';
       if (desktop) {
         const saved = await native.save(as ? null : file, filename, contents);
         if (!saved) return;
         setFile(saved);
-        setStatus(`Saved ${saved.split(/[/\\]/).pop()}`);
+        setStatus('Saved · '+summary);
       } else {
         const url = URL.createObjectURL(new Blob([contents], { type: 'application/json' }));
         const anchor = document.createElement('a');
@@ -345,7 +375,7 @@ export function App() {
         anchor.download = filename;
         anchor.click();
         setTimeout(() => URL.revokeObjectURL(url), 1000);
-        setStatus(`Exported ${filename}`);
+        setStatus('Exported · '+summary);
       }
       if (counter === changeCounter.current) {
         setName(project.name);
@@ -475,11 +505,23 @@ export function App() {
       {librariesOpen && <LibraryManager close={()=>setLibrariesOpen(false)} required={result?.libraries??[]}
         architecture={board==='uno'?'avr':'esp32'} onInstalled={()=>setCompiled(null)}/>}
 
+      {legacy && <div className="circuit-recovery" role="status">
+        <span>This file has no circuit. {legacy.backup?'The last local design may belong to another project.':'No local design is available.'}</span>
+        {legacy.backup && <button disabled={locked||active} onClick={()=>{
+          editCircuit(legacy.backup!);
+          setProjectEpoch(epoch=>epoch+1);
+          setMode('circuit');
+          setFile(null);
+          setStatus('Local circuit attached · Save as a new project');
+        }}>Attach local circuit ({partCount(legacy.backup)} parts, {legacy.backup.wires.length} wires)</button>}
+        <button className="quiet" aria-label="Dismiss recovery" onClick={()=>setLegacy(undefined)}><X/></button>
+      </div>}
+
       {(error || sim.error) && <div className="inline-error" role="alert">{error || sim.error}
         <button className="quiet" aria-label="Dismiss" onClick={()=>error?setError(''):sim.stop()}><X /></button></div>}
 
       {benchOpen && <Suspense fallback={<div style={{flex:1}}>Loading circuit…</div>}>
-        <Bench tones={sim.latest?.tones} pwm={sim.latest?.pwm} setWiring={sim.setWiring} servoPulseUs={sim.latest?.servoPulseUs} frames={sim.latest?.lcd} setBus={sim.setBus} loadLcd={loadLcd} outputs={sim.latest?.outputs ?? 0} driven={sim.latest?.driven ?? 0} running={active} dc={dc}
+        <Bench key={projectEpoch} layout={layout} setLayout={editCircuit} tones={sim.latest?.tones} pwm={sim.latest?.pwm} setWiring={sim.setWiring} servoPulseUs={sim.latest?.servoPulseUs} frames={sim.latest?.lcd} setBus={sim.setBus} loadLcd={loadLcd} outputs={sim.latest?.outputs ?? 0} driven={sim.latest?.driven ?? 0} running={active} dc={dc}
           power={()=>setDC(!dc)} reportDigital={setDigital} reportIssue={setCircuitIssue} library={showLibrary} inspector={showInspector}/>
       </Suspense>}
       <div hidden={benchOpen && !circuitSerial} className={benchOpen?'circuit-terminal':'workspace'+(showInspector?' with-inspector':'')+(showLibrary?'':' no-library')}>

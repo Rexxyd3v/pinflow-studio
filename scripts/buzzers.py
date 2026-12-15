@@ -222,17 +222,18 @@ def buzzer(active):
         cyl(tin,x,0,(.5-length)/2,.30,length+.5,b=.07,n=32)
     return commit()
 
-view,floor=studio(640,16)
-for active in [True,False]:
-    name='buzzer-active' if active else 'buzzer-passive'
-    objs=buzzer(active)
-    export(name,objs)
-    render(objs,view,floor,(.42,-1,.71),.88,out/(name+'.png'))
+if __name__=='__main__':
+    view,floor=studio(640,16)
+    for active in [True,False]:
+        name='buzzer-active' if active else 'buzzer-passive'
+        objs=buzzer(active)
+        export(name,objs)
+        render(objs,view,floor,(.42,-1,.71),.88,out/(name+'.png'))
 
-# Separate inspection view of the recessed passive PCB and solder fillets.
-underside=buzzer(False)
-for obj in underside:
-    obj.data.transform(Matrix.Rotation(pi,4,'X'))
-preview=out.parent/'docs'/'screenshots'
-preview.mkdir(parents=True,exist_ok=True)
-render(underside,view,floor,(.32,-1,1.1),.88,preview/'buzzer-passive-back.png')
+    # Separate inspection view of the recessed passive PCB and solder fillets.
+    underside=buzzer(False)
+    for obj in underside:
+        obj.data.transform(Matrix.Rotation(pi,4,'X'))
+    preview=out.parent/'docs'/'screenshots'
+    preview.mkdir(parents=True,exist_ok=True)
+    render(underside,view,floor,(.32,-1,1.1),.88,preview/'buzzer-passive-back.png')

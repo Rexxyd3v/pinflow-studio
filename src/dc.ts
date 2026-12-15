@@ -1,7 +1,7 @@
 import {defaultOhms,ledLimits,ledProfile} from './componentValues.ts';
 import type {DigitalWiring} from './digital.ts';
 import type {LcdBus,LcdFrames} from './lcd.ts';
-import { buzzerPins,kindOf, net, pin, rgbChannels, type Layout } from './bench.ts';
+import { trimmerPins,buzzerPins,kindOf, net, pin, rgbChannels, type Layout } from './bench.ts';
 
 // Piecewise-linear LED profiles. Bench faults are simulated
 // open circuits, not estimates of junction temperature or failure time.
@@ -39,6 +39,7 @@ export function solveDC(layout:Layout,outputs=0,driven=outputs,failed:ReadonlySe
     link(net(b),net(a));
   }
   const branches:Branch[]=[];
+  const pots:{key:string;w:string;percent:number}[]=[];
   const controllers:string[]=[];
   const groundPins=['GND','GND 1','GND 2'];
   for(const [key,p] of Object.entries(layout.parts)) {
@@ -58,6 +59,16 @@ export function solveDC(layout:Layout,outputs=0,driven=outputs,failed:ReadonlySe
       supply('5V',5);supply('3V3',3.3);
       if(controllers.length===1) {
         for(let i=0;i<=13;i++) if(driven & (1<<i)) supply('D'+i,outputs & (1<<i)?5:0);
+      }
+    } else if(kind==='trimmer') {
+      const [a,w,b]=(p.holes??trimmerPins.map(id=>pin(key,id))).map(net);
+      const percent=p.wiper??50;
+      pots.push({key,w,percent});
+      // The wiper splits one linear 10 kΩ track. At a stop it touches an end directly.
+      for(const [i,end] of [a,b].entries()) {
+        const ohms=100*(i===0?percent:100-percent);
+        if(ohms===0) connect(w,end);
+        else branches.push({key:key+':'+i,kind:'resistor',a:end,b:w,ohms,knee:0});
       }
     } else if(kind==='button') {
       const [a1,a2,b1,b2]=p.holes??['A1','A2','B1','B2'].map(name=>pin(key,'SW '+name));
@@ -206,6 +217,24 @@ export function solveDC(layout:Layout,outputs=0,driven=outputs,failed:ReadonlySe
   const grounds=controller?groundPins.map(name=>pin(controller,name)):[];
   const rails=controller?[pin(controller,'5V'),pin(controller,'3V3')]:[];
   const digital:DigitalWiring={nets:[],sonar:[]};
+  function potential(id:string) {
+    const r=root(id);
+    return (volts[nodes.get(r.id)??-1]??0)+r.v;
+  }
+  function measured(id:string) {
+    if(!controller || fault) return;
+    const connected=trace(id,true);
+    const reference=root(grounds[0]).id;
+    if(!Array.from(connected).some(name=>root(name).id===reference)) return;
+    return Math.round((potential(id)-potential(grounds[0]))*1e6)/1e6;
+  }
+  const channels=controller?Array.from({length:6},(_,i)=>pin(controller,'A'+i)):[];
+  const analog=channels.map(measured);
+  if(analog.some(v=>v!==undefined)) digital.analog=analog.map(v=>Math.min(5,Math.max(0,v??0)));
+  const trimmers=pots.map(({key,w,percent})=>{
+    const connected=trace(w,false);
+    return {key,percent,volts:measured(w),inputs:channels.filter(id=>connected.has(id))};
+  });
   const visited=new Set<number>();
   for(const [i,id] of gpio.entries()) {
     if(visited.has(i)) continue;
@@ -247,5 +276,5 @@ export function solveDC(layout:Layout,outputs=0,driven=outputs,failed:ReadonlySe
     return {key:c.key,active:c.kind==='activeBuzzer',volts,ma:1000*Math.abs(volts)/c.ohms,pins,
       bypassed:trace(c.a,false).has(c.b)};
   });
-  return {readings,fault,bus,displays,servos,sonars,digital,buzzers};
+  return {trimmers,readings,fault,bus,displays,servos,sonars,digital,buzzers};
 }

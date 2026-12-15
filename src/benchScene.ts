@@ -23,6 +23,7 @@ const urls = [
   new URL('../PinFlow-3D/rgb-led-5mm.glb',import.meta.url),
   new URL('../PinFlow-3D/buzzer-active.glb',import.meta.url),
   new URL('../PinFlow-3D/buzzer-passive.glb',import.meta.url),
+  new URL('../PinFlow-3D/trimmer-103.glb',import.meta.url),
 ];
 
 function release(root:T.Object3D) {
@@ -281,7 +282,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
   grid.material.transparent=true;
   grid.material.opacity=.14;
   scene.add(floor,grid);
-  const groups:Record<string,T.Group>={activeBuzzer:new T.Group(),passiveBuzzer:new T.Group(),button:new T.Group(),sonar:new T.Group(),rgb:new T.Group(),servo:new T.Group(),lcd:new T.Group(),halfboard:new T.Group(),fullboard:new T.Group(),breadboard:new T.Group(),uno:new T.Group(),led:new T.Group(),resistor:new T.Group()};
+  const groups:Record<string,T.Group>={trimmer:new T.Group(),activeBuzzer:new T.Group(),passiveBuzzer:new T.Group(),button:new T.Group(),sonar:new T.Group(),rgb:new T.Group(),servo:new T.Group(),lcd:new T.Group(),halfboard:new T.Group(),fullboard:new T.Group(),breadboard:new T.Group(),uno:new T.Group(),led:new T.Group(),resistor:new T.Group()};
   const servos=new Map<string,{horn:T.Object3D;angle:number;target:number}>();
   let lastMotion=0;
   const surfaces=new Map<string,ReturnType<typeof lcdSurface>>();
@@ -412,6 +413,12 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
   });
   resize();
 
+  function turnDial(key:string,percent:number) {
+    groups[key]?.children[0]?.traverse(node=>{
+      if(node.name.startsWith('Rotor')) node.rotation.y=(50-percent)*2.8*Math.PI/180;
+    });
+  }
+
   function update(next:Layout,preview?:{wire:Wire;point:T.Vector3}) {
     if(current.parts!==next.parts) activeSockets=getSockets(next);
     current=next;
@@ -429,7 +436,8 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       const flip=part==='lcd' && p.flipped;
       group.position.set(p.x,flip?lcdFlipHeight:0,p.z);
       group.rotation.set(0,-(p.turn??0)*Math.PI/2,flip?Math.PI:0,'YXZ');
-      if(isBuzzer(key)) {
+      if(part==='trimmer') turnDial(key,p.wiper??50);
+      if(isBuzzer(key)||part==='trimmer') {
         group.children[0].position.y=p.holes?8.12:7.1;
         group.children.slice(1).forEach(node=>node.visible=!p.holes);
       }
@@ -521,7 +529,19 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       return model;
     }));
     if(disposed) return;
-    const [uno,led,resistor,jumper,lcd,servo,button,sonar,rgb,active,passive]=models;
+    const [uno,led,resistor,jumper,lcd,servo,button,sonar,rgb,active,passive,trimmer]=models;
+    const adapter=groups.trimmer;
+    adapter.add(trimmer);
+    // A thin breakout keeps the three leads visible when off the breadboard.
+    box(adapter,0,.6,0,19.8,1.2,4,0x35414b);
+    box(adapter,0,.6,5.9,4,1.2,7.9,0x35414b);
+    for(const x of [-2.54,0,2.54]) box(adapter,x,1.22,x?0:-2.54,1.2,.12,1.2,0xbfa452);
+    box(adapter,0,.6,-2.7,4,1.2,1.5,0x35414b);
+    for(const s of sockets.filter(s=>s.part==='trimmer')) {
+      box(adapter,s.x,3.9,s.z,3.35,5.4,3.35,0x23282c);
+      box(adapter,s.x,6.8,s.z,3.35,.4,3.35,s.x===0?0xe6ac27:s.x<0?0x141820:0xd53131);
+      box(adapter,s.x,7,s.z,1.48,.08,1.48,0x080910);
+    }
     for(const kind of buzzerTypes) {
       const holder=groups[kind];
       holder.add(kind==='activeBuzzer'?active:passive);
@@ -761,10 +781,17 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
         return {index,height,slot,replace};
       }
     }
+    if(part && kindOf(part)==='trimmer' && body?.object.name.startsWith('Rotor')) return {dial:part};
     if(part && current.parts[part].holes && body!.point.y>8.5) return part;
     return nearby || part;
   }
   return {controls,fit,update,redraw:draw,nearest,snapSocket,pick,ground,position,
+    adjustDial(next:Layout,key:string) {
+      // A wiper change cannot alter jumper paths or socket positions.
+      current=next;
+      turnDial(key,next.parts[key].wiper??50);
+      draw();
+    },
     mark(value:number|string) {
       selection=value;
       draw();

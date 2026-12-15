@@ -127,7 +127,7 @@ export function createUno(hex: string, pins?:{driven:number;servoPulseUs?:Record
     uart.onByteTransmit=byte=>{if(uart.txEnable) serial.outgoing.push(byte);};
     uart.onRxComplete=receive;
   }
-  new AVRADC(cpu, adcConfig);
+  const adc=new AVRADC(cpu, adcConfig);
   if(bus) {
     const twi=new AVRTWI(cpu,twiConfig,16_000_000);
     // Nine SCL periods per byte including the acknowledge bit.
@@ -145,6 +145,7 @@ export function createUno(hex: string, pins?:{driven:number;servoPulseUs?:Record
     if(inputs && inputs.wiring!==wiring) {
       const previous=wiring;
       wiring=inputs.wiring;
+      for(let i=0;i<6;i++) adc.channelValues[i]=wiring.analog?.[i]??0;
       for(const [key] of echoes) if(!wiring.sonar.some(sensor=>sensor.key===key)) echoes.delete(key);
       for(const sensor of wiring.sonar) {
         const old=previous.sonar.find(previous=>previous.key===sensor.key);

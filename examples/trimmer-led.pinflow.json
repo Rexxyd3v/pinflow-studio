@@ -1,0 +1,220 @@
+{
+  "formatVersion": 1,
+  "name": "Trimmer LED dimmer",
+  "board": "uno",
+  "boardConfiguration": {
+    "fqbn": "arduino:avr:uno"
+  },
+  "workspace": {
+    "blocks": {
+      "languageVersion": 0,
+      "blocks": [
+        {
+          "type": "pf_cpp_sketch",
+          "x": 30,
+          "y": 25,
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "pf_cpp_raw",
+                "fields": {
+                  "CODE": "// P 103: 1 to GND, 2 (wiper) to A0, 3 to 5V.\r\n// Optional: D9 through 330 ohms to LED anode, cathode to GND.\r\n"
+                },
+                "next": {
+                  "block": {
+                    "type": "pf_cpp_function",
+                    "fields": {
+                      "NAME": "setup",
+                      "HEAD": "void setup() {"
+                    },
+                    "inputs": {
+                      "DO": {
+                        "block": {
+                          "type": "pf_cpp_call",
+                          "fields": {
+                            "BEFORE": "\r\n  ",
+                            "NAME": "Serial.begin",
+                            "SPACE": "",
+                            "ARGS": "9600",
+                            "AFTER": ";"
+                          },
+                          "next": {
+                            "block": {
+                              "type": "pf_cpp_call",
+                              "fields": {
+                                "BEFORE": "\r\n  ",
+                                "NAME": "pinMode",
+                                "SPACE": "",
+                                "ARGS": "9, OUTPUT",
+                                "AFTER": ";\r\n"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "next": {
+                      "block": {
+                        "type": "pf_cpp_raw",
+                        "fields": {
+                          "CODE": "\r\n\r\n"
+                        },
+                        "next": {
+                          "block": {
+                            "type": "pf_cpp_function",
+                            "fields": {
+                              "NAME": "loop",
+                              "HEAD": "void loop() {"
+                            },
+                            "inputs": {
+                              "DO": {
+                                "block": {
+                                  "type": "pf_cpp_call",
+                                  "fields": {
+                                    "BEFORE": "\r\n  int value = ",
+                                    "NAME": "analogRead",
+                                    "SPACE": "",
+                                    "ARGS": "A0",
+                                    "AFTER": ";"
+                                  },
+                                  "next": {
+                                    "block": {
+                                      "type": "pf_cpp_call",
+                                      "fields": {
+                                        "BEFORE": "\r\n  ",
+                                        "NAME": "analogWrite",
+                                        "SPACE": "",
+                                        "ARGS": "9, map(value, 0, 1023, 0, 255)",
+                                        "AFTER": ";"
+                                      },
+                                      "next": {
+                                        "block": {
+                                          "type": "pf_cpp_call",
+                                          "fields": {
+                                            "BEFORE": "\r\n  ",
+                                            "NAME": "Serial.println",
+                                            "SPACE": "",
+                                            "ARGS": "value",
+                                            "AFTER": ";"
+                                          },
+                                          "next": {
+                                            "block": {
+                                              "type": "pf_cpp_call",
+                                              "fields": {
+                                                "BEFORE": "\r\n  ",
+                                                "NAME": "delay",
+                                                "SPACE": "",
+                                                "ARGS": "100",
+                                                "AFTER": ";\r\n"
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            "next": {
+                              "block": {
+                                "type": "pf_cpp_raw",
+                                "fields": {
+                                  "CODE": "\r\n"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "pinConfiguration": {},
+  "requiredLibraries": [],
+  "metadata": {
+    "createdAt": "2026-12-15T07:11:10.494Z",
+    "updatedAt": "2026-12-15T07:11:10.494Z"
+  },
+  "code": "// P 103: 1 to GND, 2 (wiper) to A0, 3 to 5V.\r\n// Optional: D9 through 330 ohms to LED anode, cathode to GND.\r\nvoid setup() {\r\n  Serial.begin(9600);\r\n  pinMode(9, OUTPUT);\r\n}\r\n\r\nvoid loop() {\r\n  int value = analogRead(A0);\r\n  analogWrite(9, map(value, 0, 1023, 0, 255));\r\n  Serial.println(value);\r\n  delay(100);\r\n}\r\n",
+  "circuit": {
+    "parts": {
+      "uno": {
+        "x": -30,
+        "z": 0
+      },
+      "breadboard": {
+        "x": 44,
+        "z": 0
+      },
+      "resistor": {
+        "x": 37.65,
+        "z": -7.62,
+        "holes": [
+          "BB D4",
+          "BB D9"
+        ],
+        "resistance": 330
+      },
+      "led": {
+        "x": 50.35,
+        "z": -10.16,
+        "holes": [
+          "BB C11",
+          "BB C12"
+        ]
+      },
+      "trimmer": {
+        "x": 44,
+        "z": 7.62,
+        "turn": 0,
+        "holes": [
+          "BB G8",
+          "BB F9",
+          "BB G10"
+        ]
+      }
+    },
+    "wires": [
+      {
+        "a": "D9",
+        "b": "BB A4",
+        "color": "#e43738"
+      },
+      {
+        "a": "BB B9",
+        "b": "BB A11",
+        "color": "#eaa615"
+      },
+      {
+        "a": "BB E12",
+        "b": "GND 2",
+        "color": "#2475dd"
+      },
+      {
+        "a": "5V",
+        "b": "BB J10",
+        "color": "#e43738"
+      },
+      {
+        "a": "GND 1",
+        "b": "BB J8",
+        "color": "#303239"
+      },
+      {
+        "a": "A0",
+        "b": "BB J9",
+        "color": "#eaa615"
+      }
+    ],
+    "flat": true
+  },
+  "view": "circuit"
+}

@@ -23,6 +23,10 @@ function terrain(layout:Layout) {
       const centre=worldPoint(p,{x:0,z:-3});
       surfaces.push({...centre,w:(p.turn??0)%2?11:18,d:(p.turn??0)%2?18:11,top:38,cost:15});
     }
+    else if(kind==='trimmer') {
+      if(!p.holes) add(w,d,7,.6);
+      add(5,5,19,16);
+    }
     else if(isBuzzer(key)) {
       if(!p.holes) add(w,d,7,.6);
       add(6.1,6.1,18,16);

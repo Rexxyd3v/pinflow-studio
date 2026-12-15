@@ -1,7 +1,7 @@
 import {ledProfiles,resistanceBands,type LedColor} from './componentValues.ts';
 
-export type Part = 'activeBuzzer' | 'passiveBuzzer' | 'button' | 'rgb' | 'sonar' | 'servo' | 'lcd' | 'halfboard' | 'fullboard' | 'breadboard' | 'uno' | 'led' | 'resistor';
-export type Point = { x: number; z: number; hidden?: boolean; ledColor?:LedColor; resistance?:number; turn?: number; flipped?:boolean; holes?: string[] };
+export type Part = 'trimmer' | 'activeBuzzer' | 'passiveBuzzer' | 'button' | 'rgb' | 'sonar' | 'servo' | 'lcd' | 'halfboard' | 'fullboard' | 'breadboard' | 'uno' | 'led' | 'resistor';
+export type Point = { x: number; z: number; hidden?: boolean; ledColor?:LedColor; resistance?:number; wiper?:number; turn?: number; flipped?:boolean; holes?: string[] };
 export type Wire = { a: string; b: string; color: string; bends?: Pick<Point,"x"|"z">[]; flat?:boolean };
 export type Layout = { parts: Record<string, Point>; wires: Wire[]; flat?:boolean };
 
@@ -16,7 +16,7 @@ export const colors = {
   Indigo:'#5144cb', Violet:'#964bdd', Purple:'#732598', Magenta:'#d432bd', Pink:'#ff70aa', Rose:'#de185c',
   Brown:'#814528', Tan:'#c79968', White:'#ffffff', Silver:'#c6cbd3', Gray:'#78818e', Black:'#303239',
 };
-export const sizes = { activeBuzzer:[11,7], passiveBuzzer:[11,7], button:[6,7], rgb:[11.5,5], sonar:[23,17], servo:[23,20], lcd:[55,19], halfboard:[42,28],fullboard:[83,28],breadboard:[24,19], uno: [41,28], resistor: [14,7], led: [11,8] };
+export const sizes = { trimmer:[11,10], activeBuzzer:[11,7], passiveBuzzer:[11,7], button:[6,7], rgb:[11.5,5], sonar:[23,17], servo:[23,20], lcd:[55,19], halfboard:[42,28],fullboard:[83,28],breadboard:[24,19], uno: [41,28], resistor: [14,7], led: [11,8] };
 export const initial: Layout = {
   parts: {
     uno:{x:-30,z:0}, breadboard:{x:44,z:0},
@@ -45,6 +45,9 @@ for (const sign of [-1,1]) {
   sockets.push({part:'resistor',id:sign<0?'R1 A':'R1 B',x:sign*10.5,y:7,z:0});
   sockets.push({part:'led',id:sign<0?'LED +':'LED −',x:sign*7,y:7,z:0});
 }
+
+export const trimmerPins=['POT 1','POT W','POT 3'];
+trimmerPins.forEach((id,i)=>sockets.push({part:'trimmer',id,x:(i-1)*8,y:7,z:i===1?8:0}));
 
 export const buzzerTypes=['activeBuzzer','passiveBuzzer'] as const;
 export function isBuzzer(key:string) {
@@ -128,7 +131,7 @@ export function pin(key:string,id:string) {
   if(kind===key) return id;
   const n=key.slice(kind.length);
   if(kind==='uno') return 'U'+n+' '+id;
-  return id.replace(/^(BB[HF]?|SERVO|SONAR|ABZ|PBZ|RGB|SW|LCD|LED|R1)/,prefix=>(prefix==='R1'?'R':prefix)+n);
+  return id.replace(/^(BB[HF]?|SERVO|SONAR|POT|ABZ|PBZ|RGB|SW|LCD|LED|R1)/,prefix=>(prefix==='R1'?'R':prefix)+n);
 }
 
 const templates=new Map<string,Socket[]>();
@@ -218,6 +221,7 @@ function footprints(key:string,p:Point):Footprint[] {
   if(kindOf(key)==='led') return [{...p,r:2.52}];
   if(kindOf(key)==='rgb') return [{...p,r:2.68}];
   const rect=(w:number,h:number)=>p.turn && p.turn%2?{...p,w:h,h:w}:{...p,w,h};
+  if(kindOf(key)==='trimmer') return [rect(4.77,4.77)];
   if(kindOf(key)==='button') return [rect(3.08,3.08)];
   if(kindOf(key)==='sonar') return [
     {...rect(22.4,1.9),...worldPoint(p,{x:0,z:1.2})},
@@ -236,6 +240,7 @@ function overlap(a:Footprint,b:Footprint) {
   return false;
 }
 const leadPatterns={
+  trimmer:[[0,0],[1,-1],[2,0]],
   activeBuzzer:[[0,0],[3,0]],passiveBuzzer:[[0,0],[3,0]],
   led:[[0,0],[1,0]],resistor:[[0,0],[5,0]],rgb:[[0,0],[1,0],[2,0],[3,0]],
   button:[[0,0],[0,-4],[2,0],[2,-4]],
@@ -279,6 +284,7 @@ function mount(layout:Layout,key:string,point:Point,boardKey:string,turn:number,
 
 function componentValues(part:Point|undefined) {
   return {
+    ...(part?.wiper!==undefined?{wiper:part.wiper}:{}),
     ...(part?.ledColor!==undefined?{ledColor:part.ledColor}:{}),
     ...(part?.resistance!==undefined?{resistance:part.resistance}:{}),
   };
@@ -389,24 +395,76 @@ export function removePart(layout:Layout,key:string):Layout {
   return {...layout,parts:next,wires};
 }
 
-export function restoreBench():Layout {
+export function emptyBench():Layout {
+  return {parts:Object.fromEntries(parts.map(key=>[key,{x:0,z:0,hidden:true}])),wires:[]};
+}
+
+export function parseBench(value:unknown):Layout {
+  const invalid=()=>{throw new Error('The project contains an invalid circuit layout.');};
+  const saved=value as Layout;
   try {
-    const saved:Layout=JSON.parse(localStorage.getItem('pinflow.bench.2') || 'null');
-    if(!Array.isArray(saved.wires)) return initial;
-    if([saved,...saved.wires].some(item=>item.flat!==undefined && typeof item.flat!=='boolean')) return initial;
-    if(parts.some(k=>!saved.parts[k]) || Object.keys(saved.parts).some(k=>!/^(activeBuzzer|passiveBuzzer|button|rgb|sonar|servo|lcd|uno|breadboard|halfboard|fullboard|led|resistor)([2-9]|[1-9]\d+)?$/.test(k))) return initial;
-    const valid=new Set(getSockets(saved).map(s=>s.id));
+    if(!saved || !saved.parts || Array.isArray(saved.parts) || typeof saved.parts!=='object' || !Array.isArray(saved.wires)) return invalid();
+    if([saved,...saved.wires].some(item=>item.flat!==undefined && typeof item.flat!=='boolean')) return invalid();
+    if(parts.some(k=>!saved.parts[k]) || Object.keys(saved.parts).some(k=>!/^(trimmer|activeBuzzer|passiveBuzzer|button|rgb|sonar|servo|lcd|uno|breadboard|halfboard|fullboard|led|resistor)([2-9]|[1-9]\d+)?$/.test(k))) return invalid();
+
     for(const key in saved.parts) {
       const p=saved.parts[key];
-      if(p.ledColor!==undefined && (kindOf(key)!=='led' || !Object.hasOwn(ledProfiles,p.ledColor))) return initial;
-      if(p.resistance!==undefined && (kindOf(key)!=='resistor' || !resistanceBands(p.resistance))) return initial;
-      if(p.flipped!==undefined && (typeof p.flipped!=='boolean' || kindOf(key)!=='lcd')) return initial;
-      if(p.turn!==undefined && ![0,1,2,3].includes(p.turn)) return initial;
-      if(!Number.isFinite(p.x)||!Number.isFinite(p.z)||p.holes?.some(id=>!valid.has(id))) return initial;
+      if(p.wiper!==undefined && (kindOf(key)!=='trimmer'||!Number.isFinite(p.wiper)||p.wiper<0||p.wiper>100)) return invalid();
+      if(p.ledColor!==undefined && (kindOf(key)!=='led' || !Object.hasOwn(ledProfiles,p.ledColor))) return invalid();
+      if(p.resistance!==undefined && (kindOf(key)!=='resistor' || !resistanceBands(p.resistance))) return invalid();
+      if(p.flipped!==undefined && (typeof p.flipped!=='boolean' || kindOf(key)!=='lcd')) return invalid();
+      if(p.turn!==undefined && ![0,1,2,3].includes(p.turn)) return invalid();
+      if(!Number.isFinite(p.x)||!Number.isFinite(p.z)||(p.holes!==undefined && (!Array.isArray(p.holes) || !isMountable(kindOf(key)) || p.holes.length!==leadPatterns[kindOf(key) as keyof typeof leadPatterns].length || new Set(p.holes).size!==p.holes.length))) return invalid();
     }
-    if(saved.wires.every(w=>(w.bends===undefined || (Array.isArray(w.bends) && w.bends.every(p=>Number.isFinite(p.x)&&Number.isFinite(p.z)))) && [w.a,w.b].every(id=>valid.has(id)&&available(saved,byId.get(id)!)))) return saved;
-  } catch { return initial; }
-  return initial;
+    const valid=new Set(getSockets(saved).map(s=>s.id));
+    for(const p of Object.values(saved.parts)) {
+      if(!p.holes) continue;
+      const board=byId.get(p.holes[0])?.part;
+      if(!board || !isBoard(board) || p.holes.some(id=>!valid.has(id)||byId.get(id)?.part!==board)) return invalid();
+    }
+    const ends=saved.wires.flatMap(w=>[w.a,w.b]);
+    if(new Set(ends).size!==ends.length) return invalid();
+    if(saved.wires.every(w=>/^#[a-f0-9]{6}$/i.test(w.color) && (w.bends===undefined || (Array.isArray(w.bends) && w.bends.every(p=>Number.isFinite(p.x)&&Number.isFinite(p.z)))) && [w.a,w.b].every(id=>valid.has(id)&&available(saved,byId.get(id)!)))) return saved;
+  } catch {
+    return invalid();
+  }
+  return invalid();
+}
+
+const benchKey='pinflow.bench.2';
+const backupKey='pinflow.lastNonemptyCircuit';
+
+export function partCount(layout:Layout) {
+  return Object.values(layout.parts).filter(p=>!p.hidden).length;
+}
+
+function storedBench(key:string) {
+  try {
+    const json=localStorage.getItem(key);
+    return json?parseBench(JSON.parse(json)):undefined;
+  } catch { return undefined; }
+}
+
+export function restoreBench():Layout {
+  return storedBench(benchKey)??initial;
+}
+
+// Old projects only saved Blockly. Keep the last nonempty local layout
+// available separately so opening an empty or legacy file cannot erase it.
+export function recoveryBench() {
+  const current=storedBench(benchKey);
+  if(current && partCount(current)) return current;
+  return storedBench(backupKey);
+}
+
+export function rememberBench(layout:Layout) {
+  try {
+    if(!partCount(layout)) {
+      const previous=storedBench(benchKey);
+      if(previous && partCount(previous)) localStorage.setItem(backupKey,JSON.stringify(previous));
+    }
+    localStorage.setItem(benchKey,JSON.stringify(layout));
+  } catch { /* Project files are independent of local storage. */ }
 }
 
 // 5V → top + bus → 220 Ω → LED → top − bus → GND.

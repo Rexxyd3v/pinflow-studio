@@ -1,6 +1,6 @@
 import { useMemo, useEffect, useRef, useState } from 'react';
 import { ArrowUp, Box, Maximize, Minus, Plus, RotateCcw, RotateCw, Trash2, Undo2, X } from 'lucide-react';
-import { isBuzzer,colors, setWireHeight, nudgePart, rotatePart, place, snapMount, removePart, available, net, byId, parts, initial, lcdExample, powerExample, restoreBench, kindOf, nextId, getSockets, isBoard, isMountable, rgbChannels, type Layout, type Part, type Point } from './bench';
+import { isBuzzer,colors, setWireHeight, nudgePart, rotatePart, place, snapMount, removePart, available, net, byId, parts, initial, powerExample, kindOf, nextId, getSockets, isBoard, isMountable, rgbChannels, type Layout, type Part, type Point } from './bench';
 import {sonarRange,type DigitalWiring} from './digital.ts';
 import type {LcdBus,LcdFrames} from './lcd.ts';
 import { solveDC } from './dc';
@@ -25,6 +25,7 @@ const catalog = [
   ['servo','SG90 Servo · 180°',new URL('../PinFlow-3D/servo-sg90-180.png',import.meta.url).href],
   ['button','Pushbutton',new URL('../PinFlow-3D/tactile-pushbutton.png',import.meta.url).href],
   ['sonar','HC-SR04 Ultrasonic',new URL('../PinFlow-3D/hc-sr04.png',import.meta.url).href],
+  ['trimmer','Potentiometer 10 kΩ',new URL('../PinFlow-3D/trimmer-103.png',import.meta.url).href],
   ['activeBuzzer','Active buzzer',new URL('../PinFlow-3D/buzzer-active.png',import.meta.url).href],
   ['passiveBuzzer','Passive buzzer',new URL('../PinFlow-3D/buzzer-passive.png',import.meta.url).href],
   ['rgb','RGB LED',new URL('../PinFlow-3D/rgb-led-5mm.png',import.meta.url).href],
@@ -32,11 +33,13 @@ const catalog = [
 type Item = Part | 'wire';
 
 type Drag = {x:number;y:number;id:number} & (
+  {dial:string; initial:number; changed?:boolean} |
   {part:string; origin:Point; result?:Layout} | {start:string;index:number} |
   {index:number; height:number; slot:number; replace:boolean; result?:Layout}
 );
 
-export default function Bench({tones,pwm,setWiring,servoPulseUs,frames,setBus,loadLcd,outputs,driven,running,dc,power,reportDigital,reportIssue,library,inspector}:{
+export default function Bench({layout,setLayout,tones,pwm,setWiring,servoPulseUs,frames,setBus,loadLcd,outputs,driven,running,dc,power,reportDigital,reportIssue,library,inspector}:{
+  layout:Layout;setLayout:(next:Layout)=>void;
   tones?:Tones;
   pwm?:Record<number,number>;setWiring:(wiring:DigitalWiring)=>void;
   servoPulseUs?:Record<number,number>;frames?:LcdFrames;setBus:(bus:LcdBus)=>void;loadLcd:()=>boolean;
@@ -45,10 +48,9 @@ export default function Bench({tones,pwm,setWiring,servoPulseUs,frames,setBus,lo
   const [query,search]=useState('');
   const [adding,add]=useState<Item>();
   const [ghost,setGhost]=useState<Point>();
-  const matches=catalog.filter(([item,name])=>(name+(item==='servo'?' motor micro 9g 180 deg':'')+(item==='lcd'?' i2c 1602 16x2 display':'')+(item.includes('board')?' breadboard':'')+(item==='halfboard'||item==='fullboard'?' power rails':'')+(item==='fullboard'?' long':'')).toLowerCase().includes(query.trim().toLowerCase()));
+  const matches=catalog.filter(([item,name])=>(name+(item==='trimmer'?' trimmer 10 kΩ trimpot pot 10k 10 k ohm 103 variable resistor':'')+(item==='servo'?' motor micro 9g 180 deg':'')+(item==='lcd'?' i2c 1602 16x2 display':'')+(item.includes('board')?' breadboard':'')+(item==='halfboard'||item==='fullboard'?' power rails':'')+(item==='fullboard'?' long':'')).toLowerCase().includes(query.trim().toLowerCase()));
   const canvas=useRef<HTMLCanvasElement>(null);
   const scene=useRef<ReturnType<typeof createBench> | null>(null);
-  const [layout,setLayout]=useState(restoreBench);
   const [history,setHistory]=useState<Layout[]>([]);
   const [color,setColor]=useState(colors.Red);
   const [pending,setPending]=useState('');
@@ -116,7 +118,7 @@ export default function Bench({tones,pwm,setWiring,servoPulseUs,frames,setBus,lo
   },[bursts]);
   const powered=running||test;
   useEffect(()=>{
-    reportDigital(Object.keys(layout.parts).some(k=>['lcd','servo','sonar','button'].includes(kindOf(k))&&!layout.parts[k].hidden) || layout.wires.some(w=>[w.a,w.b].some(id=>/^(U\d+ )?D\d+$/.test(id))));
+    reportDigital(Object.keys(layout.parts).some(k=>['lcd','servo','sonar','button','trimmer'].includes(kindOf(k))&&!layout.parts[k].hidden) || layout.wires.some(w=>[w.a,w.b].some(id=>/^(U\d+ )?D\d+$/.test(id))));
   },[layout,reportDigital]);
   const result=useMemo(()=>solveDC(layout,test&&!running?0x3fff:outputs,test&&!running?0x3fff:driven,failed,frames,pressed,distances),
     [layout,test,running,outputs,driven,failed,frames,pressed,distances]);
@@ -127,20 +129,22 @@ export default function Bench({tones,pwm,setWiring,servoPulseUs,frames,setBus,lo
   useEffect(()=>setWiring(result.digital),[setWiring,result.digital]);
   const rgbParts=Object.keys(layout.parts).filter(key=>kindOf(key)==='rgb'&&!layout.parts[key].hidden);
   const buttonParts=Object.keys(layout.parts).filter(key=>kindOf(key)==='button'&&!layout.parts[key].hidden);
-  const rgbReadings=useMemo(()=>{
-    const readings=result.readings.filter(reading=>reading.channel);
+  const lampReadings=useMemo(()=>{
+    const readings=result.readings;
     const pwmPins=Object.keys(pwm??{});
     if(!pwmPins.length || !readings.length) return readings;
     const highMask=pwmPins.reduce((mask,pin)=>mask|(1<<Number(pin)),outputs);
     const peak=solveDC(layout,highMask,driven,failed,frames,pressed,distances);
     if(peak.fault) return readings;
-    return peak.readings.filter(reading=>reading.channel).map(reading=>{
+    return peak.readings.map((reading,i)=>{
       const pin=/^D(\d+)$/.exec(reading.source??'');
-      return pin?{...reading,ma:reading.ma*(pwm?.[Number(pin[1])]??1)}:reading;
+      const duty=pin?pwm?.[Number(pin[1])]:undefined;
+      return duty===undefined?readings[i]:{...reading,ma:reading.ma*duty};
     });
   },[result,layout,outputs,driven,failed,frames,pressed,distances,pwm]);
   useEffect(()=>setBus(result.bus),[setBus,result.bus]);
-  const lights=useMemo(()=>result.readings.filter(reading=>!reading.channel),[result.readings]);
+  const rgbReadings=useMemo(()=>lampReadings.filter(reading=>reading.channel),[lampReadings]);
+  const lights=useMemo(()=>lampReadings.filter(reading=>!reading.channel),[lampReadings]);
   const wasPowered=useRef(false);
   useEffect(()=>{
     if(wasPowered.current && !powered) {
@@ -204,10 +208,6 @@ export default function Bench({tones,pwm,setWiring,servoPulseUs,frames,setBus,lo
   useEffect(()=>scene.current?.display(result.bus,frames??{},powered),[result.bus,frames,powered,status]);
   useEffect(()=>{scene.current?.mark(selection)},[selection,status]);
   useEffect(()=>{if(running)setTest(false)},[running]);
-  useEffect(()=>{
-    try { localStorage.setItem('pinflow.bench.2',JSON.stringify(layout)); }
-    catch { tell('Unable to save this bench on this device.'); }
-  },[layout]);
 
   function cancel() {
     releaseButton();
@@ -235,6 +235,14 @@ export default function Bench({tones,pwm,setWiring,servoPulseUs,frames,setBus,lo
       previewServo(Object.fromEntries(Object.entries(previewAngles).filter(([key])=>next.parts[key]&&!next.parts[key].hidden)));
     setLayout(next);
     scene.current?.update(next);
+  }
+  const sliding=useRef(false);
+  function adjustDial(key:string,wiper:number,remember:boolean) {
+    if(remember) setHistory(old=>[...old.slice(-39),layout]);
+    const next={...layout,parts:{...layout.parts,[key]:{...layout.parts[key],wiper}}};
+    setLayout(next);
+    scene.current?.adjustDial(next,key);
+    select(key);
   }
   function setPartOptions(options:Pick<Point,'ledColor'|'resistance'>) {
     if(!selectedPart||!selectedProperties) return;
@@ -398,6 +406,10 @@ export default function Bench({tones,pwm,setWiring,servoPulseUs,frames,setBus,lo
       press(target.button,true);
       tell('Pressed · Contacts closed');
       return;
+    } else if(typeof target==='object' && 'dial' in target && target.dial) {
+      drag.current={...start,dial:target.dial,initial:layout.parts[target.dial].wiper??50};
+      select(target.dial);
+      highlight('');
     } else if(typeof target==='object' && 'index' in target && target.index!==undefined) {
       setPending('');
       highlight('');
@@ -423,6 +435,16 @@ export default function Bench({tones,pwm,setWiring,servoPulseUs,frames,setBus,lo
     const engine=scene.current!;
     const d=drag.current;
     if(d && d.id!==e.pointerId) return;
+    if(d && 'dial' in d) {
+      const delta=e.clientX-d.x+d.y-e.clientY;
+      const percent=Math.min(100,Math.max(0,Math.round((d.initial+delta/2)*10)/10));
+      if(percent!==(layout.parts[d.dial].wiper??50)) {
+        adjustDial(d.dial,percent,!d.changed);
+        d.changed=true;
+        tell('Wiper '+percent+'%');
+      }
+      return;
+    }
     if(d && 'slot' in d) {
       if(Math.hypot(d.x-e.clientX,d.y-e.clientY)<4) {
         d.result=undefined;
@@ -475,6 +497,7 @@ export default function Bench({tones,pwm,setWiring,servoPulseUs,frames,setBus,lo
     if(!d || d.id!==e.pointerId) return;
     drag.current=null;
     scene.current!.controls.enabled=true;
+    if('dial' in d) {tell('Drag knob to adjust · Drag case to move');return;}
     if('part' in d) {
       guideTo([]);
       if(d.result && Math.hypot(d.x-e.clientX,d.y-e.clientY)>3) apply(d.result);
@@ -562,9 +585,7 @@ export default function Bench({tones,pwm,setWiring,servoPulseUs,frames,setBus,lo
       <button onClick={()=>{setFailed(new Set());apply(initial);scene.current?.fit()}}><RotateCcw/>Blink example</button>
       <button onClick={()=>{setFailed(new Set());apply(powerExample());scene.current?.fit(true)}}>5V example</button>
       <button disabled={!!status} title="Load the LCD 1602 wiring and example blocks" onClick={()=>{
-        if(!loadLcd()) return;
-        setTest(false);setFailed(new Set());apply(lcdExample());scene.current?.fit(true);
-        tell('LCD 1602 · Click Run simulation');
+        loadLcd();
       }}>LCD example</button>
       <button className="test-led" disabled={running || !(lights.length||rgbParts.length)} aria-pressed={test} onClick={()=>setTest(!test)} title="Drive all digital pins high for a manual test">Test LED</button>
     </div>
@@ -641,6 +662,23 @@ export default function Bench({tones,pwm,setWiring,servoPulseUs,frames,setBus,lo
       </div>
     </div>
     {inspector && <aside className="bench-list">
+      {result.trimmers.map(({key,percent,volts,inputs})=><section key={key} className="lcd-monitor servo-monitor">
+        <h2>{key.toUpperCase()} <small>103 · 10 kΩ</small></h2>
+        <label>Wiper <output>{percent}%</output>
+          <input type="range" min="0" max="100" step="0.1" value={percent} aria-label={key+' wiper'}
+            onPointerDown={e=>{cancel();e.currentTarget.setPointerCapture(e.pointerId);sliding.current=false;}}
+            onLostPointerCapture={()=>{sliding.current=false;}}
+            onChange={e=>{
+              adjustDial(key,e.target.valueAsNumber,!sliding.current);
+              sliding.current=e.nativeEvent.type!=='keydown' && e.currentTarget.matches(':active');
+            }}/>
+        </label>
+        <p>1–W {Number((percent/10).toFixed(2))} kΩ · W–3 {Number(((100-percent)/10).toFixed(2))} kΩ</p>
+        <strong>{!powered?'Power off':result.fault?'Circuit fault':volts===undefined?'Floating wiper':(inputs.join(', ')||'W')+' · '+volts.toFixed(2)+' V'}</strong>
+        <p>Drag knob to adjust · Drag case to move</p>
+        <p>{layout.parts[key].holes?.map((id,i)=>['1','W','3'][i]+' = '+id).join(' · ')??'1 (black) · W (yellow) · 3 (red)'}</p>
+        <p>Example: 1 → GND · W → A0 · 3 → 5V</p>
+      </section>)}
       {buzzers.length>0 && <section className="lcd-monitor">
         <h2>Buzzers</h2>
         <button onClick={sound.toggle} aria-pressed={sound.muted}>{sound.muted?'Unmute':sound.blocked?'Enable audio':'Mute'}</button>
@@ -730,7 +768,7 @@ export default function Bench({tones,pwm,setWiring,servoPulseUs,frames,setBus,lo
       <p>Click one socket, then another to connect. The green ring shows where the plug will land.</p>
       <p>Drag a wire to bend it or a plug to reconnect it. Select a wire or part and press Backspace or Delete to remove it.</p>
       <p>Use the arrow keys to move a selected part one hole at a time. Press R to rotate a part or Shift+R to reverse. Drag empty space to orbit. Right-drag to pan. Scroll to zoom. Esc cancels wiring.</p>
-      <p>Bench saved locally on this device.</p>
+      <p>Save the project to keep this circuit with its code and blocks.</p>
     </aside>}
   </div>;
 }

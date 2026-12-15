@@ -1,5 +1,6 @@
 import * as Blockly from 'blockly';
 import { blockTypes } from './blocks.ts';
+import { parseBench, type Layout } from './bench.ts';
 import { boards } from './boards.ts';
 import type { BoardId } from './boards.ts';
 import type { Generation } from './generator.ts';
@@ -14,6 +15,9 @@ export interface Project {
   board: BoardId;
   boardConfiguration: { fqbn: string };
   workspace: WorkspaceState;
+  circuit?: Layout;
+  code?: string;
+  view?: 'circuit' | 'code' | 'blocks';
   pinConfiguration: Generation['pins'];
   requiredLibraries: string[];
   metadata: { createdAt: string; updatedAt: string };
@@ -36,6 +40,15 @@ export function createProject(
     requiredLibraries: generation?.libraries ?? [],
     metadata: { createdAt, updatedAt: new Date().toISOString() },
   };
+}
+
+// All Save, Save As and browser exports must include the actual design.
+export function serializeProject(project:Project & Required<Pick<Project,'circuit'|'view'>>) {
+  const contents=JSON.stringify(project,null,2)+'\n';
+  if(new TextEncoder().encode(contents).length>maxProjectBytes) throw new Error('Project files are limited to 2 MB.');
+  // Validate the on-disk representation before replacing an existing file.
+  parseBench(JSON.parse(contents).circuit);
+  return contents;
 }
 
 export function projectFilename(name: string): string {
@@ -110,6 +123,10 @@ export function parseProject(source: string): Project {
       !record(data.metadata) || !timestamp(data.metadata.createdAt) || !timestamp(data.metadata.updatedAt)) {
     throw new Error('This PinFlow project has missing or invalid settings.');
   }
+  if(data.circuit!==undefined) parseBench(data.circuit);
+  if(data.code!==undefined && typeof data.code!=='string') throw new Error('The project contains invalid Arduino code.');
+  if(data.view!==undefined && !['circuit','code','blocks'].some(view=>view===data.view))
+    throw new Error('The project contains an invalid workspace view.');
   checkWorkspace(data.workspace);
 
   // Validate with the same serializers before replacing the user's visible workspace.
