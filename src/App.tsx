@@ -486,12 +486,14 @@ export function App() {
             <Icon />{label}</button>)}
         </nav>
         <div className="actions">
-          <button aria-label="Arduino Library Manager" title={desktop?'Arduino Library Manager':'Open the Windows app to manage Arduino libraries'}
-            disabled={!desktop||locked||sim.starting} onClick={()=>setLibrariesOpen(true)}><LibraryBig/><span>Libraries</span></button>
-          <button onClick={compile} disabled={!desktop||locked||sim.starting} title={desktop?'Compile sketch':'Compile in Windows app'} aria-label="Compile">
-            <Check /><span>{busy==='compile'?'Compiling…':'Compile'}</span></button>
-          <button onClick={upload} disabled={!desktop||locked||!canUpload||sim.starting} aria-label="Upload"
-            title={canUpload?'Upload to '+port:'Compile the current sketch and select a port'}><Upload /><span>{busy==='upload'?'Uploading…':'Upload'}</span></button>
+          <div className="action-group">
+            <button aria-label="Arduino Library Manager" title={desktop?'Arduino Library Manager':'Open the Windows app to manage Arduino libraries'}
+              disabled={!desktop||locked||sim.starting} onClick={()=>setLibrariesOpen(true)}><LibraryBig/><span>Libraries</span></button>
+            <button onClick={compile} disabled={!desktop||locked||sim.starting} title={desktop?'Compile sketch':'Compile in Windows app'} aria-label="Compile">
+              <Check /><span>{busy==='compile'?'Compiling…':'Compile'}</span></button>
+            <button onClick={upload} disabled={!desktop||locked||!canUpload||sim.starting} aria-label="Upload"
+              title={canUpload?'Upload to '+port:'Compile the current sketch and select a port'}><Upload /><span>{busy==='upload'?'Uploading…':'Upload'}</span></button>
+          </div>
           <button className="primary" onClick={toggleRun}
             title={active?'Stop simulation':powerOnly?'Simulate DC power without compiling':sim.unavailable || 'Run Uno firmware'}
             aria-label={active?'Stop simulation':'Run simulation'}

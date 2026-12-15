@@ -1,5 +1,5 @@
 import { useMemo, useEffect, useRef, useState } from 'react';
-import { ArrowUp, Box, Maximize, Minus, Plus, RotateCcw, RotateCw, Trash2, Undo2, X } from 'lucide-react';
+import { ArrowUp, BookOpen, Box, ChevronDown, Maximize, Minus, Plus, RotateCw, Trash2, Undo2, X } from 'lucide-react';
 import { isBuzzer,colors, setWireHeight, nudgePart, rotatePart, place, snapMount, removePart, available, net, byId, parts, initial, powerExample, kindOf, nextId, getSockets, isBoard, isMountable, rgbChannels, type Layout, type Part, type Point } from './bench';
 import {sonarRange,type DigitalWiring} from './digital.ts';
 import type {LcdBus,LcdFrames} from './lcd.ts';
@@ -65,8 +65,7 @@ export default function Bench({layout,setLayout,tones,pwm,setWiring,servoPulseUs
   const [notice,tell]=useState('');
   const [guide,guideTo]=useState<string[]>([]);
   const [hover,highlight]=useState('');
-  const [pinPicker,setPinPicker]=useState(false);
-  const [pinBoard,setPinBoard]=useState('');
+  const [hudOpen,setHudOpen]=useState(false);
   const [status,setStatus]=useState('Loading models…');
   const [test,setTest]=useState(false);
   const [pressed,setPressed]=useState<ReadonlySet<string>>(new Set());
@@ -574,20 +573,22 @@ export default function Bench({layout,setLayout,tones,pwm,setWiring,servoPulseUs
     </aside>}
     {ghost && adding && !guide.length && !hover && <img className="model-ghost" alt="" style={{left:ghost.x,top:ghost.z}} src={catalog.find(([key])=>key===adding)![2]}/>}
     <div className="bench-tools">
-      <button disabled={running&&!dc} aria-pressed={dc} title="Power the Uno supply pins without a sketch"
-        onClick={()=>{setTest(false);power()}}>{dc?'Stop DC':'DC power'}</button>
       <WireColors color={color} change={value=>{setColor(value);select(-1)}}/>
-      <button aria-label="Rotate 90 degrees" aria-keyshortcuts="R" disabled={!selectedPart}
-        title={selectedPart?'Rotate 90° (R) · Shift+R for reverse':'Select a component to rotate'}
-        onClick={()=>rotate()}><RotateCw/>Rotate</button>
-      <button title="Undo (Ctrl+Z)" disabled={!history.length} onClick={()=>apply(history[history.length-1],true)}><Undo2/>Undo</button>
-      <button disabled={!layout.wires.length} onClick={()=>apply({...layout,wires:[]})}>Clear wires</button>
-      <button onClick={()=>{setFailed(new Set());apply(initial);scene.current?.fit()}}><RotateCcw/>Blink example</button>
-      <button onClick={()=>{setFailed(new Set());apply(powerExample());scene.current?.fit(true)}}>5V example</button>
-      <button disabled={!!status} title="Load the LCD 1602 wiring and example blocks" onClick={()=>{
-        loadLcd();
-      }}>LCD example</button>
-      <button className="test-led" disabled={running || !(lights.length||rgbParts.length)} aria-pressed={test} onClick={()=>setTest(!test)} title="Drive all digital pins high for a manual test">Test LED</button>
+      <div className="bench-tool-group">
+        <button aria-label="Rotate 90 degrees" aria-keyshortcuts="R" disabled={!selectedPart}
+          title={selectedPart?'Rotate 90° (R) · Shift+R for reverse':'Select a component to rotate'}
+          onClick={()=>rotate()}><RotateCw/>Rotate</button>
+        <button title="Undo (Ctrl+Z)" disabled={!history.length} onClick={()=>apply(history[history.length-1],true)}><Undo2/>Undo</button>
+        <button disabled={!layout.wires.length} onClick={()=>apply({...layout,wires:[]})}><Trash2/>Clear wires</button>
+      </div>
+      <div className="bench-tools-right">
+        <ExamplesMenu
+          blink={()=>{setFailed(new Set());apply(initial);scene.current?.fit()}}
+          power={()=>{setFailed(new Set());apply(powerExample());scene.current?.fit(true)}}
+          lcd={()=>{loadLcd();}}
+          lcdDisabled={!!status}
+        />
+      </div>
     </div>
     <div className="bench-main">
       <div className="bench-view" onPointerDownCapture={down} onPointerMove={move} onPointerUp={up}
@@ -600,32 +601,38 @@ export default function Bench({layout,setLayout,tones,pwm,setWiring,servoPulseUs
         {bursts.map(key=><i key={key} data-burst={key} className="led-burst" aria-hidden="true"/>)}
         {status && <span className="bench-status">{status}</span>}
       </div>
-      <div className="bench-camera">
-        <button onClick={()=>scene.current?.fit(true)}><ArrowUp/>Top</button>
-        <button aria-expanded={pinPicker} onClick={()=>setPinPicker(!pinPicker)}>Pins</button>
-        <button onClick={()=>scene.current?.fit()}><Box/>Orbit</button>
-        <button title="Zoom out" onClick={()=>scene.current?.zoom(.8)}><Minus/></button>
-        <button title="Zoom in" onClick={()=>scene.current?.zoom(1.25)}><Plus/></button>
-        <button title="Fit all" aria-label="Fit all" onClick={()=>scene.current?.fit()}><Maximize/></button>
-      </div>
-       {pinPicker && <div className="bench-pin-picker">
-        <label>Board <select aria-label="Choose breadboard" value={pinBoard} onChange={e=>setPinBoard(e.target.value)}>
-          <option value="">Choose board</option>
-          {Object.keys(layout.parts).filter(key=>isBoard(key)&&!layout.parts[key].hidden).map(key=><option key={key} value={key}>{key}</option>)}
-        </select></label>
-        <label>Pin <select aria-label="Choose breadboard pin" value="" disabled={!pinBoard || !!status}
-          onChange={e=>{if(e.target.value){highlight(e.target.value);clickSocket(e.target.value)}}}>
-          <option value="">Choose pin</option>
-          {sockets.filter(s=>s.part===pinBoard).map(s=><option key={s.id} value={s.id} disabled={!available(layout,s)||occupied(s.id)>=0}>{s.id}</option>)}
-        </select></label>
-        <button onClick={()=>setPinPicker(false)}>Close</button>
-      </div>}
-      <div className="wire-height"  role="group" aria-label="All jumper wires">
-        <span>Wires</span>
-        {[true,false].map(flat=><button key={String(flat)}
-          aria-pressed={!!layout.flat===flat && layout.wires.every(w=>(w.flat??flat)===flat)}
-          title={flat?'Route all jumpers along the surface':'Raise all jumpers above the circuit'}
-          onClick={()=>apply(setWireHeight(layout,flat))}>{flat?'Flat':'Raised'}</button>)}
+      <div className={'bench-hud'+(hudOpen?' open':'')} role="toolbar" aria-label="Viewport and wire controls">
+        <button type="button" className="hud-toggle" aria-expanded={hudOpen} aria-label={hudOpen?'Hide view and wire controls':'Show view and wire controls'} title={hudOpen?'Hide controls':'View & wire controls'} onClick={()=>setHudOpen(!hudOpen)}>
+          <svg className="hud-dots" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">
+            <circle cx="5" cy="5" r="1.7" fill="currentColor" />
+            <circle cx="11" cy="5" r="1.7" fill="currentColor" />
+            <circle cx="5" cy="11" r="1.7" fill="currentColor" />
+            <circle cx="11" cy="11" r="1.7" fill="currentColor" />
+          </svg>
+        </button>
+        {hudOpen && <>
+          <span className="hud-sep" aria-hidden="true" />
+          <div className="hud-group" role="group" aria-label="Camera views">
+            <button onClick={()=>scene.current?.fit(true)}><ArrowUp/>Top</button>
+            <button onClick={()=>scene.current?.fit()}><Box/>Orbit</button>
+          </div>
+          <span className="hud-sep" aria-hidden="true" />
+          <div className="hud-group hud-zoom" role="group" aria-label="Zoom">
+            <button title="Zoom out" aria-label="Zoom out" onClick={()=>scene.current?.zoom(.8)}><Minus/></button>
+            <button title="Zoom in" aria-label="Zoom in" onClick={()=>scene.current?.zoom(1.25)}><Plus/></button>
+            <button title="Fit all" aria-label="Fit all" onClick={()=>scene.current?.fit()}><Maximize/></button>
+          </div>
+          <span className="hud-sep" aria-hidden="true" />
+          <div className="wire-height" role="group" aria-label="All jumper wires">
+            <span>Wires</span>
+            <div className="wire-height-track">
+              {[true,false].map(flat=><button key={String(flat)}
+                aria-pressed={!!layout.flat===flat && layout.wires.every(w=>(w.flat??flat)===flat)}
+                title={flat?'Route all jumpers along the surface':'Raise all jumpers above the circuit'}
+                onClick={()=>apply(setWireHeight(layout,flat))}>{flat?'Flat':'Raised'}</button>)}
+            </div>
+          </div>
+        </>}
       </div>
       {(fault || failed.size>0) && <div role="alert" className="dc-alert">{fault || 'LED burned out · Check current limiting'}
         {!fault && !powered && <button onClick={()=>setFailed(new Set())}>Replace failed LEDs</button>}</div>}
@@ -770,5 +777,33 @@ export default function Bench({layout,setLayout,tones,pwm,setWiring,servoPulseUs
       <p>Use the arrow keys to move a selected part one hole at a time. Press R to rotate a part or Shift+R to reverse. Drag empty space to orbit. Right-drag to pan. Scroll to zoom. Esc cancels wiring.</p>
       <p>Save the project to keep this circuit with its code and blocks.</p>
     </aside>}
+  </div>;
+}
+
+function ExamplesMenu({blink,power,lcd,lcdDisabled}:{blink:()=>void;power:()=>void;lcd:()=>void;lcdDisabled:boolean}) {
+  const [open,setOpen]=useState(false);
+  const menu=useRef<HTMLDivElement>(null);
+  const trigger=useRef<HTMLButtonElement>(null);
+  useEffect(()=>{
+    const outside=(e:PointerEvent)=>{if(!menu.current?.contains(e.target as Node)) setOpen(false);};
+    const key=(e:KeyboardEvent)=>{
+      if(e.key==='Escape'&&open){setOpen(false);trigger.current?.focus();}
+    };
+    window.addEventListener('pointerdown',outside);
+    window.addEventListener('keydown',key);
+    return()=>{
+      window.removeEventListener('pointerdown',outside);
+      window.removeEventListener('keydown',key);
+    };
+  },[open]);
+  return <div className="bench-examples-menu" ref={menu} onBlur={e=>{if(e.relatedTarget&&!e.currentTarget.contains(e.relatedTarget)) setOpen(false);}}>
+    <button className="bench-tool-pill" type="button" ref={trigger} aria-haspopup="menu" aria-expanded={open} onClick={()=>setOpen(!open)}>
+      <BookOpen />Examples<ChevronDown className="examples-chevron" />
+    </button>
+    {open && <div className="examples-dropdown" role="menu" aria-label="Examples">
+      <button type="button" role="menuitem" onClick={()=>{setOpen(false);blink();}}>Blink example</button>
+      <button type="button" role="menuitem" onClick={()=>{setOpen(false);power();}}>5V example</button>
+      <button type="button" role="menuitem" disabled={lcdDisabled} title="Load the LCD 1602 wiring and example blocks" onClick={()=>{setOpen(false);lcd();}}>LCD example</button>
+    </div>}
   </div>;
 }
