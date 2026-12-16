@@ -13,6 +13,7 @@ use std::{
 use tauri::{ipc::Channel, AppHandle, Manager};
 use tempfile::TempDir;
 
+const ESP8266_INDEX: &str = "https://arduino.esp8266.com/stable/package_esp8266com_index.json";
 const ESP32_INDEX: &str = "https://espressif.github.io/arduino-esp32/package_esp32_index.json";
 const INSTALL_CLI: &str =
     "Arduino CLI was not found. Install Arduino CLI or set PINFLOW_ARDUINO_CLI to its full executable path and restart PinFlow.";
@@ -22,35 +23,44 @@ static BUILD_ID: AtomicU32 = AtomicU32::new(1);
 #[serde(rename_all = "lowercase")]
 pub enum Board {
     Uno,
+    Nano,
+    Esp8266,
     Esp32,
+    Nodemcu,
 }
 
 impl Board {
     fn fqbn(self) -> &'static str {
         match self {
             Self::Uno => "arduino:avr:uno",
-            Self::Esp32 => "esp32:esp32:esp32",
+            Self::Nano => "arduino:avr:nano:cpu=atmega328",
+            Self::Esp8266 => "esp8266:esp8266:nodemcuv2",
+            Self::Esp32 | Self::Nodemcu => "esp32:esp32:esp32",
         }
     }
 
     fn core(self) -> &'static str {
         match self {
-            Self::Uno => "arduino:avr",
-            Self::Esp32 => "esp32:esp32",
+            Self::Uno | Self::Nano => "arduino:avr",
+            Self::Esp8266 => "esp8266:esp8266",
+            Self::Esp32 | Self::Nodemcu => "esp32:esp32",
         }
     }
 
     fn artifact(self) -> &'static str {
         match self {
-            Self::Uno => "PinFlowSketch.ino.hex",
-            Self::Esp32 => "PinFlowSketch.ino.bin",
+            Self::Uno | Self::Nano => "PinFlowSketch.ino.hex",
+            Self::Esp8266 | Self::Esp32 | Self::Nodemcu => "PinFlowSketch.ino.bin",
         }
     }
 
     fn install(self) -> String {
         match self {
-            Self::Uno => "arduino-cli core update-index\narduino-cli core install arduino:avr".into(),
-            Self::Esp32 => format!(
+            Self::Esp8266 => format!(
+                "arduino-cli core update-index --additional-urls {ESP8266_INDEX}\narduino-cli core install esp8266:esp8266 --additional-urls {ESP8266_INDEX}"
+            ),
+            Self::Uno | Self::Nano => "arduino-cli core update-index\narduino-cli core install arduino:avr".into(),
+            Self::Esp32 | Self::Nodemcu => format!(
                 "arduino-cli core update-index --additional-urls {ESP32_INDEX}\narduino-cli core install esp32:esp32 --additional-urls {ESP32_INDEX}"
             ),
         }
@@ -80,6 +90,7 @@ pub struct ToolchainStatus {
     version: String,
     uno: Option<String>,
     esp32: Option<String>,
+    esp8266: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -175,6 +186,7 @@ pub async fn toolchain_status() -> Result<ToolchainStatus, String> {
             version: String::from_utf8_lossy(&version).trim().into(),
             uno: installed(&cores, Board::Uno),
             esp32: installed(&cores, Board::Esp32),
+            esp8266: installed(&cores, Board::Esp8266),
         })
     }).await.map_err(|error| error.to_string())?
 }
@@ -226,7 +238,7 @@ pub async fn compile_sketch(
         let _ = output.send(format!("Checking {}…\n", board.core()));
         let version = installed(&cores(&cli)?, board)
             .ok_or_else(|| format!("The {} board core is missing. Install it using:\n{}", board.core(), board.install()))?;
-        if board == Board::Esp32 && version.split('.').next().and_then(|major| major.parse::<u32>().ok()).unwrap_or(0) < 3 {
+        if matches!(board, Board::Esp32 | Board::Nodemcu) && version.split('.').next().and_then(|major| major.parse::<u32>().ok()).unwrap_or(0) < 3 {
             return Err(format!("Update the ESP32 core to version 3 or newer for the ESP32 blocks.\n{}", board.install()));
         }
         let folder = tempfile::Builder::new().prefix("pinflow-").tempdir().map_err(|error| error.to_string())?;
@@ -254,9 +266,9 @@ pub async fn compile_sketch(
             .filter(|path| path.extension().and_then(OsStr::to_str).is_some_and(|ext| matches!(ext, "hex" | "bin")))
             .map(|path| path.to_string_lossy().into_owned()).collect();
         artifacts.sort();
-        let uno_hex = if board == Board::Uno {
+        let uno_hex = if matches!(board, Board::Uno | Board::Nano) {
             Some(fs::read_to_string(&primary)
-                .map_err(|error| format!("Could not read Uno firmware: {error}"))?)
+                .map_err(|error| format!("Could not read AVR firmware: {error}"))?)
         } else {
             None
         };
@@ -295,7 +307,14 @@ pub async fn upload_sketch(
             "--input-dir".as_ref(), firmware.as_os_str(), sketch.as_os_str(),
         ], &output)?;
         if !status.success() {
-            return Err(format!("Arduino CLI upload failed ({status}). Check the port, board, USB cable and upload log."));
+            let hint = if board == Board::Esp8266 {
+                " For manual download mode, hold FLASH, tap RST, then release FLASH when writing starts."
+            } else if board == Board::Nano {
+                " Check the ATmega328P bootloader. Older Nano clones may require the old bootloader profile."
+            } else if board != Board::Uno {
+                " If the log says Failed to connect, hold BOOT while connecting. Release BOOT when writing starts. Check the USB data cable and the selected COM port."
+            } else { "" };
+            return Err(format!("Arduino CLI upload failed ({status}). Check the port, board, USB cable and upload log.{hint}"));
         }
         Ok(())
     }).await.map_err(|error| error.to_string())?

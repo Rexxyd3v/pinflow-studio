@@ -4,9 +4,11 @@ import type { ChangeEvent } from 'react';
 import lcdProject from '../examples/uno-lcd.pinflow.json';
 import blink from '../examples/uno-led-blink.pinflow.json';
 import {isEsp} from './espPins.ts';
+import nanoBlink from '../examples/arduino-nano-blink.pinflow.json';
+import wifiBlink from '../examples/nodemcu-esp8266-v2-blink.pinflow.json';
 import devKitBlink from '../examples/esp32-devkit-blink.pinflow.json';
 import nodeBlink from '../examples/nodemcu-32s-blink.pinflow.json';
-import { boards } from './boards.ts';
+import { boards,isAvr } from './boards.ts';
 import type { BoardId } from './boards.ts';
 import { desktop, message, native } from './desktop.ts';
 import type { Build, Port, Toolchain } from './desktop.ts';
@@ -44,6 +46,7 @@ function blinkProject() {
 }
 type Tab = typeof tabs[number][0];
 const capped = (previous: string, line: string) => (previous + line).slice(-150000);
+const wifiIndex='https://arduino.esp8266.com/stable/package_esp8266com_index.json';
 const espIndex = 'https://espressif.github.io/arduino-esp32/package_esp32_index.json';
 
 export function App() {
@@ -124,7 +127,7 @@ export function App() {
   const result=useMemo(()=>draft===undefined?generated:{
     code:draft, diagnostics:[], pins:{}, libraries:cppLibraries(draft)
   },[draft,generated]);
-  const canUpload = Boolean(compiled && compiled.source === result?.code && compiled.board === board && port);
+  const canUpload = Boolean(desktop && result?.code && !result.diagnostics.some(d=>d.severity==='error') && port);
   const sim = useSimulation(board, result?.code ?? '', layout, simulationFirmware);
   const probe = { board, sim, pin, setPin, pins: result?.pins ?? {} };
   const filename = projectFilename(name).replace(/\.pinflow\.json$/, '.ino').replaceAll(' ', '_');
@@ -263,19 +266,20 @@ export function App() {
     if (mayReplace()) load({...createProject('Untitled', board),circuit:emptyBench()}, null, 'New project');
   }
 
-  function loadExample(example: "lcd"|"espDev"|"nodeMcu"|"espLcd"|"nodeLcd") {
+  function loadExample(example: "lcd"|"espDev"|"nodeMcu"|"espLcd"|"nodeLcd"|"nano"|"nodeWifi"|"nanoLcd"|"wifiLcd") {
     if(fileBusy || busy || sim.starting || !mayReplace()) return false;
     try {
-      const lcdBoard=example==='espLcd'?'espDev':example==='nodeLcd'?'nodeMcu':undefined;
-      const project=parseProject(JSON.stringify(example==='lcd'||lcdBoard?lcdProject:example==='espDev'?devKitBlink:nodeBlink));
+      const lcdBoard=example==='nanoLcd'?'nano':example==='wifiLcd'?'nodeWifi':example==='espLcd'?'espDev':example==='nodeLcd'?'nodeMcu':undefined;
+      const project=parseProject(JSON.stringify(example==='lcd'||lcdBoard?lcdProject:example==='nano'?nanoBlink:example==='nodeWifi'?wifiBlink:example==='espDev'?devKitBlink:nodeBlink));
       if(example==='lcd'||lcdBoard) project.circuit=lcdExample(lcdBoard);
+      if(example==='nodeMcu') project.board='nodemcu';
       if(lcdBoard) {
-        project.board='esp32';
-        project.boardConfiguration={fqbn:boards.esp32.fqbn};
-        project.name=lcdBoard==='espDev'?'ESP32 DevKit LCD':'NodeMCU LCD';
+        project.board=lcdBoard==='nano'?'nano':lcdBoard==='nodeWifi'?'esp8266':lcdBoard==='nodeMcu'?'nodemcu':'esp32';
+        project.boardConfiguration={fqbn:boards[project.board].fqbn};
+        project.name=lcdBoard==='nano'?'Arduino Nano LCD':lcdBoard==='nodeWifi'?'ESP8266 V2 LCD':lcdBoard==='espDev'?'ESP32 DevKit LCD':'NodeMCU LCD';
       }
       load({...project,view:'circuit'},null,project.name+' · Run simulation');
-      if(example!=='lcd') setPin('2');
+      setPin(isAvr(project.board)?'13':example==='nodeWifi'?'5':'2');
       setDC(false);
       setMode('circuit');
       return true;
@@ -437,7 +441,17 @@ export function App() {
   }
 
   async function upload() {
-    if (!canUpload || !compiled) return;
+    if (!canUpload || locked || sim.starting) return;
+    const startedAt=changeCounter.current;
+    // Upload always belongs to the source and target currently selected.
+    const ready=compiled && compiled.source===result?.code && compiled.board===board ? compiled.build : await compile();
+    if(!ready) return;
+    if(changeCounter.current!==startedAt) {
+      setStatus('Project changed during compilation. Click Upload to build the latest code.');
+      return;
+    }
+    sim.stop();
+    setDC(false);
     setError('');
     setBusy('upload');
     setTab('upload');
@@ -450,7 +464,7 @@ export function App() {
         setConnected(false);
         setUploadLog('Serial Monitor disconnected for upload.\n');
       }
-      await native.upload(board, port, compiled.build.id, (line) => setUploadLog((previous) => capped(previous, line)));
+      await native.upload(board, port, ready.id, (line) => setUploadLog((previous) => capped(previous, line)));
       setUploadLog((previous) => capped(previous, '\nUpload succeeded.\n'));
       setStatus(`Upload succeeded on ${port}`);
     } catch (failure) {
@@ -465,8 +479,9 @@ export function App() {
   const selectedPort = ports.find((item) => item.name === port);
   const portPlaceholder = !desktop ? 'Windows app only'
     : portBusy ? 'Detecting ports…' : ports.length ? 'Select a port' : 'No ports detected';
-  const core = toolchain?.[board];
-  const install = board === 'uno' ? 'arduino-cli core update-index\narduino-cli core install arduino:avr'
+  const core = toolchain?.[isAvr(board)?'uno':board==='esp8266'?'esp8266':'esp32'];
+  const install = board==='esp8266'? `arduino-cli core update-index --additional-urls ${wifiIndex}\narduino-cli core install esp8266:esp8266 --additional-urls ${wifiIndex}`
+    : isAvr(board) ? 'arduino-cli core update-index\narduino-cli core install arduino:avr'
     : `arduino-cli core update-index --additional-urls ${espIndex}\narduino-cli core install esp32:esp32 --additional-urls ${espIndex}`;
 
   const coreLabel = !desktop ? 'Browser preview' : toolBusy ? 'Checking Arduino CLI…'
@@ -476,8 +491,8 @@ export function App() {
   const issue=benchOpen && circuitIssue;
   const usesSerial=/\bSerial\s*\./.test(result?.code??'');
   const visibleParts=Object.keys(layout.parts).filter(k=>!layout.parts[k].hidden).map(kindOf);
-  const espOnly=visibleParts.some(isEsp) && !visibleParts.includes('uno');
-  const powerOnly=benchOpen && (board==='esp32'?!!sim.unavailable:espOnly || (!digital && !usesSerial) || !!sim.unavailable);
+  const espOnly=(visibleParts.some(isEsp)||visibleParts.includes('nano')) && !visibleParts.includes('uno');
+  const powerOnly=benchOpen && (board!=='uno'?!!sim.unavailable:espOnly || (!digital && !usesSerial) || !!sim.unavailable);
   function toggleRun() {
     if(dc) setDC(false);
     else if(sim.running) sim.stop();
@@ -505,11 +520,11 @@ export function App() {
               disabled={!desktop||locked||sim.starting} onClick={()=>setLibrariesOpen(true)}><LibraryBig/><span>Libraries</span></button>
             <button onClick={compile} disabled={!desktop||locked||sim.starting} title={desktop?'Compile sketch':'Compile in Windows app'} aria-label="Compile">
               <Check /><span>{busy==='compile'?'Compiling…':'Compile'}</span></button>
-            <button onClick={upload} disabled={!desktop||locked||!canUpload||sim.starting} aria-label="Upload"
-              title={canUpload?'Upload to '+port:'Compile the current sketch and select a port'}><Upload /><span>{busy==='upload'?'Uploading…':'Upload'}</span></button>
+            <button onClick={upload} disabled={!desktop||locked||!canUpload||sim.starting} aria-label="Upload" title={canUpload?'Compile current code and upload to '+port:desktop?'Select a port and enter valid code':'Open the Windows app to upload'}
+              ><Upload /><span>{busy==='upload'?'Uploading…':'Upload'}</span></button>
           </div>
           <button className="primary" onClick={toggleRun}
-            title={active?'Stop simulation':powerOnly?'Simulate DC power without compiling':sim.unavailable || (board==='esp32'?'Run ESP32 GPIO preview':'Run Uno firmware')}
+            title={active?'Stop simulation':powerOnly?'Simulate DC power without compiling':sim.unavailable || (!isAvr(board)?'Run GPIO preview':'Run AVR firmware')}
             aria-label={active?'Stop simulation':'Run simulation'}
             disabled={sim.starting || (!active && ((!powerOnly && !!sim.unavailable)||locked))}>
             {active?<Square fill="currentColor" />:<Play fill="currentColor" />}
@@ -519,7 +534,7 @@ export function App() {
       </header>
 
       {librariesOpen && <LibraryManager close={()=>setLibrariesOpen(false)} required={result?.libraries??[]}
-        architecture={board==='uno'?'avr':'esp32'} onInstalled={()=>setCompiled(null)}/>}
+        architecture={boards[board].core.split(':')[1]} onInstalled={()=>setCompiled(null)}/>}
 
       {legacy && <div className="circuit-recovery" role="status">
         <span>This file has no circuit. {legacy.backup?'The last local design may belong to another project.':'No local design is available.'}</span>
@@ -537,7 +552,7 @@ export function App() {
         <button className="quiet" aria-label="Dismiss" onClick={()=>error?setError(''):sim.stop()}><X /></button></div>}
 
       {benchOpen && <Suspense fallback={<div style={{flex:1}}>Loading circuit…</div>}>
-        <Bench key={projectEpoch} layout={layout} setLayout={editCircuit} esp={sim.latest?.esp} buttons={sim.buttons} tones={sim.latest?.tones} pwm={sim.latest?.pwm} setWiring={sim.setWiring} servoPulseUs={sim.latest?.servoPulseUs} frames={sim.latest?.lcd} setBus={sim.setBus} loadExample={loadExample} outputs={sim.latest?.outputs ?? 0} driven={sim.latest?.driven ?? 0} running={active} dc={dc}
+        <Bench key={projectEpoch} layout={layout} setLayout={editCircuit} avrKey={sim.avrKey} pullups={sim.latest?.pullups} tx={sim.latest?.tx} rx={sim.latest?.rx} esp={sim.latest?.esp} buttons={sim.buttons} tones={sim.latest?.tones} pwm={sim.latest?.pwm} setWiring={sim.setWiring} servoPulseUs={sim.latest?.servoPulseUs} frames={sim.latest?.lcd} setBus={sim.setBus} loadExample={loadExample} outputs={sim.latest?.outputs ?? 0} driven={sim.latest?.driven ?? 0} running={active} dc={dc}
           power={()=>setDC(!dc)} reportDigital={setDigital} reportIssue={setCircuitIssue} library={showLibrary} inspector={showInspector}/>
       </Suspense>}
       <div hidden={benchOpen && !circuitSerial} className={benchOpen?'circuit-terminal':'workspace'+(showInspector?' with-inspector':'')+(showLibrary?'':' no-library')}>
@@ -588,7 +603,7 @@ export function App() {
           onClick={()=>showCircuitSerial(open=>!open)}><Terminal/>Serial monitor{circuitSerial?<ChevronDown/>:<ChevronUp/>}</button>}
         <div className="status" role="status" title={status || sim.unavailable || 'Ready'}>
           <i className={active?'dot lit':'dot'} />
-          <span className="truncate">{dc?'DC simulation · No code':sim.latest?.esp?(sim.latest.loader?'Download mode · Press EN':'ESP32 GPIO preview'):sim.running?'Simulation running':sim.starting?'Preparing simulation…':status || 'Ready'}</span>
+          <span className="truncate">{dc?'DC simulation · No code':sim.latest?.esp?(sim.latest.loader?'Download mode · Reset board':board==='esp8266'?'ESP8266 GPIO preview':'ESP32 GPIO preview'):sim.running?'Simulation running':sim.starting?'Preparing simulation…':status || 'Ready'}</span>
           {sim.latest && (!showInspector || mode === 'circuit') && <code>{elapsed(sim.latest.ms)}</code>}
         </div>
         <button className={'health '+(issue||errors.length?'problem':'')} onClick={()=>{if(issue){toggleInspector(true);return;}if(benchOpen)openBlocks();setTab('build');collapse(false);}}>

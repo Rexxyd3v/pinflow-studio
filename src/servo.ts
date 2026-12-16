@@ -1,9 +1,9 @@
 // Capture pulse widths at the GPIO edges. UI samples are too slow to measure them.
 export class ServoPulses {
-  private rise=new Float64Array(14).fill(-Infinity);
-  private validPeriod=new Uint8Array(14);
-  private last=new Float64Array(14).fill(-Infinity);
-  private width=new Float64Array(14);
+  private rise=new Float64Array(20).fill(-Infinity);
+  private validPeriod=new Uint8Array(20);
+  private last=new Float64Array(20).fill(-Infinity);
+  private width=new Float64Array(20);
 
   edge(pin:number,high:boolean,us:number) {
     if(high) {
@@ -23,7 +23,7 @@ export class ServoPulses {
 
   sample(us:number,driven:number) {
     const pulses:Record<number,number>={};
-    for(let i=0;i<14;i++) if((driven&(1<<i)) && us-this.last[i]<65000) pulses[i]=this.width[i];
+    for(let i=0;i<20;i++) if((driven&(1<<i)) && us-this.last[i]<65000) pulses[i]=this.width[i];
     return pulses;
   }
 }

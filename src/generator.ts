@@ -1,7 +1,7 @@
 import {lcdHelper} from './lcd.ts';
 import {cppLibraries} from './cppImport.ts';
 import type * as Blockly from 'blockly';
-import { boards, pinError } from './boards.ts';
+import { boards, isAvr, pinError, pinNumber } from './boards.ts';
 import type { BoardId, PinUse } from './boards.ts';
 
 export type Diagnostic = { severity: 'error' | 'warning'; message: string; blockId?: string };
@@ -72,7 +72,7 @@ export function generate(workspace: Blockly.Workspace, boardId: BoardId): Genera
   }
 
   function pin(block: Blockly.Block, use: PinUse, name = 'PIN'): string {
-    const id = field(block, name);
+    const id = pinNumber(board,field(block, name));
     const error = pinError(board, id, use);
     if (error) {
       issue(error, block);
@@ -273,14 +273,15 @@ export function generate(workspace: Blockly.Workspace, boardId: BoardId): Genera
   for (const id of servoPins) {
     if (pwmPins.has(id) || writtenPins.has(id)) issue(`Pin ${id} cannot be shared between servo and digital or PWM output.`);
   }
-  if (boardId === 'uno' && servoPins.size && (pwmPins.has('9') || pwmPins.has('10'))) {
-    issue('The Uno Servo library uses Timer1. Move PWM on pins 9 or 10 to another PWM pin.');
+  if (isAvr(boardId) && servoPins.size && (pwmPins.has('9') || pwmPins.has('10'))) {
+    issue('The AVR Servo library uses Timer1. Move PWM on pins 9 or 10 to another PWM pin.');
   }
   if (!cpp && !startsSerial && usesSerial.size) issue('Add Start serial at the beginning of the program.', usesSerial.values().next().value);
-  const libraries = boardId === 'uno' && servoPins.size ? ['Servo'] : [];
+  const useServoLibrary=isAvr(boardId)||boardId==='esp8266';
+  const libraries = useServoLibrary && servoPins.size ? ['Servo'] : [];
   if(usesLcd) {
     libraries.push('Wire');
-    for(const id of boardId==='uno'?['A4','A5']:['21','22']) if(pins[id]) issue(id+' is reserved for LCD I2C.');
+    for(const id of isAvr(boardId)?['A4','A5']:boardId==='esp8266'?['4','5']:['21','22']) if(pins[id]) issue(id+' is reserved for LCD I2C.');
   }
   if (diagnostics.some(({ severity }) => severity === 'error')) return { code: '', diagnostics, pins, libraries };
 
@@ -327,7 +328,7 @@ export function generate(workspace: Blockly.Workspace, boardId: BoardId): Genera
     const setup:string[]=[];
     if(usesLcd) setup.push('  pfLcdBegin();');
     for(const id of servoPins) {
-      setup.push(boardId==='uno'?`  ${servoName(id)}.attach(${id});`:`  ledcAttach(${id}, 50, 16);`);
+      setup.push(useServoLibrary?`  ${servoName(id)}.attach(${id});`:`  ledcAttach(${id}, 50, 16);`);
     }
     return setup;
   }
@@ -349,7 +350,7 @@ export function generate(workspace: Blockly.Workspace, boardId: BoardId): Genera
       case 'pwm': return [`analogWrite(${statement.pin}, ${count(statement.value, 255)});`];
       case 'servo': {
         const angle = count(statement.value, 180);
-        return boardId === 'uno'
+        return useServoLibrary
           ? [`${servoName(statement.pin)}.write(${angle});`]
           : [`ledcWrite(${statement.pin}, pfServoDuty(${angle}));`];
       }
@@ -378,11 +379,11 @@ export function generate(workspace: Blockly.Workspace, boardId: BoardId): Genera
 
   const lines = ['#include <Arduino.h>', ...libraries.map((name) => `#include <${name}.h>`), ''];
   for (const name of variables.values()) lines.push(`double ${name} = 0;`);
-  if (boardId === 'uno') for (const id of servoPins) lines.push(`Servo ${servoName(id)};`);
-  if (variables.size || (boardId === 'uno' && servoPins.size)) lines.push('');
+  if (useServoLibrary) for (const id of servoPins) lines.push(`Servo ${servoName(id)};`);
+  if (variables.size || (useServoLibrary && servoPins.size)) lines.push('');
   if (usesClamp) lines.push('unsigned long pfClamp(double value, unsigned long maximum) {',
     '  if (!(value > 0)) return 0;', '  if (value >= maximum) return maximum;', '  return (unsigned long)value;', '}', '');
-  if (boardId === 'esp32' && servoPins.size) lines.push(
+  if (!useServoLibrary && servoPins.size) lines.push(
     'uint32_t pfServoDuty(unsigned long angle) {',
     '  return (544UL + angle * 1856UL / 180UL) * 65536UL / 20000UL;', '}', '',
   );
@@ -405,7 +406,7 @@ export function generate(workspace: Blockly.Workspace, boardId: BoardId): Genera
   lines.push('void setup() {');
   if(usesLcd) lines.push('  pfLcdBegin();');
   for (const id of servoPins) {
-    lines.push(boardId === 'uno' ? `  ${servoName(id)}.attach(${id});` : `  ledcAttach(${id}, 50, 16);`);
+    lines.push(useServoLibrary ? `  ${servoName(id)}.attach(${id});` : `  ledcAttach(${id}, 50, 16);`);
   }
   lines.push(...emitBody(entries.pf_setup ?? [], 1), '}', '', 'void loop() {', ...emitBody(entries.pf_loop ?? [], 1), '}', '');
   return { code: lines.join('\n'), diagnostics, pins, libraries };

@@ -1,65 +1,87 @@
 import {pin,type Point} from './bench.ts';
-import {espPins,type EspKind} from './espPins.ts';
+import {headerPins,type HeaderKind} from './espPins.ts';
 import type {Controls,Element} from './powerParts.ts';
 
-// A quasi-static WROOM carrier model. Use the ESP32 datasheet's input
-// thresholds and typical 45k pulls. The 100 ohm quiescent load, 25 ohm
-// output driver and regulator headroom are lumped bench approximations.
-export function stampEsp(key:string,kind:EspKind,p:Point,pressed:ReadonlySet<string>,controls:Controls,
+// Shared carrier model. Regulator dropout, idle loads, weak pulls and GPIO
+// source impedances are lumped DC approximations, not thermal protection.
+export function stampEsp(key:string,kind:HeaderKind,p:Point,pressed:ReadonlySet<string>,controls:Controls,
   connect:(a:string,b:string)=>void,supply:(a:string,b:string,v:number)=>void,add:(b:Element)=>void) {
-  const pins=espPins(kind).map((s,i)=>{
+  const pins=headerPins(kind).map((s,i)=>{
     const id=pin(key,s.id);
     if(p.holes) connect(id,p.holes[i]);
     return {...s,id,hole:p.holes?.[i]};
   });
   const id=(name:string)=>pins.find(s=>s.name===name)!.id;
-  const ground=id('GND1'),rail=id('3V3'),vin=id(kind==='espDev'?'VIN':'5V'),enable=id('EN');
-  const boot=kind==='nodeMcu'?id('P0'):key+':IO0';
+  const nano=kind==='nano',wifi=kind==='nodeWifi';
+  const ground=id('GND1'),rail=id(nano?'5V':'3V3'),vin=id(kind==='nodeMcu'?'5V':'VIN');
+  const enable=id(nano?'RST1':'EN'),reset=wifi?id('RST'):enable;
+  const boot=wifi?id('D3'):kind==='nodeMcu'?id('P0'):key+':IO0';
   const drive=(a:string,b:string,ohms:number,suffix:string,kind:Element['kind']='resistor')=>
     add({key:key+':'+suffix,a,b,kind,ohms,knee:0});
   for(const s of pins) if(s.name.startsWith('GND') && s.id!==ground) connect(s.id,ground);
-  if(p.usb!==false) supply(vin,ground,5);
-  if(p.usb!==false || controls[key+':reg']) supply(rail,ground,3.3);
+  if(nano) {
+    connect(id('RST2'),reset);
+    for(const [contact,net] of Object.entries({MISO:'D12',MOSI:'D11',SCK:'D13',GND:'GND1','5V':'5V',RST:'RST1'}))
+      connect(pin(key,'NANO ICSP '+contact),id(net));
+    if(p.usb!==false || controls[key+':reg']) supply(rail,ground,5);
+    if(p.usb!==false || controls[key]) supply(id('3V3'),ground,3.3);
+    add({key:key+':aux',a:id('D13'),b:ground,kind:'diode',ohms:1000,knee:1.9});
+  } else {
+    if(p.usb!==false) supply(vin,ground,5);
+    if(p.usb!==false || controls[key+':reg']) supply(rail,ground,3.3);
+    drive(boot,rail,10000,'strap');
+    if(pressed.has(key+':Boot')) connect(boot,ground);
+    const io2=pins.find(s=>s.gpio===2)!.id;
+    if(kind==='espDev') drive(io2,ground,10000,'strap2');
+    if(wifi) {
+      connect(rail,id('3V3B'));connect(rail,id('3V3C'));
+      drive(reset,rail,10000,'rst');
+      drive(io2,rail,10000,'strap2');
+      drive(id('D8'),ground,10000,'strap15');
+      // A0 input resistance seen through the 220k/100k divider.
+      drive(id('A0'),ground,320000,'divider');
+      add({key:key+':aux',a:rail,b:id('D0'),kind:'diode',ohms:1000,knee:2.6});
+    }
+    add({key:key+':blue',a:wifi?rail:io2,b:wifi?io2:ground,kind:'diode',ohms:1000,knee:2.6});
+  }
   drive(vin,ground,10000,'input','load');
-  drive(rail,ground,100,'cpu','load');
+  drive(rail,ground,nano?250:100,'cpu','load');
   drive(enable,rail,10000,'reset');
-  drive(boot,rail,10000,'strap');
-  if(pressed.has(key+':Reset')) connect(enable,ground);
-  if(pressed.has(key+':Boot')) connect(boot,ground);
-  const io2=pins.find(s=>s.gpio===2)!.id;
-  if(kind==='espDev') drive(io2,ground,10000,'strap2');
-  add({key:key+':blue',a:io2,b:ground,kind:'diode',ohms:1000,knee:2.6});
+  if(pressed.has(key+':Reset')) connect(reset,ground);
   for(const s of pins) {
     if(s.gpio===undefined || s.inputOnly || !controls[key]) continue;
     const mode=p.gpio?.[s.gpio];
-    if(mode) drive(s.id,mode==='high'||mode==='up'?rail:ground,mode==='up'||mode==='down'?45000:25,'io'+s.gpio);
+    if(mode) drive(s.id,mode==='high'||mode==='up'?rail:ground,mode==='up'||mode==='down'?(nano?30000:45000):25,'io'+s.gpio);
   }
-  return {key,kind,pins,rail,ground,enable,boot,vin};
+  return {key,kind,pins,rail,ground,enable,reset,boot,vin};
 }
 
 export function readEsp(board:ReturnType<typeof stampEsp>,fault:string,next:Controls,
   potential:(id:string)=>number,current:(key:string)=>number,referenced:(a:string,b:string)=>boolean) {
-  const {key,kind,pins,rail,ground,enable,boot,vin}=board;
+  const {key,kind,pins,rail,ground,enable,reset,boot,vin}=board;
+  const nano=kind==='nano',wifi=kind==='nodeWifi';
   const voltage=(id:string)=>fault?0:potential(id)-potential(ground);
   const volts=voltage(rail),input=voltage(vin);
-  const validInput=input>=4.5 && input<=5.5;
-  next[key+':reg']=Number(validInput);
-  const power=volts>=3 && volts<=3.6 && input>=-.1 && input<=5.5;
-  const enabled=power && voltage(enable)>=.75*volts;
+  const maxInput=nano?12:5.5,maxRail=nano?5.5:3.6;
+  next[key+':reg']=Number(input>=(nano?7:4.5) && input<=maxInput);
+  const power=volts>=(nano?4.5:3) && volts<=maxRail && input>=-.1 && input<=maxInput;
+  const enabled=power && voltage(enable)>=.75*volts && voltage(reset)>=.75*volts;
   next[key]=Number(enabled);
-  const bootLow=power && voltage(boot)<=.25*volts;
-  const io2=current(key+':blue')>.01;
+  const bootLow=!nano && power && voltage(boot)<=.25*volts;
+  const io2=power && current(key+':blue')>.01;
+  const aux=power && current(key+':aux')>.01;
   const contacts=pins.map(s=>{
     const v=!fault && (referenced(s.id,ground)||referenced(s.id,rail)||s.id===vin)?voltage(s.id):undefined;
     const ma=Math.abs(current(key+':io'+s.gpio));
-    const issue=v!==undefined && (s.gpio!==undefined || s.name==='EN') && (v<-.3||v>volts+.301)
-      ?s.name+' · '+v.toFixed(2)+' V outside GPIO range':ma>40?s.name+' · output overload':'';
-    const logic=v===undefined?'Floating':!power||issue?'—':v>=volts*.75?'HIGH':v<=volts*.25?'LOW':'Undefined';
+    const issue=v!==undefined && (s.gpio!==undefined || s.id===enable || s.id===reset) && (v<-.3||v>volts+.301)
+      ?s.name+' · '+v.toFixed(2)+' V outside GPIO range':ma>(nano?20:wifi?12:40)?s.name+' · output overload':'';
+    const logic=v===undefined?'Floating':!power||issue?'—':v>=volts*(nano?.6:.75)?'HIGH':v<=volts*(nano?.3:.25)?'LOW':'Undefined';
     return {...s,v,ma,logic,issue};
   });
-  const issue=fault?'Supply fault':input<-.1||volts<-.1?'Reversed supply':input>5.5?'5 V input overvoltage':
-    volts>3.6?'3V3 overvoltage':contacts.find(c=>c.issue)?.issue ||
-    (!power?(input>.1||volts>.1?'Low supply':'No supply') : !enabled?'Reset · EN low':'');
-  return {key,kind,contacts,volts,input,power,enabled,bootLow,issue,io2};
+  const strapFault=wifi && enabled && (contacts.find(c=>c.gpio===2)?.logic!=='HIGH' || contacts.find(c=>c.gpio===15)?.logic!=='LOW');
+  const issue=fault?'Supply fault':input<-.1||volts<-.1?'Reversed supply':input>maxInput?'VIN overvoltage':
+    volts>maxRail?(nano?'5 V':'3V3')+' overvoltage':contacts.find(c=>c.issue)?.issue ||
+    (!power?(input>.1||volts>.1?'Low supply':'No supply') : !enabled?(reset===enable&&!nano?'Reset · EN low':'Reset held'):'');
+  return {key,kind,contacts,volts,input,power,enabled,bootLow,strapFault,issue,io2,aux};
 }
 export type EspReading=ReturnType<typeof readEsp>;

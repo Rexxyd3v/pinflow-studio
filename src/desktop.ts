@@ -3,7 +3,7 @@ import type { BoardId } from './boards.ts';
 
 export const desktop = isTauri();
 export type Port = { name: string; detail: string };
-export type Toolchain = { executable: string; version: string; uno: string | null; esp32: string | null };
+export type Toolchain = { executable: string; version: string; uno: string | null; esp8266: string | null; esp32: string | null };
 export type ArduinoLibrary = {
   name: string; author: string; description: string;
   versions: string[]; installed: string[]; architectures: string[];

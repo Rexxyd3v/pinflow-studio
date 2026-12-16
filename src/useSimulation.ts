@@ -1,4 +1,4 @@
-import {isEsp} from './espPins.ts';
+import {boards,isAvr} from './boards.ts';
 import {espSketch,type EspDrive} from './espSketch.ts';
 import {kindOf,type Layout} from './bench.ts';
 import {useCallback, useEffect, useRef, useState } from 'react';
@@ -8,7 +8,7 @@ import type { BoardId } from './boards.ts';
 import {emptyDigitalWiring,type DigitalWiring} from './digital.ts';
 import type {LcdBus,LcdFrames} from './lcd.ts';
 
-export type Sample = { esp?:EspDrive;levels?:number[];loader?:boolean;ms: number; outputs: number; driven:number;servoPulseUs?:Record<number,number>;pwm?:Record<number,number>;tones?:Record<number,{hz:number;duty:number}>;lcd?:LcdFrames;listening?:boolean;queued?:number };
+export type Sample = { pullups?:number; tx?:boolean;rx?:boolean;esp?:EspDrive;levels?:number[];loader?:boolean;ms: number; outputs: number; driven:number;servoPulseUs?:Record<number,number>;pwm?:Record<number,number>;tones?:Record<number,{hz:number;duty:number}>;lcd?:LcdFrames;listening?:boolean;queued?:number };
 export type Simulation = ReturnType<typeof useSimulation>;
 
 export function useSimulation(board: BoardId, code: string, layout:Layout, firmware: () => Promise<string | null | undefined>) {
@@ -16,7 +16,10 @@ export function useSimulation(board: BoardId, code: string, layout:Layout, firmw
   const [serialOutput,setSerialOutput]=useState('');
   const circuit=useRef(layout);
   circuit.current=layout;
-  const espKey=Object.keys(layout.parts).find(k=>isEsp(kindOf(k))&&!layout.parts[k].hidden);
+  const kind={uno:'uno',nano:'nano',esp32:'espDev',nodemcu:'nodeMcu',esp8266:'nodeWifi'}[board];
+  const activeKey=Object.keys(layout.parts).find(k=>kindOf(k)===kind && !layout.parts[k].hidden);
+  const espKey=isAvr(board)?undefined:activeKey;
+  const avrKey=isAvr(board)?activeKey:undefined;
   const buttons=useRef<ReadonlySet<string>>(new Set());
   const espProgram=useRef<ReturnType<typeof espSketch>|undefined>(undefined);
   const espTimer=useRef<number|undefined>(undefined);
@@ -64,11 +67,11 @@ export function useSimulation(board: BoardId, code: string, layout:Layout, firmw
       request.current++;
       worker.current?.terminate();
     };
-  }, [board, code, board==='esp32'?espKey:undefined]);
+  }, [board, code, activeKey]);
 
   async function start() {
     if (starting || running || !code) return;
-    if(board==='esp32') {
+    if(!isAvr(board)) {
       if(!espKey) return;
       setError('');setSerialOutput('');
       const began=performance.now();
@@ -121,9 +124,9 @@ export function useSimulation(board: BoardId, code: string, layout:Layout, firmw
     }
   }
 
-  const unavailable = board==='esp32' ? (!espKey?'Place an ESP32 board in Circuit first.':!code?'Fix block errors first.':'')
+  const unavailable = !activeKey && board!=='uno' ? 'Place '+boards[board].name+' in Circuit first.' : !isAvr(board) ? (!code?'Fix block errors first.':'')
     : !desktop ? 'Open the Windows app to simulate.' : !code ? 'Fix the block errors first.' : '';
-  return { start, stop,buttons,setBus,setWiring, starting, running, error, samples, latest: samples.at(-1), unavailable,
+  return { start, stop,avrKey,buttons,setBus,setWiring, starting, running, error, samples, latest: samples.at(-1), unavailable,
     serialOutput,sendSerial,clearSerial:()=>setSerialOutput('') };
 }
 

@@ -1,5 +1,5 @@
 import {stampEsp,readEsp} from './espCircuit.ts';
-import {isEsp} from './espPins.ts';
+import {isCarrier,headerPins,type GpioMode} from './espPins.ts';
 import {defaultOhms,ledLimits,ledProfile} from './componentValues.ts';
 import type {DigitalWiring} from './digital.ts';
 import type {LcdBus,LcdFrames,EspI2c} from './lcd.ts';
@@ -11,13 +11,19 @@ import { isPowerPart,trimmerPins,buzzerPins,kindOf, net, pin, rgbChannels, type 
 export type Reading={key:string;volts:number;ma:number;state:'Off'|'On'|'Reversed'|'Bypassed'|'Burned out';source?:string;part?:string;channel?:typeof rgbChannels[number]};
 type Branch={key:string;a:string;b:string;kind:Element['kind']|'activeBuzzer'|'passiveBuzzer'|'led'|'resistor'|'lcd'|'servo'|'sonar';ohms:number;knee:number;part?:string;channel?:typeof rgbChannels[number]};
 
-export function solveDC(layout:Layout,outputs=0,driven=outputs,failed:ReadonlySet<string>=new Set(),frames:LcdFrames={},pressed:ReadonlySet<string>=new Set(),distances:Readonly<Record<string,number|null>>={},charge:Charge={},dt=stepSeconds,i2c?:EspI2c) {
+export type AvrTarget={key:string;firmware:boolean;pullups?:number};
+function avrPin(key:string,name:string) {
+  if(kindOf(key)!=='nano') return pin(key,name);
+  const aliases:Record<string,string>={'GND':'GND1','GND 1':'GND1','GND 2':'GND2',D0:'RX0',D1:'TX1',SDA:'A4',SCL:'A5'};
+  return pin(key,'NANO '+(aliases[name]??name));
+}
+export function solveDC(layout:Layout,outputs=0,driven=outputs,failed:ReadonlySet<string>=new Set(),frames:LcdFrames={},pressed:ReadonlySet<string>=new Set(),distances:Readonly<Record<string,number|null>>={},charge:Charge={},dt=stepSeconds,i2c?:EspI2c,avr?:AvrTarget) {
   // Resolve switched contacts and voltage-dependent supplies without advancing time
   // between iterations. A disconnected or unpowered converter starts high impedance.
   let controls:Controls={};
   for(let pass=0;;pass++) {
     const next:Controls={};
-    const result=solvePass(layout,outputs,driven,failed,frames,pressed,distances,charge,dt,controls,next,pass>=10,i2c);
+    const result=solvePass(layout,outputs,driven,failed,frames,pressed,distances,charge,dt,controls,next,pass>=10,i2c,avr);
     if(result.fault || Object.keys(next).every(k=>next[k]===(controls[k]??0))) return result;
     controls=next;
   }
@@ -25,7 +31,7 @@ export function solveDC(layout:Layout,outputs=0,driven=outputs,failed:ReadonlySe
 
 function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet<string>,frames:LcdFrames,
   pressed:ReadonlySet<string>,distances:Readonly<Record<string,number|null>>,charge:Charge,dt:number,
-  controls:Controls,next:Controls,unstable:boolean,i2c?:EspI2c) {
+  controls:Controls,next:Controls,unstable:boolean,i2c?:EspI2c,avr?:AvrTarget) {
   // Ideal wires and voltage sources constrain voltage differences. Floating
   // boards retain separate references until a wire joins them.
   const parent=new Map<string,{id:string;v:number}>();
@@ -57,14 +63,15 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
   }
   const branches:Branch[]=[];
   const pots:{key:string;w:string;percent:number}[]=[];
+  const target=i2c?undefined:avr?.key??Object.keys(layout.parts).find(k=>!layout.parts[k].hidden && ['uno','nano'].includes(kindOf(k)));
   const controllers:string[]=[];
   const espBoards:ReturnType<typeof stampEsp>[]=[];
   const groundPins=['GND','GND 1','GND 2'];
   for(const [key,p] of Object.entries(layout.parts)) {
     if(p.hidden) continue;
     const kind=kindOf(key);
+    if(key===target && (kind==='uno'||kind==='nano')) controllers.push(key);
     if(kind==='uno') {
-      controllers.push(key);
       const gnd=pin(key,'GND');
       join(pin(key,'SDA'),pin(key,'A4'));
       join(pin(key,'SCL'),pin(key,'A5'));
@@ -75,11 +82,23 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
       }
       for(const ground of groundPins.slice(1)) connect(pin(key,ground),gnd);
       supply('5V',5);supply('3V3',3.3);
-      if(controllers.length===1) {
-        for(let i=0;i<=13;i++) if(driven & (1<<i)) supply('D'+i,outputs & (1<<i)?5:0);
+      if(target===key) {
+        for(let i=0;i<20;i++) if(driven & (1<<i)) supply(i<14?'D'+i:'A'+(i-14),outputs & (1<<i)?5:0);
       }
-    } else if(isEsp(kind)) {
-      espBoards.push(stampEsp(key,kind,p,pressed,controls,connect,(a,b,v)=>{
+    } else if(isCarrier(kind)) {
+      let state=p;
+      if(kind==='nano' && key===target && (avr?.firmware||driven)) {
+        const gpio:Record<string,GpioMode>={};
+        for(const {gpio:n,id} of headerPins(kind)) {
+          if(n===undefined || n>=20) continue;
+          if(driven&(1<<n)) {
+            gpio[n]=outputs&(1<<n)?'high':'low';
+            if(gpio[n]==='high') sources.push(pin(key,id));
+          } else if((avr?.pullups??0)&(1<<n)) gpio[n]='up';
+        }
+        state={...p,gpio};
+      }
+      espBoards.push(stampEsp(key,kind,state,pressed,controls,connect,(a,b,v)=>{
         join(a,b,v);
         sources.push(a);
       },element=>branches.push(element)));
@@ -188,6 +207,7 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
     // Trace only conductive wiring, never through a voltage source.
     return group;
   }
+  const activeEsp=i2c?espBoards.find(b=>b.key===i2c.key):undefined;
   const readings:Reading[]=[];
   for(const c of components) {
     if(c.kind!=='led') continue;
@@ -195,9 +215,11 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
     const ma=active.has(c.key)&&!fault?Math.max(0,1000*(v-c.knee)/c.ohms):0;
     const burned=failed.has(c.key)||ma>ledLimits.maxMA+1e-5||v < -ledLimits.reverseVolts;
     const feed=trace(c.a,true);
-    readings.push({key:c.key,part:c.part,channel:c.channel,volts:v,ma:burned?0:ma,source:sources.find(id=>feed.has(id)),
+    readings.push({key:c.key,part:c.part,channel:c.channel,volts:v,ma:burned?0:ma,source:activeEsp?.pins.find(p=>p.gpio!==undefined && feed.has(p.id) && layout.parts[activeEsp.key].gpio?.[p.gpio]==='high')?.id ?? sources.find(id=>feed.has(id)),
       state:burned?'Burned out':fault?'Off':trace(c.a,false).has(c.b)?'Bypassed':ma>.001?'On':v<-.01?'Reversed':'Off'});
   }
+  const nano=espBoards.find(b=>b.key===target && b.kind==='nano');
+  const reset=!!nano && !controls[nano.key];
   const bus:LcdBus={};
   const displays=components.filter(c=>c.kind==='lcd').map(c=>{
     const key=c.key;
@@ -211,19 +233,19 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
     };
     // A sketch drives only its own bus. LCD supply may come from a
     // separate regulator, but the controller must share the return path.
-    const esp=i2c?espBoards.find(b=>b.key===i2c.key):!controllers.length?espBoards[0]:undefined;
+    const esp=i2c?activeEsp:!controllers.length?espBoards[0]:undefined;
     const gpio=(n:number)=>esp?.pins.find(s=>s.gpio===n)?.id;
     const uno=controllers[0];
-    const sda=esp?gpio(i2c?.sda??21):uno&&pin(uno,'SDA');
-    const scl=esp?gpio(i2c?.scl??22):uno&&pin(uno,'SCL');
-    const gnd=esp?.ground??(uno&&pin(uno,'GND'));
+    const sda=esp?gpio(i2c?.sda??(esp.kind==='nodeWifi'?4:21)):uno&&avrPin(uno,'SDA');
+    const scl=esp?gpio(i2c?.scl??(esp.kind==='nodeWifi'?5:22)):uno&&avrPin(uno,'SCL');
+    const gnd=esp?.ground??(uno&&avrPin(uno,'GND'));
     const controller=gnd && sda && scl && same(gnd,ground) && same(sda,data) && same(scl,clock);
     const swapped=sda && scl && same(scl,data) && same(sda,clock);
     const tied=data.id===clock.id || [ground.id,root(c.a).id,...(esp?[root(esp.rail).id,root(esp.vin).id]:[])]
       .some(id=>data.id===id || clock.id===id);
     const issue=fault?'Supply fault':v<-.1?'Reversed supply':v>5.5?'Overvoltage':
       v<.1?'Check VCC and GND':!power?'Low supply · 5 V required':tied?'I²C line short':
-      swapped?'SDA and SCL swapped':esp && !controls[esp.key]?'ESP32 in reset':!controller?'Check SDA, SCL and common GND':'';
+      swapped?'SDA and SCL swapped':reset || (esp && !controls[esp.key])?'Controller in reset':!controller?'Check SDA, SCL and common GND':'';
     if(power) bus[key]=issue?'power':'ready';
     return {key,volts:v,ma:Math.abs(v)*1000/c.ohms,issue,power};
   });
@@ -233,12 +255,15 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
     // same voltage, but those pins carry different pulse trains.
     const signal=trace(pin(key,'SERVO SIG'),false);
     const outputs:number[]=[];
-    const controller=controllers[0]; // One Uno runs the firmware.
+    const controller=controllers[0];
     const ground=trace(c.b,false);
-    const tied=signal.has(c.a) || signal.has(c.b) || controllers.some(id=>
-      [...groundPins,'5V','3V3'].some(name=>signal.has(pin(id,name))));
-    if(controller && groundPins.some(name=>ground.has(pin(controller,name)))) {
-      for(let i=0;i<=13;i++) if(signal.has(pin(controller,'D'+i))) outputs.push(i);
+    const tied=!!(activeEsp && [activeEsp.rail,activeEsp.vin,activeEsp.ground].some(id=>signal.has(id))) || signal.has(c.a) || signal.has(c.b) || controllers.some(id=>
+      [...groundPins,'5V','3V3'].some(name=>signal.has(avrPin(id,name))));
+    if(activeEsp && controls[activeEsp.key] && ground.has(activeEsp.ground)) {
+      for(const s of activeEsp.pins) if(s.gpio!==undefined && !s.inputOnly && signal.has(s.id)) outputs.push(s.gpio);
+    }
+    if(!reset && controller && groundPins.some(name=>ground.has(avrPin(controller,name)))) {
+      for(let i=0;i<20;i++) if(signal.has(avrPin(controller,i<14?'D'+i:'A'+(i-14)))) outputs.push(i);
     }
     const issue=fault?'Supply fault':v<-.1?'Reversed supply':v<.1?'Check VCC and GND':
       v<4.5?'Low supply':v>6?'Overvoltage':tied?'Signal tied to supply':
@@ -246,10 +271,11 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
     return {key,volts:v,issue,pin:issue?undefined:outputs[0]};
   });
   const controller=controllers[0];
-  const gpio=controller?Array.from({length:14},(_,i)=>pin(controller,'D'+i)):[];
-  const grounds=controller?groundPins.map(name=>pin(controller,name)):[];
-  const rails=controller?[pin(controller,'5V'),pin(controller,'3V3')]:[];
+  const gpio=controller?Array.from({length:20},(_,i)=>avrPin(controller,i<14?'D'+i:'A'+(i-14))):[];
+  const grounds=controller?groundPins.map(name=>avrPin(controller,name)):[];
+  const rails=controller?[avrPin(controller,'5V'),avrPin(controller,'3V3')]:[];
   const digital:DigitalWiring={nets:[],sonar:[]};
+  if(reset) digital.reset=true;
   function potential(id:string) {
     const r=root(id);
     return (volts[nodes.get(r.id)??-1]??0)+r.v;
@@ -261,7 +287,7 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
     if(!Array.from(connected).some(name=>root(name).id===reference)) return;
     return Math.round((potential(id)-potential(grounds[0]))*1e6)/1e6;
   }
-  const channels=controller?Array.from({length:6},(_,i)=>pin(controller,'A'+i)):[];
+  const channels=controller?Array.from({length:nano?8:6},(_,i)=>avrPin(controller,'A'+i)):[];
   const analog=channels.map(measured);
   if(analog.some(v=>v!==undefined)) digital.analog=analog.map(v=>Math.min(5,Math.max(0,v??0)));
   const trimmers=pots.map(({key,w,percent})=>{
@@ -296,7 +322,7 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
     const tied=signals.some(signal=>[...rails,...grounds,c.a,c.b].some(id=>signal.has(id)));
     const issue=fault?'Supply fault':volts<-.1?'Reversed supply':volts<4.5?'Connect 5 V and GND':
       volts>5.5?'Overvoltage':!grounds.some(name=>ground.has(name))?'Connect common GND':
-      tied || (trig>=0 && trig===echo)?'TRIG or ECHO shorted':trig<0 || echo<0?'Connect TRIG and ECHO to Uno pins':
+      tied || (trig>=0 && trig===echo)?'TRIG or ECHO shorted':trig<0 || echo<0?'Connect TRIG and ECHO to controller pins':
       driven&(1<<echo)?'Set the ECHO pin to INPUT':'';
     const distance=Object.hasOwn(distances,c.key)?distances[c.key]:50;
     if(!issue) digital.sonar.push({key:c.key,trig,echo,distance});
@@ -304,7 +330,7 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
   });
   const buzzers=components.filter(c=>c.kind==='activeBuzzer'||c.kind==='passiveBuzzer').map(c=>{
     const plus=trace(c.a,true),minus=trace(c.b,true);
-    const pins=gpio.flatMap((id,i)=>((driven&(1<<i)) && (plus.has(id)||minus.has(id)))?[i]:[]);
+    const pins=activeEsp?activeEsp.pins.flatMap(s=>s.gpio!==undefined && (plus.has(s.id)||minus.has(s.id))?[s.gpio]:[]):gpio.flatMap((id,i)=>((driven&(1<<i)) && (plus.has(id)||minus.has(id)))?[i]:[]);
     const volts=fault?0:drop(c);
     return {key:c.key,active:c.kind==='activeBuzzer',volts,ma:1000*Math.abs(volts)/c.ohms,pins,
       bypassed:trace(c.a,false).has(c.b)};

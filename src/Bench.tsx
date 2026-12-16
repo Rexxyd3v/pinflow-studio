@@ -1,5 +1,5 @@
 import {withDrive,type EspDrive} from './espSketch.ts';
-import {isEsp,espBoards} from './espPins';
+import {isCarrier,headerBoards} from './espPins';
 import {EspMonitor} from './EspMonitor';
 import { useMemo, useEffect, useRef, useState } from 'react';
 import { ArrowUp, BookOpen, Box, ChevronDown, Maximize, Minus, Plus, RotateCw, Trash2, Undo2, X } from 'lucide-react';
@@ -20,8 +20,10 @@ import { LibrarySearch } from './Library';
 
 const catalog = [
   ['uno','Arduino Uno',new URL('../PinFlow-3D/arduino-uno-r3-dip.png',import.meta.url).href],
-  ['espDev',espBoards.espDev.name,new URL('../PinFlow-3D/esp32-devkit-v1.png',import.meta.url).href],
-  ['nodeMcu',espBoards.nodeMcu.name,new URL('../PinFlow-3D/nodemcu-32s.png',import.meta.url).href],
+  ['nano',headerBoards.nano.name,new URL('../PinFlow-3D/arduino-nano.png',import.meta.url).href],
+  ['nodeWifi',headerBoards.nodeWifi.name,new URL('../PinFlow-3D/nodemcu-esp8266-v2.png',import.meta.url).href],
+  ['espDev',headerBoards.espDev.name,new URL('../PinFlow-3D/esp32-devkit-v1.png',import.meta.url).href],
+  ['nodeMcu',headerBoards.nodeMcu.name,new URL('../PinFlow-3D/nodemcu-32s.png',import.meta.url).href],
   ['breadboard','Mini · 170','/breadboard.svg'],
   ['resistor','Resistor',new URL('../PinFlow-3D/resistor-220-ohm.png',import.meta.url).href],
   ['led','LED',new URL('../PinFlow-3D/led-red-5mm.png',import.meta.url).href],
@@ -54,17 +56,18 @@ type Drag = {x:number;y:number;id:number} & (
   {index:number; height:number; slot:number; replace:boolean; result?:Layout}
 );
 
-export default function Bench({layout,setLayout,esp,buttons,tones,pwm,setWiring,servoPulseUs,frames,setBus,loadExample,outputs,driven,running,dc,power,reportDigital,reportIssue,library,inspector}:{
-  layout:Layout;esp?:EspDrive;buttons:{current:ReadonlySet<string>};setLayout:(next:Layout)=>void;
+export default function Bench({layout,setLayout,avrKey,pullups,tx,rx,esp,buttons,tones,pwm,setWiring,servoPulseUs,frames,setBus,loadExample,outputs,driven,running,dc,power,reportDigital,reportIssue,library,inspector}:{
+  layout:Layout;avrKey?:string;tx?:boolean;rx?:boolean;pullups?:number;esp?:EspDrive;buttons:{current:ReadonlySet<string>};setLayout:(next:Layout)=>void;
   tones?:Tones;
   pwm?:Record<number,number>;setWiring:(wiring:DigitalWiring)=>void;
-  servoPulseUs?:Record<number,number>;frames?:LcdFrames;setBus:(bus:LcdBus)=>void;loadExample:(example:'lcd'|'espDev'|'nodeMcu'|'espLcd'|'nodeLcd')=>boolean;
+  servoPulseUs?:Record<number,number>;frames?:LcdFrames;setBus:(bus:LcdBus)=>void;loadExample:(example:'lcd'|'espDev'|'nodeMcu'|'espLcd'|'nodeLcd'|'nano'|'nodeWifi'|'nanoLcd'|'wifiLcd')=>boolean;
   outputs:number;running:boolean;library:boolean;inspector:boolean;driven:number;dc:boolean;power:()=>void;reportDigital:(used:boolean)=>void;reportIssue:(message:string)=>void;
 }) {
   const [query,search]=useState('');
   const [adding,add]=useState<Item>();
   const [ghost,setGhost]=useState<Point>();
   const keywords:Partial<Record<Item,string>>={
+    nano:'arduino nano atmega328p classic mini usb',nodeWifi:'esp8266 nodemcu v2 node mcu esp-12e amica wifi',
     espDev:'esp-32 doit esp32 devkit v1 30 pin',nodeMcu:'node mcu esp32 wroom esp32s 38 pin',
     diode:'schottky rectifier 1n5820 1n5821 1n5817 1n5818 1n5819 1n4001 1n4004 1n4007 silicon',capacitor:'electrolytic 160v polarized 1uf',ldr:'photoresistor light sensor',
     buck:'step down voltage regulator dc dc converter',relay:'songle switch srd spdt hong wei jqc3f 12v'
@@ -148,15 +151,16 @@ export default function Bench({layout,setLayout,esp,buttons,tones,pwm,setWiring,
   },[bursts]);
   const powered=running||test;
   useEffect(()=>{
-    reportDigital(Object.keys(layout.parts).some(k=>['lcd','servo','sonar','button','trimmer'].includes(kindOf(k))&&!layout.parts[k].hidden) || layout.wires.some(w=>[w.a,w.b].some(id=>/^(U\d+ )?(?:D\d+|A[0-5])$/.test(id))));
+    reportDigital(Object.keys(layout.parts).some(k=>['nano','lcd','servo','sonar','button','trimmer'].includes(kindOf(k))&&!layout.parts[k].hidden) || layout.wires.some(w=>[w.a,w.b].some(id=>/^(U\d+ )?(?:D\d+|A[0-5])$/.test(id))));
   },[layout,reportDigital]);
   const [charge,setCharge]=useState<Charge>({});
   useEffect(()=>{
     buttons.current=pressed;
     return ()=>{buttons.current=new Set();};
   },[buttons,pressed]);
-  const result=useMemo(()=>solveDC(withDrive(layout,esp),test&&!running?0x3fff:outputs,test&&!running?0x3fff:driven,failed,frames,pressed,distances,charge,undefined,esp),
-    [layout,esp,test,running,outputs,driven,failed,frames,pressed,distances,charge]);
+  const avr=useMemo(()=>avrKey?{key:avrKey,firmware:running&&!dc,pullups}:undefined,[avrKey,running,dc,pullups]);
+  const result=useMemo(()=>solveDC(withDrive(layout,esp),test&&!running?0x3fff:outputs,test&&!running?0x3fff:driven,failed,frames,pressed,distances,charge,undefined,esp,avr),
+    [layout,esp,avr,test,running,outputs,driven,failed,frames,pressed,distances,charge]);
   // Mounted boards expose their GPIO names at the free holes of each strip.
   const stripNames=useMemo(()=>{
     const names=new Map<string,string>();
@@ -180,8 +184,8 @@ export default function Bench({layout,setLayout,esp,buttons,tones,pwm,setWiring,
     return ()=>clearInterval(timer);
   },[powered,capacitors]);
   const buzzers=useMemo(()=>buzzerStates(result,running,dc?{}:tones??{},(pin,high)=>
-    solveDC(layout,high?outputs|(1<<pin):outputs&~(1<<pin),driven,failed,frames,pressed,distances,charge)),
-    [result,running,dc,tones,layout,outputs,driven,failed,frames,pressed,distances,charge]);
+    solveDC(esp?withDrive(layout,{...esp,gpio:{...esp.gpio,[pin]:high?'high':'low'}}):layout,high?outputs|(1<<pin):outputs&~(1<<pin),driven,failed,frames,pressed,distances,charge,undefined,esp,avr)),
+    [result,running,dc,tones,esp,avr,layout,outputs,driven,failed,frames,pressed,distances,charge]);
   const sound=useBuzzerAudio(buzzers);
   useEffect(()=>setWiring(result.digital),[setWiring,result.digital]);
   const rgbParts=Object.keys(layout.parts).filter(key=>kindOf(key)==='rgb'&&!layout.parts[key].hidden);
@@ -191,14 +195,15 @@ export default function Bench({layout,setLayout,esp,buttons,tones,pwm,setWiring,
     const pwmPins=Object.keys(pwm??{});
     if(!pwmPins.length || !readings.length) return readings;
     const highMask=pwmPins.reduce((mask,pin)=>mask|(1<<Number(pin)),outputs);
-    const peak=solveDC(layout,highMask,driven,failed,frames,pressed,distances,charge);
+    const peak=esp?result:solveDC(layout,highMask,driven,failed,frames,pressed,distances,charge,undefined,esp,avr);
     if(peak.fault) return readings;
     return peak.readings.map((reading,i)=>{
-      const pin=/^D(\d+)$/.exec(reading.source??'');
-      const duty=pin?pwm?.[Number(pin[1])]:undefined;
+      const pin=/^(?:NANO\d* )?D(\d+)$/.exec(reading.source??'');
+      const gpio=esp?result.esp.find(r=>r.key===esp.key)?.contacts.find(c=>c.id===reading.source)?.gpio:undefined;
+      const duty=gpio!==undefined?pwm?.[gpio]:pin?pwm?.[Number(pin[1])]:undefined;
       return duty===undefined?readings[i]:{...reading,ma:reading.ma*duty};
     });
-  },[result,layout,outputs,driven,failed,frames,pressed,distances,charge,pwm]);
+  },[result,layout,outputs,driven,failed,frames,pressed,distances,charge,pwm,avr,esp]);
   useEffect(()=>setBus(result.bus),[setBus,result.bus]);
   const rgbReadings=useMemo(()=>lampReadings.filter(reading=>reading.channel),[lampReadings]);
   const lights=useMemo(()=>lampReadings.filter(reading=>!reading.channel),[lampReadings]);
@@ -226,7 +231,7 @@ export default function Bench({layout,setLayout,esp,buttons,tones,pwm,setWiring,
     ? Object.keys(servoPulseUs).filter(pin=>!result.servos.some(servo=>servo.pin===Number(pin))).map(pin=>'D'+pin)
     : [];
   const espIssue=powered?result.esp.find(r=>r.issue)?.issue:'';
-  useEffect(()=>scene.current?.espLamps(result.esp,powered),[result.esp,powered,status]);
+  useEffect(()=>scene.current?.espLamps(result.esp,powered,avrKey,tx,rx),[result.esp,powered,avrKey,tx,rx,status]);
   const fault=powered?result.fault:'';
   useEffect(()=>{
     reportIssue(fault || espIssue || (failed.size?'LED burned out':''));
@@ -432,13 +437,13 @@ export default function Bench({layout,setLayout,esp,buttons,tones,pwm,setWiring,
     const target=engine.ground(e.nativeEvent,8);
     let next=snapMount(layout,key,target) ??
       place(layout,key,engine.ground(e.nativeEvent));
-    const large=isEsp(item)||isHolder(item)||item==='buck'||item==='relay'||item==='sonar'||item==='servo'||item==='lcd'||item==='halfboard'||item==='fullboard';
-    if(!next && isEsp(item) && Object.entries(layout.parts).some(([k,p])=>{
+    const large=isCarrier(item)||isHolder(item)||item==='buck'||item==='relay'||item==='sonar'||item==='servo'||item==='lcd'||item==='halfboard'||item==='fullboard';
+    if(!next && isCarrier(item) && Object.entries(layout.parts).some(([k,p])=>{
       if(!isBoard(k) || p.hidden) return false;
       const [w,d]=boundsOf(k,p.turn);
       return Math.abs(p.x-target.x)<w && Math.abs(p.z-target.z)<d;
     })) {
-      tell('Aim across the centre gap with '+espBoards[item].left.length+' free columns.');
+      tell('Aim across the centre gap with '+headerBoards[item].left.length+' free columns.');
       return;
     }
     if(!next && large) {
@@ -665,8 +670,8 @@ export default function Bench({layout,setLayout,esp,buttons,tones,pwm,setWiring,
     <div className="bench-tools">
       <WireColors color={color} change={value=>{setColor(value);select(-1)}}/>
       <div className="bench-tool-group">
-        <button aria-label={selectedProperties?.holes && selectedKind && isEsp(selectedKind)?"Rotate 180 degrees":"Rotate 90 degrees"} aria-keyshortcuts="R" disabled={!selectedPart}
-          title={selectedProperties?.holes && selectedKind && isEsp(selectedKind)?'Rotate 180° across the trench':selectedPart?'Rotate 90° (R) · Shift+R for reverse':'Select a component to rotate'}
+        <button aria-label={selectedProperties?.holes && selectedKind && isCarrier(selectedKind)?"Rotate 180 degrees":"Rotate 90 degrees"} aria-keyshortcuts="R" disabled={!selectedPart}
+          title={selectedProperties?.holes && selectedKind && isCarrier(selectedKind)?'Rotate 180° across the trench':selectedPart?'Rotate 90° (R) · Shift+R for reverse':'Select a component to rotate'}
           onClick={()=>rotate()}><RotateCw/>Rotate</button>
         <button title="Undo (Ctrl+Z)" disabled={!history.length} onClick={()=>apply(history[history.length-1],true)}><Undo2/>Undo</button>
         <button disabled={!layout.wires.length} onClick={()=>apply({...layout,wires:[]})}><Trash2/>Clear wires</button>
@@ -733,7 +738,7 @@ export default function Bench({layout,setLayout,esp,buttons,tones,pwm,setWiring,
       </div>}
       <div className="bench-feedback" role="status">{hover && <strong>{hover}</strong>}
         {selectedLED && <strong>{powered?selectedLED.volts.toFixed(2)+' V · '+selectedLED.ma.toFixed(1)+' mA':'Vf '+(ledProfile(selectedProperties.ledColor).knee+ledLimits.dynamicOhms*.02).toFixed(2)+' V at 20 mA'}</strong>}
-        {selectedPart ? (selectedKind && isEsp(selectedKind)?espBoards[selectedKind].name:selectedPart.toUpperCase())+(mounted?' + mounted parts':'')+' · '+(notice || 'Arrows to move · Backspace to delete')
+        {selectedPart ? (selectedKind && isCarrier(selectedKind)?headerBoards[selectedKind].name:selectedPart.toUpperCase())+(mounted?' + mounted parts':'')+' · '+(notice || 'Arrows to move · Backspace to delete')
           : selectedWire ? selectedWire.a+' → '+selectedWire.b+' · Backspace to delete'
           : notice || (pending?pending+' → choose a socket':'Drag a part or connect two sockets')}
         {selectedWire && <WireColors editing color={selectedWire.color} change={value=>{
@@ -748,7 +753,7 @@ export default function Bench({layout,setLayout,esp,buttons,tones,pwm,setWiring,
         {selectedKind==='led' && <LedColorField color={selectedProperties.ledColor??'red'} change={ledColor=>setPartOptions({ledColor})}/>}
         {selectedKind==='resistor' && <ResistorValueField key={selectedPart+'-'+selectedProperties.resistance}
           ohms={selectedProperties.resistance??defaultOhms} change={resistance=>setPartOptions({resistance})}/>}
-        {selectedKind && isEsp(selectedKind) && !selectedProperties.holes && <button onClick={()=>flipBoard(selectedPart)}>Flip board</button>}
+        {selectedKind && isCarrier(selectedKind) && !selectedProperties.holes && <button onClick={()=>flipBoard(selectedPart)}>Flip board</button>}
         {selectedPart && kindOf(selectedPart)==='lcd' && <button onClick={()=>flipBoard(selectedPart)}>Flip LCD</button>}
         {selectedPart && (selectedKind==='led'||selectedKind==='resistor'||selectedKind==='capacitor'||selectedKind==='diode'||isBuzzer(selectedPart)) && layout.parts[selectedPart]?.holes && <button title="Reverse leads in the same holes" onClick={()=>rotate(2)}>180°</button>}
         {(selectedWire || selectedPart) && <button aria-label="Delete selection" title="Delete selection (Backspace)" onClick={deleteSelection}><Trash2/></button>}
@@ -762,7 +767,7 @@ export default function Bench({layout,setLayout,esp,buttons,tones,pwm,setWiring,
     </div>
     {inspector && <aside className="bench-list" ref={monitorList}>
       {result.esp.map(r=><EspMonitor key={r.key} reading={r} point={layout.parts[r.key]} powered={powered}
-        program={esp?.key===r.key} change={patch=>adjustDevice(r.key,patch)} flip={()=>flipBoard(r.key)}/>)}
+        program={esp?.key===r.key || (avr?.key===r.key&&avr.firmware)} change={patch=>adjustDevice(r.key,patch)} flip={()=>flipBoard(r.key)}/>)}
       {result.devices.map(r=><PowerMonitor key={r.key} reading={r} powered={powered}
         point={layout.parts[r.key]} change={(patch,remember)=>adjustDevice(r.key,patch,remember)}/>)}
       {result.trimmers.map(({key,percent,volts,inputs})=><section key={key} className="lcd-monitor servo-monitor">
@@ -830,7 +835,7 @@ export default function Bench({layout,setLayout,esp,buttons,tones,pwm,setWiring,
           <h2>{s.key.toUpperCase()} <small>SG90 · 180°</small></h2>
           <strong>{s.issue || (!powered?'Wired · Power off':command===undefined?'Waiting for pulses on D'+s.pin:'D'+s.pin+' · Target '+command+'°')}</strong>
           {powered && command===undefined && <p>Shaft angle unavailable</p>}
-          <p>{powered?s.volts.toFixed(2):'0.00'} V · Brown GND · Red VCC<br/>Orange SIG → {s.pin===undefined?'Uno D0–D13':'D'+s.pin}</p>
+          <p>{powered?s.volts.toFixed(2):'0.00'} V · Brown GND · Red VCC<br/>Orange SIG → {s.pin===undefined?'Controller pin':'D'+s.pin}</p>
           {!powered && <label>Preview angle <output>{previewAngles[s.key]??90}°</output>
             <input type="range" min="0" max="180" aria-label={s.key+' preview angle'}
               value={previewAngles[s.key]??90} onChange={e=>previewServo({...previewAngles,[s.key]:Number(e.target.value)})}/>
@@ -839,16 +844,18 @@ export default function Bench({layout,setLayout,esp,buttons,tones,pwm,setWiring,
       })}
       {result.displays.map(d=>{
         const f=frames?.[d.key];
+        const carrier=result.esp.find(r=>r.key===(esp?.key??avrKey))??(!avrKey?result.esp[0]:undefined);
+        const wifi=carrier?.kind==='nodeWifi';
         return <section key={d.key} className="lcd-monitor">
           <h2>{d.key.toUpperCase()} 16×2 <small>0x27</small></h2>
-          <strong>{d.issue || (!powered?'Wired · Power off':dc||test?(result.esp.length&&layout.parts.uno?.hidden?'Select ESP32 Dev Module to run code':'DC only · No data'):f?.initialized?'I²C active':'Waiting for LCD commands')}</strong>
+          <strong>{d.issue || (!powered?'Wired · Power off':dc||test?(result.esp.length&&layout.parts.uno?.hidden?'Select the matching board to run code':'DC only · No data'):f?.initialized?'I²C active':'Waiting for LCD commands')}</strong>
           <p>{powered?d.volts.toFixed(2):'0.00'} V · {powered?d.ma.toFixed(1):'0.0'} mA est.<br/>Backlight {powered&&d.power&&f?.backlight!==false?'on':'off'}</p>
           <button onClick={()=>flipBoard(d.key)}>{layout.parts[d.key].flipped?'Show display':'Show backpack'}</button>
-          {esp || (result.esp.length && layout.parts.uno?.hidden) ? <>
-            <p>VCC → {result.esp[0]?.kind==='espDev'?'VIN':'5V'} · GND → GND<br/>SDA → GPIO{esp?.sda??21} · SCL → GPIO{esp?.scl??22}</p>
+          {carrier && carrier.kind!=='nano' ? <>
+            <p>VCC → {carrier.kind==='nodeMcu'?'5V':'VIN'} · GND → GND<br/>SDA → GPIO{esp?.sda??(wifi?4:21)} · SCL → GPIO{esp?.scl??(wifi?5:22)}</p>
             <p>Simulation assumes 3.3 V I²C levels. Use level shifting with 5 V pull-ups on hardware.</p>
           </> : <p>VCC → 5V · GND → GND<br/>SDA → A4 · SCL → A5</p>}
-          <p>Use LCD I²C in Blocks and run the Uno sketch. Restart after reconnecting power.</p>
+          <p>Use LCD I²C in Blocks and run the sketch for your selected board. Restart after reconnecting power.</p>
         </section>;
       })}
       {lights.length>0 && <><h2>LED circuit</h2>
@@ -860,7 +867,7 @@ export default function Bench({layout,setLayout,esp,buttons,tones,pwm,setWiring,
         {failed.has(l.key) && <button disabled={powered} onClick={()=>setFailed(new Set([...failed].filter(k=>k!==l.key)))}>Replace LED</button>}
       </section>)}
       {failed.size>0 && <p>Stop power, check the series resistor, then replace the LED.</p>}
-      {!powered && <p>{result.esp.length?'Select ESP32 Dev Module below for sketch preview. Use DC power for manual GPIO.':'Use DC power for 5V and 3V3 without code.'}</p>}
+      {!powered && <p>{result.esp.length?'Select the matching board below to run a sketch. Use DC power for manual GPIO.':'Use DC power for 5V and 3V3 without code.'}</p>}
       </>}
       <h2>Jumpers <small>{layout.wires.length}</small></h2>
       {layout.wires.map((wire,i)=><div key={i}>
@@ -879,7 +886,7 @@ export default function Bench({layout,setLayout,esp,buttons,tones,pwm,setWiring,
   </div>;
 }
 
-function ExamplesMenu({blink,power,loadExample,lcdDisabled}:{blink:()=>void;power:()=>void;loadExample:(example:'lcd'|'espDev'|'nodeMcu'|'espLcd'|'nodeLcd')=>boolean;lcdDisabled:boolean}) {
+function ExamplesMenu({blink,power,loadExample,lcdDisabled}:{blink:()=>void;power:()=>void;loadExample:(example:'lcd'|'espDev'|'nodeMcu'|'espLcd'|'nodeLcd'|'nano'|'nodeWifi'|'nanoLcd'|'wifiLcd')=>boolean;lcdDisabled:boolean}) {
   const [open,setOpen]=useState(false);
   const menu=useRef<HTMLDivElement>(null);
   const trigger=useRef<HTMLButtonElement>(null);
@@ -905,9 +912,11 @@ function ExamplesMenu({blink,power,loadExample,lcdDisabled}:{blink:()=>void;powe
       <button type="button" role="menuitem" disabled={lcdDisabled} title="Load the LCD 1602 wiring and example blocks" onClick={()=>{setOpen(false);loadExample('lcd');}}>Uno LCD</button>
       <button type="button" role="menuitem" disabled={lcdDisabled} onClick={()=>{setOpen(false);loadExample('espLcd');}}>ESP32 DevKit LCD</button>
       <button type="button" role="menuitem" disabled={lcdDisabled} onClick={()=>{setOpen(false);loadExample('nodeLcd');}}>NodeMCU LCD</button>
-      {(['espDev','nodeMcu'] as const).map(kind=>
+      <button type="button" role="menuitem" disabled={lcdDisabled} onClick={()=>{setOpen(false);loadExample('nanoLcd');}}>Arduino Nano LCD</button>
+      <button type="button" role="menuitem" disabled={lcdDisabled} onClick={()=>{setOpen(false);loadExample('wifiLcd');}}>ESP8266 V2 LCD</button>
+      {(['espDev','nodeMcu','nano','nodeWifi'] as const).map(kind=>
         <button key={kind} type="button" role="menuitem" disabled={lcdDisabled} onClick={()=>{setOpen(false);loadExample(kind);}}>
-          {kind==='espDev'?'ESP32 DevKit':'NodeMCU'} Blink
+          {kind==='espDev'?'ESP32 DevKit':kind==='nano'?'Arduino Nano':kind==='nodeWifi'?'ESP8266 V2':'NodeMCU'} Blink
         </button>)}
     </div>}
   </div>;

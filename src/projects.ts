@@ -116,7 +116,7 @@ export function parseProject(source: string): Project {
   if (!record(data) || !Object.hasOwn(data, 'formatVersion')) throw new Error('This file is missing the PinFlow project version.');
   if (data.formatVersion !== 1) throw new Error(`Unsupported PinFlow project version: ${String(data.formatVersion)}. This prototype reads version 1.`);
   if (typeof data.name !== 'string' || !data.name.trim() || data.name.length > 120 ||
-      (data.board !== 'uno' && data.board !== 'esp32') || !record(data.workspace) ||
+      (data.board !== 'uno' && data.board !== 'esp32' && data.board !== 'nodemcu' && data.board !== 'nano' && data.board !== 'esp8266') || !record(data.workspace) ||
       !record(data.boardConfiguration) || data.boardConfiguration.fqbn !== boards[data.board].fqbn ||
       !record(data.pinConfiguration) || !Array.isArray(data.requiredLibraries) ||
       !data.requiredLibraries.every((library) => typeof library === 'string') ||

@@ -1,5 +1,5 @@
-import {isEsp} from './espPins.ts';
-import {espHeight,worldPoint} from './bench.ts';
+import {isCarrier} from './espPins.ts';
+import {espHeight,worldPoint,isIcsp} from './bench.ts';
 import type {EspReading} from './espCircuit.ts';
 import {bandHex,defaultOhms,ledProfile,resistanceBands} from './componentValues.ts';
 import { rgbLight } from './rgbLight.ts';
@@ -41,6 +41,8 @@ const urls = [
   new URL('../PinFlow-3D/relay-srd.glb',import.meta.url),
   new URL('../PinFlow-3D/esp32-devkit-v1.glb',import.meta.url),
   new URL('../PinFlow-3D/nodemcu-32s.glb',import.meta.url),
+  new URL('../PinFlow-3D/arduino-nano.glb',import.meta.url),
+  new URL('../PinFlow-3D/nodemcu-esp8266-v2.glb',import.meta.url),
 ];
 
 function onMeterButton(group:T.Group,point:T.Vector3) {
@@ -386,7 +388,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
   grid.material.transparent=true;
   grid.material.opacity=.14;
   scene.add(floor,grid);
-  const modules=['capacitor','diode','ldr','battery','batteryPair','batteryTriple','batteryQuad','buck','relay','espDev','nodeMcu'] as const;
+  const modules=['capacitor','diode','ldr','battery','batteryPair','batteryTriple','batteryQuad','buck','relay','espDev','nodeMcu','nano','nodeWifi'] as const;
   const groups:Record<string,T.Group>={...Object.fromEntries(modules.map(k=>[k,new T.Group()])),trimmer:new T.Group(),activeBuzzer:new T.Group(),passiveBuzzer:new T.Group(),button:new T.Group(),sonar:new T.Group(),rgb:new T.Group(),servo:new T.Group(),lcd:new T.Group(),halfboard:new T.Group(),fullboard:new T.Group(),breadboard:new T.Group(),uno:new T.Group(),led:new T.Group(),resistor:new T.Group()};
   const servos=new Map<string,{horn:T.Object3D;angle:number;target:number}>();
   let lastMotion=0;
@@ -564,8 +566,8 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       prints.get(key)?.(p);
       if(part==='resistor') resistorPaint.get(key)?.(p.resistance??defaultOhms);
       group.visible=!p.hidden;
-      const flip=(part==='lcd'||isEsp(part)) && p.flipped;
-      group.position.set(p.x,isEsp(part)?espHeight(p,wired.has(key)):flip?lcdFlipHeight:0,p.z);
+      const flip=(part==='lcd'||isCarrier(part)) && p.flipped;
+      group.position.set(p.x,isCarrier(part)?espHeight(p,wired.has(key),part==='nano'):flip?lcdFlipHeight:0,p.z);
       group.rotation.set(0,-(p.turn??0)*Math.PI/2,flip?Math.PI:0,'YXZ');
       if(part==='trimmer') turnDial(key,p.wiper??50);
       if(isHolder(part)) {
@@ -764,7 +766,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       scene.add(group);
       const part=kindOf(key);
       if(part==='capacitor'||part==='diode'||part==='relay') prints.set(key,applyPrint(group.children[0],part));
-      if(isEsp(part)) {
+      if(isCarrier(part)) {
         for(const name of ['Reset','Boot'])
           buttonCaps.set(key+':'+name,group.children[0].children.filter(node=>node.name.startsWith(name)));
       }
@@ -789,12 +791,12 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
           node.material.transparent=true;
           node.material.opacity=.82;
         }
-        if(isEsp(part)) node.receiveShadow=true;
+        if(isCarrier(part)) node.receiveShadow=true;
         const meterLens=part==='buck' && /^Meter (IN|OUT) lens$/.test(node.material.name);
-        if(meterLens || (isEsp(part) && node.material.name.endsWith(' lamp'))) {
+        if(meterLens || (isCarrier(part) && node.material.name.endsWith(' lamp'))) {
           if(copy) node.material=node.material.clone();
           const halo=new T.Sprite(new T.SpriteMaterial({map:falloff,transparent:true,depthWrite:false,
-            color:node.material.name==='IO2 lamp'?0x328cff:0xff1810,blending:T.AdditiveBlending,opacity:.83}));
+            color:['D0 lamp','IO2 lamp'].includes(node.material.name)?0x328cff:node.material.name==='Power lamp' && part==='nano'?0x57ff48:part==='nano'?0xffa528:0xff1810,blending:T.AdditiveBlending,opacity:.83}));
           halo.scale.setScalar(meterLens?7.8:5.6);
           scene.add(halo);
           if(!indicatorLights.has(key)) indicatorLights.set(key,[]);
@@ -889,8 +891,8 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     const point=position(s.id);
     const d=cursor.distanceTo(screen(point.clone()));
     if(s.entry==='header') {
-      const esp=isEsp(kindOf(s.part));
-      if(esp && !current.parts[s.part].flipped) return d;
+      const esp=isCarrier(kindOf(s.part));
+      if(esp && !!current.parts[s.part].flipped===isIcsp(s)) return d;
       // Let the user pick any visible point on a male post.
       const segment=new T.Line3();
       const a=screen(point.clone()),b=screen(point.setY(esp?point.y-6.46:4.36));
@@ -929,7 +931,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     let closest='',distance=radius;
     for(const socket of candidates(radius)) {
       const part=layout.parts[socket.part];
-      if(part.hidden || part.holes) continue;
+      if(part.hidden || (part.holes && !isIcsp(socket))) continue;
       const d=socketDistance(cursor,socket);
       if(d<distance) {distance=d;closest=socket.id;}
     }
@@ -958,7 +960,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       .find(hit=>hit.object.visible);
     const part=body && Object.keys(groups).find(key=>groups[key].getObjectById(body.object.id));
     // Prefer the plunger when a raised wire crosses it in the camera projection.
-    if(part && isEsp(kindOf(part)) && !current.parts[part].flipped) {
+    if(part && isCarrier(kindOf(part)) && !current.parts[part].flipped) {
       for(const name of ['Reset','Boot']) if(body?.object.name.startsWith(name)) return {button:part+':'+name};
     }
     if(part && kindOf(part)==='buck' && body && onMeterButton(groups[part],body.point)) return {meter:part};
@@ -1002,7 +1004,10 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       }
     }
     if(part && kindOf(part)==='trimmer' && body?.object.name.startsWith('Rotor')) return {dial:part};
-    if(part && current.parts[part].holes && body!.point.y>8.5) return part;
+    if(part && current.parts[part].holes && body!.point.y>8.5) {
+      if(nearby && byId.get(nearby)?.part===part && isIcsp(byId.get(nearby)!)) return nearby;
+      return part;
+    }
     return nearby || part;
   }
   return {controls,fit,update,redraw:draw,nearest,snapSocket,pick,ground,position,
@@ -1026,11 +1031,17 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
         cap.position.y=pressed.has(key)?(key.includes(':')?-.00043:-.00068):0;
       draw();
     },
-    espLamps(readings:EspReading[],powered:boolean) {
+    espLamps(readings:EspReading[],powered:boolean,avrKey?:string,tx=false,rx=false) {
       for(const r of readings) groups[r.key]?.traverse(node=>{
         if(!(node instanceof T.Mesh)) return;
         const m=node.material;
-        if(m.name==='Power lamp') {m.emissive.setHex(0xff1604);m.emissiveIntensity=powered&&r.power?2.5:0;}
+        if(m.name==='Power lamp') {m.emissive.setHex(r.kind==='nano'?0x53ff36:0xff1604);m.emissiveIntensity=powered&&r.power?2.5:0;}
+        if(m.name==='TX lamp'||m.name==='RX lamp') {
+          m.emissive.setHex(0xff9615);
+          m.emissiveIntensity=powered && r.enabled && r.key===avrKey && (m.name==='TX lamp'?tx:rx)?3:0;
+        }
+        if(m.name==='D0 lamp') {m.emissive.setHex(0x1672ff);m.emissiveIntensity=powered&&r.aux?3:0;}
+        if(m.name==='D13 lamp') {m.emissive.setHex(0xff9412);m.emissiveIntensity=powered&&r.aux?3:0;}
         if(m.name==='IO2 lamp') {m.emissive.setHex(0x1672ff);m.emissiveIntensity=powered&&r.io2?3:0;}
       });
       draw();

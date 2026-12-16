@@ -1,0 +1,202 @@
+{
+  "formatVersion": 1,
+  "name": "Arduino Nano Blink",
+  "board": "nano",
+  "boardConfiguration": {
+    "fqbn": "arduino:avr:nano:cpu=atmega328"
+  },
+  "workspace": {
+    "blocks": {
+      "languageVersion": 0,
+      "blocks": [
+        {
+          "type": "pf_setup",
+          "id": "blink-setup",
+          "x": 40,
+          "y": 42,
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "pf_mode",
+                "id": "blink-pin-mode",
+                "fields": {
+                  "PIN": "13",
+                  "MODE": "OUTPUT"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "pf_loop",
+          "id": "blink-loop",
+          "x": 338,
+          "y": 42,
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "pf_high",
+                "id": "blink-high",
+                "fields": {
+                  "PIN": "13"
+                },
+                "next": {
+                  "block": {
+                    "type": "pf_wait",
+                    "id": "blink-wait-high",
+                    "inputs": {
+                      "MS": {
+                        "shadow": {
+                          "type": "math_number",
+                          "id": "blink-ms-high",
+                          "fields": {
+                            "NUM": 500
+                          }
+                        }
+                      }
+                    },
+                    "next": {
+                      "block": {
+                        "type": "pf_low",
+                        "id": "blink-low",
+                        "fields": {
+                          "PIN": "13"
+                        },
+                        "next": {
+                          "block": {
+                            "type": "pf_wait",
+                            "id": "blink-wait-low",
+                            "inputs": {
+                              "MS": {
+                                "shadow": {
+                                  "type": "math_number",
+                                  "id": "blink-ms-low",
+                                  "fields": {
+                                    "NUM": 500
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "pinConfiguration": {
+    "13": [
+      "output"
+    ]
+  },
+  "requiredLibraries": [],
+  "metadata": {
+    "createdAt": "2026-12-16T05:49:03.313Z",
+    "updatedAt": "2026-12-16T05:49:03.316Z"
+  },
+  "view": "circuit",
+  "circuit": {
+    "parts": {
+      "uno": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "breadboard": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "resistor": {
+        "x": 22.86,
+        "z": 5.08,
+        "turn": 0,
+        "holes": [
+          "BBH F22",
+          "BBH F27"
+        ],
+        "resistance": 220
+      },
+      "led": {
+        "x": 30.48,
+        "z": 10.16,
+        "turn": 0,
+        "holes": [
+          "BBH H27",
+          "BBH H28"
+        ],
+        "ledColor": "red"
+      },
+      "halfboard": {
+        "x": 0,
+        "z": 0
+      },
+      "nano": {
+        "x": -11.43,
+        "z": 0,
+        "turn": 1,
+        "holes": [
+          "BBH D18",
+          "BBH D17",
+          "BBH D16",
+          "BBH D15",
+          "BBH D14",
+          "BBH D13",
+          "BBH D12",
+          "BBH D11",
+          "BBH D10",
+          "BBH D9",
+          "BBH D8",
+          "BBH D7",
+          "BBH D6",
+          "BBH D5",
+          "BBH D4",
+          "BBH G18",
+          "BBH G17",
+          "BBH G16",
+          "BBH G15",
+          "BBH G14",
+          "BBH G13",
+          "BBH G12",
+          "BBH G11",
+          "BBH G10",
+          "BBH G9",
+          "BBH G8",
+          "BBH G7",
+          "BBH G6",
+          "BBH G5",
+          "BBH G4"
+        ]
+      }
+    },
+    "wires": [
+      {
+        "a": "BBH J4",
+        "b": "BBH J22",
+        "color": "#e43738"
+      },
+      {
+        "a": "BBH J17",
+        "b": "BBH J28",
+        "color": "#303239",
+        "bends": [
+          {
+            "x": 3.81,
+            "z": 24
+          },
+          {
+            "x": 29,
+            "z": 24
+          }
+        ]
+      }
+    ],
+    "flat": true
+  }
+}

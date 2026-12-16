@@ -40,7 +40,7 @@ for(const key of ['espDev','nodeMcu'] as const) {
     const workspace=new Blockly.Workspace();
     try {
       restoreProject(workspace,project);
-      const result=generate(workspace,'esp32');
+      const result=generate(workspace,key==='nodeMcu'?'nodemcu':'esp32');
       assert.ok(result.code,JSON.stringify(result.diagnostics));
       const sketch=espSketch(result.code,key);
       const l=lcdExample(key);
@@ -53,7 +53,7 @@ for(const key of ['espDev','nodeMcu'] as const) {
 }
 
 test('boot sequence draws one custom glyph per delay and then replaces both lines',()=>{
-  const p=espSketch(\`#include <LiquidCrystal_I2C.h>
+  const p=espSketch(`#include <LiquidCrystal_I2C.h>
     LiquidCrystal_I2C lcd(0x27,16,2);
     byte bar[8]={B11110,B11110,B11110,B11110,B11110,B11110,B11110,B11110};
     void setup(){lcd.init();lcd.backlight();lcd.createChar(0,bar);lcd.clear();
@@ -61,7 +61,7 @@ test('boot sequence draws one custom glyph per delay and then replaces both line
       for(int i=0;i<16;i++){lcd.setCursor(i,1);lcd.write((uint8_t)0);delay(300);}
       delay(1000);lcd.clear();lcd.print("SYSTEM ONLINE");lcd.setCursor(0,1);lcd.print("READY!");
     }
-    void loop(){}\`,'espDev');
+    void loop(){}`,'espDev');
   const layout=lcdExample('espDev');
   const frame=(ms:number)=>p.tick(ms,layout,new Set()).lcd.lcd;
   for(let i=0;i<16;i++) {

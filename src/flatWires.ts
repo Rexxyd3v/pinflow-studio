@@ -1,4 +1,4 @@
-import {isEsp} from './espPins.ts';
+import {isCarrier} from './espPins.ts';
 import { Vector3 } from 'three';
 import { isHolder,boundsOf,byId,isBuzzer,isBoard,kindOf,jumperSeat,socketPoint,worldPoint,type Layout,type Point,type Wire } from './bench.ts';
 
@@ -17,7 +17,8 @@ function terrain(layout:Layout) {
     const [w,d]=boundsOf(key,p.turn);
     const add=(w:number,d:number,top:number,cost:number)=>surfaces.push({x:p.x,z:p.z,w,d,top,cost});
     if(isBoard(key)) add(w,d,8.15,0);
-    else if(isEsp(kind)) add(w,d,p.holes||p.flipped?16:26,16);
+    else if(kind==='nano') add(w,d,p.holes?21:p.flipped?24:31,16);
+    else if(isCarrier(kind)) add(w,d,p.holes||p.flipped?16:26,16);
     else if(kind==='uno') {
       add(w,d,12.5,2.5);
       add(w-4,d-6,16,5);

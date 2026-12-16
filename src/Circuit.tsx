@@ -1,4 +1,4 @@
-import { boards, type BoardId } from './boards.ts';
+import { boards, isAvr, type BoardId } from './boards.ts';
 import type { Generation } from './generator.ts';
 import { type Simulation, type Sample } from './useSimulation.ts';
 
@@ -11,7 +11,11 @@ export type Probe = {
 };
 
 function pinLabel(board: BoardId, pin: string) {
-  return (board === 'uno' ? 'D' : 'GPIO ') + pin;
+  if(board==='esp8266') {
+    const i=boards.esp8266.digital.indexOf(pin);
+    return (i<9?'D'+i:i===9?'RX':'TX')+' · GPIO '+pin;
+  }
+  return isAvr(board)?'D'+pin:'GPIO '+pin;
 }
 
 function isHigh(sample: Sample | undefined, pin: string) {
@@ -72,10 +76,10 @@ export function Inspector({ probe }: { probe: Probe }) {
         <code className={high?'level high':'level'}>{level}</code>
       </div>
       <Trace probe={probe} />
-      {board==='esp32' && <p className="preview-note">GPIO preview runs on the first ESP32 in Circuit. Use digital I/O, analogRead, delay, Serial and I²C LCD.</p>}
+      {!isAvr(board) && <p className="preview-note">GPIO preview runs on the first matching board in Circuit. Use digital I/O, analogRead, delay, Serial and I²C LCD.</p>}
     </section>
     <section className="pin-section">
-      <h3>Digital pins <small>{board === 'uno' ? 'UNO R3' : 'ESP32'}</small></h3>
+      <h3>Digital pins <small>{board==='nano'?'Nano':board==='esp8266'?'ESP8266':board === 'uno' ? 'UNO R3' : 'ESP32'}</small></h3>
       <div className="pin-bank" role="group" aria-label="Choose a digital pin">
         {options.map(p => <button key={p} aria-pressed={pin===p} onClick={()=>setPin(p)}
           className={pins[p]?.includes('output')?'assigned':''}

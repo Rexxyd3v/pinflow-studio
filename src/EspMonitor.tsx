@@ -1,5 +1,5 @@
 import {useState} from 'react';
-import {espBoards,type GpioMode} from './espPins';
+import {headerBoards,allowedPull,type GpioMode} from './espPins';
 import type {EspReading} from './espCircuit';
 import type {Point} from './bench';
 
@@ -10,8 +10,9 @@ export function EspMonitor({reading:r,point,powered,change,flip,program}:{
   const c=r.contacts[index];
   const gpio=c.gpio;
   const mode=gpio===undefined?'':point.gpio?.[gpio]??'';
-  const title=espBoards[r.kind].name;
-  const status=!powered?'Power off':r.issue || (r.bootLow?'BOOT held':r.volts.toFixed(2)+' V · Enabled');
+  const nano=r.kind==='nano',wifi=r.kind==='nodeWifi';
+  const title=headerBoards[r.kind].name;
+  const status=!powered?'Power off':r.issue || (r.bootLow?(wifi?'FLASH held':'BOOT held'):r.volts.toFixed(2)+' V · Enabled');
   return <section className="lcd-monitor servo-monitor esp-monitor" data-device={r.key}>
     <h2>{title} <small>{r.contacts.length} pins</small></h2>
     <strong>{status}</strong>
@@ -22,7 +23,7 @@ export function EspMonitor({reading:r,point,powered,change,flip,program}:{
     <label>Pin
       <select aria-label={r.key+' pin'} value={index} onChange={e=>select(Number(e.target.value))}>
         {r.contacts.map(({id,name,gpio,hole},i)=><option key={id} value={i}>
-          {name}{gpio!==undefined?' · GPIO'+gpio:''}{hole?' · '+hole:''}
+          {name}{gpio!==undefined&&!nano&&!(wifi&&name==='A0')?' · GPIO'+gpio:''}{hole?' · '+hole:''}
         </option>)}
       </select>
     </label>
@@ -33,7 +34,8 @@ export function EspMonitor({reading:r,point,powered,change,flip,program}:{
         else delete gpioMap[gpio];
         change({gpio:gpioMap});
       }}>
-        <option value="">Input</option><option value="up">Input pull-up</option><option value="down">Input pull-down</option>
+        <option value="">Input</option>{allowedPull(r.kind,gpio,'up')&&<option value="up">Input pull-up</option>}
+        {allowedPull(r.kind,gpio,'down')&&<option value="down">Input pull-down</option>}
         <option value="high">Output HIGH</option><option value="low">Output LOW</option>
       </select>
     </label>}
@@ -43,8 +45,9 @@ export function EspMonitor({reading:r,point,powered,change,flip,program}:{
         {c.v!==undefined && gpio!==undefined && ' · '+c.logic}
         {c.ma>.01 && ' · '+c.ma.toFixed(1)+' mA'}</p>}
     </>}
-    <p>{program?'GPIO sketch': 'Manual GPIO'} · 3.3 V logic</p>
+    <p>{program?'Sketch':'Manual GPIO'} · {nano?'5':'3.3'} V logic</p>
+    {wifi && c.name.startsWith('RSV') && <p>Reserved · leave open</p>}
     {c.hole && <p>{c.name} → {c.hole}</p>}
-    {c.adc && <p>ADC input</p>}
+    {c.adc && <p>{wifi?'10-bit ADC · 3.2 V full scale':nano?'10-bit ADC':'ADC input'}</p>}
   </section>;
 }

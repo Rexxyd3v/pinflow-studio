@@ -1,3 +1,5 @@
+import {parseProject,serializeProject,createProject} from '../src/projects.ts';
+import {cppWorkspace} from '../src/cppImport.ts';
 import {readFileSync} from 'node:fs';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -132,7 +134,7 @@ test('button input and ADC report real nets to the sketch, unsupported calls sto
 });
 
 test('every silver header tip in the shipped GLBs centres on its circuit contact',()=>{
-  for(const [kind,name] of [['espDev','esp32-devkit-v1'],['nodeMcu','nodemcu-32s']] as const) {
+  for(const [kind,name] of [['espDev','esp32-devkit-v1'],['nodeMcu','nodemcu-32s'],['nano','arduino-nano'],['nodeWifi','nodemcu-esp8266-v2']] as const) {
     const bytes=readFileSync(new URL('../PinFlow-3D/'+name+'.glb',import.meta.url));
     const end=20+bytes.readUInt32LE(12);
     const glb=JSON.parse(bytes.toString('utf8',20,end));
@@ -155,4 +157,15 @@ test('every silver header tip in the shipped GLBs centres on its circuit contact
     }
     for(const tip of corners) assert.deepEqual(tip,new Set(['-0.15,-0.15','-0.15,0.15','0.15,-0.15','0.15,0.15']));
   }
+});
+
+test('NodeMCU upload target survives saving with its circuit, blocks and sketch',()=>{
+  const code='void setup(){pinMode(2,OUTPUT);}void loop(){digitalWrite(2,HIGH);}';
+  const layout=bench();
+  const p={...createProject('NodeMCU','nodemcu',cppWorkspace(code)),circuit:layout,code,view:'circuit' as const};
+  const reopened=parseProject(serializeProject(p));
+  assert.equal(reopened.board,'nodemcu');
+  assert.equal(reopened.boardConfiguration.fqbn,'esp32:esp32:esp32');
+  assert.deepEqual(reopened.circuit,layout);
+  assert.equal(reopened.code,code);
 });

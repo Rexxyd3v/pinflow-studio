@@ -1,7 +1,7 @@
 {
   "formatVersion": 1,
   "name": "NodeMCU ESP-32S Blink",
-  "board": "esp32",
+  "board": "nodemcu",
   "boardConfiguration": {
     "fqbn": "esp32:esp32:esp32"
   },

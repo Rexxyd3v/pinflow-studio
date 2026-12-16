@@ -12,8 +12,10 @@ self.onmessage = ({data}:MessageEvent<{hex?:string;bus?:LcdBus;wiring?:DigitalWi
   if(data.bus) network.update(data.bus);
   if(data.wiring) inputs.wiring=data.wiring;
   if(!data.hex) return;
-  const pins={driven:0,tones:{},servoPulseUs:{} as Record<number,number>,pwm:{} as Record<number,number>};
-  const runFor = createUno(data.hex,pins,network,inputs);
+  const pins={driven:0,pullups:0,tones:{},servoPulseUs:{} as Record<number,number>,pwm:{} as Record<number,number>};
+  const hex=data.hex;
+  let runFor = createUno(hex,pins,network,inputs);
+  let reset=false;
   let last = performance.now();
   let previous = -1;
   let ms = 0;
@@ -22,14 +24,30 @@ self.onmessage = ({data}:MessageEvent<{hex?:string;bus?:LcdBus;wiring?:DigitalWi
   setInterval(() => {
     const now = performance.now();
     const delta = Math.min(now - last, 32);
+    if(inputs.wiring.reset) {
+      if(!reset) {
+        serial.incoming.length=serial.outgoing.length=0;
+        serial.listening=false;
+        self.postMessage({outputs:0,driven:0,pullups:0,ms:0,text:'',lcd:network.frames()});
+      }
+      reset=true;
+      last=now;
+      return;
+    }
+    if(reset) {
+      runFor=createUno(hex,pins,network,inputs);
+      reset=false;ms=lastSent=0;previous=-1;
+    }
     ms += delta;
+    const before=serial.incoming.length;
     const outputs = runFor(delta);
+    const rx=before>serial.incoming.length;
     last = now;
     const animated=Object.keys(pins.tones).length || Object.keys(pins.servoPulseUs).length || Object.keys(pins.pwm).length;
-    if (outputs !== previous || ms - lastSent >= (animated?32:100)) {
+    if (outputs !== previous || rx || ms - lastSent >= (animated?32:100)) {
       const text=serial.outgoing.length?decoder.decode(Uint8Array.from(serial.outgoing),{stream:true}):'';
       serial.outgoing.length=0;
-      self.postMessage({ outputs, ms, driven:pins.driven,servoPulseUs:pins.servoPulseUs,pwm:pins.pwm,tones:pins.tones,lcd:network.frames(),
+      self.postMessage({ outputs, ms,tx:!!text,rx, driven:pins.driven,pullups:pins.pullups,servoPulseUs:pins.servoPulseUs,pwm:pins.pwm,tones:pins.tones,lcd:network.frames(),
         text,listening:serial.listening,queued:serial.incoming.length });
       lastSent = ms;
       previous = outputs;

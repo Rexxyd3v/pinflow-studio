@@ -37,18 +37,18 @@ export function decodeUno(hex: string) {
 }
 
 export type UnoSerial = { incoming:number[]; outgoing:number[]; listening:boolean };
-export function createUno(hex: string, pins?:{driven:number;servoPulseUs?:Record<number,number>;pwm?:Record<number,number>;tones?:Record<number,{hz:number;duty:number}>}, bus?:LcdNetwork, inputs?:{wiring:DigitalWiring;serial?:UnoSerial}) {
+export function createUno(hex: string, pins?:{driven:number;pullups?:number;servoPulseUs?:Record<number,number>;pwm?:Record<number,number>;tones?:Record<number,{hz:number;duty:number}>}, bus?:LcdNetwork, inputs?:{wiring:DigitalWiring;serial?:UnoSerial}) {
   const cpu = new CPU(decodeUno(hex));
   const b = new AVRIOPort(cpu, portBConfig);
-  new AVRIOPort(cpu, portCConfig);
+  const c = new AVRIOPort(cpu, portCConfig);
   const d = new AVRIOPort(cpu, portDConfig);
   const pulses=new ServoPulses();
-  const gpio=Array.from({length:14},(_,pin)=>({port:pin<8?d:b,bit:pin<8?pin:pin-8}));
+  const gpio=Array.from({length:20},(_,pin)=>({port:pin<8?d:pin<14?b:c,bit:pin<8?pin:pin<14?pin-8:pin-14}));
   const state=(pin:number)=>gpio[pin].port.pinState(gpio[pin].bit);
-  const rising=new Float64Array(14).fill(-Infinity);
-  const falling=new Float64Array(14).fill(-Infinity);
-  const duty=new Float64Array(14);
-  const periods=new Float64Array(14), widths=new Float64Array(14);
+  const rising=new Float64Array(20).fill(-Infinity);
+  const falling=new Float64Array(20).fill(-Infinity);
+  const duty=new Float64Array(20);
+  const periods=new Float64Array(20), widths=new Float64Array(20);
   let wiring=emptyDigitalWiring;
   const echoes=new Map<string,{start:number;busy:boolean;high:boolean}>();
 
@@ -89,7 +89,7 @@ export function createUno(hex: string, pins?:{driven:number;servoPulseUs?:Record
       },3200);
     }
   }
-  if(pins || inputs) for(const [port,base,count] of [[d,0,8],[b,8,6]] as const) {
+  if(pins || inputs) for(const [port,base,count] of [[d,0,8],[b,8,6],[c,14,6]] as const) {
     port.addListener((value,old)=>{
       const changed=value^old;
       for(let bit=0;bit<count;bit++) if(changed&(1<<bit)) {
@@ -145,7 +145,7 @@ export function createUno(hex: string, pins?:{driven:number;servoPulseUs?:Record
     if(inputs && inputs.wiring!==wiring) {
       const previous=wiring;
       wiring=inputs.wiring;
-      for(let i=0;i<6;i++) adc.channelValues[i]=wiring.analog?.[i]??0;
+      for(let i=0;i<8;i++) adc.channelValues[i]=wiring.analog?.[i]??0;
       for(const [key] of echoes) if(!wiring.sonar.some(sensor=>sensor.key===key)) echoes.delete(key);
       for(const sensor of wiring.sonar) {
         const old=previous.sonar.find(previous=>previous.key===sensor.key);
@@ -161,19 +161,21 @@ export function createUno(hex: string, pins?:{driven:number;servoPulseUs?:Record
       cpu.tick();
     }
     if(serial) serial.listening=uart.rxEnable;
-    let outputs = 0, driven=0;
-    for (let pin = 0; pin <= 13; pin++) {
-      const state = pin < 8 ? d.pinState(pin) : b.pinState(pin - 8);
+    let outputs = 0, driven=0,pullups=0;
+    for (const [pin,{port,bit}] of gpio.entries()) {
+      const state=port.pinState(bit);
+      if(state===PinState.InputPullUp) pullups|=1<<pin;
       if(state===PinState.High || state===PinState.Low) driven|=1<<pin;
       if (state === PinState.High) outputs |= 1 << pin;
     }
     if(pins) {
       pins.driven=driven;
+      pins.pullups=pullups;
       const us=cpu.cycles/(cyclesPerMs/1000);
       pins.servoPulseUs=pulses.sample(us,driven);
       pins.pwm={};
       pins.tones={};
-      for(let pin=0;pin<14;pin++) {
+      for(let pin=0;pin<20;pin++) {
         const period=periods[pin];
         if((driven&(1<<pin)) && period && us-rising[pin]<period*1.55)
           pins.tones[pin]={hz:Math.round(1e6/period),duty:widths[pin]/period};

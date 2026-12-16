@@ -36,7 +36,7 @@ def smd(x,y,m,rot=False):
     box(m,x,y,z+.28,1.02,.79,.48,.05,pi/2 if rot else 0)
     if m==dark:label('102',x,y,z+.529,.27,ink,pi/2 if rot else 0)
 
-def headers(s):
+def headers(s,custom=None):
     for side,row in zip([-1,1],[s['left'],s['right']]):
         x=side*s['span']*1.27
         for i,name in enumerate(row):
@@ -50,6 +50,9 @@ def headers(s):
                 box(tin,x,y,z+.02,1.82,1.82,.04)
             else:cyl(tin,x,y,z+.02,.91,.04,n=20)
             lathe(resin,(x,y,z),[(.04,.86),(.12,.87),(.21,.79),(.38,.58),(.65,.42),(.85,.38)],18)
+            if custom:
+                custom(side,i,name,x,y)
+                continue
             title='GND' if name.startswith('GND') else name
             if len(row)==15:
                 label(title,x-side*1.95,y,z+.046,.876 if len(title)==3 else .97,silk,pi/2)
