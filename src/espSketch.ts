@@ -44,13 +44,24 @@ export function espSketch(source:string,key:string) {
   const generated=source.includes(lcdHelper.trim());
   if(generated) source=source.replace(lcdHelper.trim(),'');
   const tokens=(source.match(/\/\*[\s\S]*?\*\/|\/\/[^\n]*|#[^\n]*|"(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])'|0[xX][0-9a-fA-F]+|0[bB][01]+|[a-zA-Z_]\w*(?:\.\w+)?|\d+|==|!=|>=|<=|[^\s]/g)??[]).filter(t=>{
-    if(t.startsWith('//')||t.startsWith('/*')||/^#\s*include\s*[<"](?:Arduino|Wire|Servo|LiquidCrystal_I2C)\.h[>"]\s*(?:\/\/.*)?$/.test(t)) return false;
+    if(t.startsWith('//')||t.startsWith('/*')||/^#\s*include\s*[<"](?:Arduino|Wire|Servo|ESP32Servo|LiquidCrystal_I2C)\.h[>"]\s*(?:\/\/.*)?$/.test(t)) return false;
     const define=/^#\s*define\s+(\w+)\s+(0x[\da-fA-F]+|\d+|D[0-8]|LED_BUILTIN|A0)\s*(?:\/\/.*)?$/.exec(t);
     if(define && (constants.has(define[2]) || Number.isFinite(Number(define[2])))) {constants.set(define[1],constants.get(define[2])??Number(define[2]));return false;}
     return true;
   });
   const setup:Instruction[]=[],loop:Instruction[]=[];
-  let code=setup,i=0,pc=0,waitUntil=0,now=0,serial=false,rx='',text='';
+  let code=setup,i=0,pc=0,waitUntil=0,now=0,baud=0;
+  const rx:number[]=[],tx:number[]=[];
+  const encoder=new TextEncoder(),decoder=new TextDecoder();
+  const chars=new Set<string>();
+  function enqueue(data:Uint8Array) {
+    if(baud) rx.push(...data.subarray(0,4096-rx.length));
+  }
+  function transmit(bytes:Uint8Array){
+    if(!baud)return;
+    if(tx.length+bytes.length>16384)fail('Too much serial output in one tick. Add a delay.');
+    tx.push(...bytes);
+  }
   let layout:Layout,pressed:ReadonlySet<string>;
   let reading:ReturnType<typeof solveDC>['esp'][number]|undefined;
   function circuit() {
@@ -97,6 +108,7 @@ export function espSketch(source:string,key:string) {
     const t=tokens[i++];
     if(/^(?:\d+|0x[\da-f]+|0b[01]+)$/i.test(t)) return ()=>Number(t);
     if(/^B[01]{1,8}$/.test(t)) return ()=>parseInt(t.slice(1),2);
+    if(/^'\\[nrt0]'$/.test(t))return ()=>({n:10,r:13,t:9,'0':0})[t[2]]!;
     if(/^'.'$/.test(t)) return ()=>t.charCodeAt(1);
     if(constants.has(t)) return ()=>constants.get(t)!;
     if(t==='map'||t==='pfClamp') {
@@ -119,7 +131,7 @@ export function espSketch(source:string,key:string) {
       return ()=>{
         if(t==='millis') return now;
         if(t==='Serial.available') return rx.length;
-        const n=rx.charCodeAt(0);rx=rx.slice(1);return Number.isNaN(n)?-1:n;
+        return rx.shift()??-1;
       };
     }
     if(!/^[A-Za-z_]\w*$/.test(t??'')) fail('Unsupported expression near '+t);
@@ -224,6 +236,17 @@ export function espSketch(source:string,key:string) {
       after=code.length;
       return;
     }
+    if(take('while')) {
+      // Yield at the existing instruction budget, including for a stalled UART.
+      expect('(');const condition=expression();expect(')');
+      const check=code.length;
+      let after=0;
+      code.push(()=>{if(!condition())pc=after;});
+      statement();
+      code.push(()=>{pc=check;});
+      after=code.length;
+      return;
+    }
     if(take('if')) {
       expect('(');const condition=expression();expect(')');
       const block=code;
@@ -241,6 +264,7 @@ export function espSketch(source:string,key:string) {
     }
     take('const');take('unsigned');
     const declaration=['int','bool','byte','char','uint8_t','long','double'].includes(tokens[i]);
+    const character=tokens[i]==='char';
     if(declaration) i++;
     const name=tokens[i++];
     if(!name) fail('Unexpected end of sketch.');
@@ -248,16 +272,17 @@ export function espSketch(source:string,key:string) {
       (generated && ['pfLcdBegin','pfLcdPrint','pfSend','pfLight'].includes(name))) {
       lcdStatement(name);return;
     }
-    if(wifi && name==='Servo') {
+    if(character)chars.add(name);
+    if(name==='Servo') {
       const object=tokens[i++];expect(';');servos.set(object,-1);return;
     }
     const [obj,method]=name.split('.');
-    if(wifi && servos.has(obj)) {
+    if(servos.has(obj)) {
       expect('(');const v=method==='detach'?undefined:expression();expect(')');expect(';');
       code.push(()=>{
         const n=servos.get(obj)!;
         if(method==='attach') {
-          const pin=v!();if(contact(pin).inputOnly) fail('A0 is analog input only.');
+          const pin=v!();if(contact(pin).inputOnly) fail('Servo requires an output-capable GPIO.');
           servos.set(obj,pin);gpio[pin]='low';servoPulseUs[pin]=1500;
         } else if(method==='detach') {
           delete servoPulseUs[n];delete gpio[n];servos.set(obj,-1);
@@ -304,16 +329,24 @@ export function espSketch(source:string,key:string) {
         if(!declaration && !variables.has(name)) fail('Unknown variable '+name);
         variables.set(name,value());
       });
-    } else if(['digitalWrite','pinMode','delay','Serial.begin','Serial.print','Serial.println'].includes(name)) {
+    } else if(['digitalWrite','pinMode','delay','Serial.begin','Serial.end','Serial.write','Serial.print','Serial.println'].includes(name)) {
       expect('(');
-      if(name==='Serial.print'||name==='Serial.println') {
+      if(name==='Serial.end') {
+        code.push(()=>{baud=0;rx.length=0;});
+      } else if(name==='Serial.write'||name==='Serial.print'||name==='Serial.println') {
+        const asByte=name==='Serial.write'||((chars.has(tokens[i])||tokens[i]?.startsWith("'")) && tokens[i+1]===')');
         const literal=tokens[i]?.startsWith('"')?String(JSON.parse(tokens[i++])):tokens[i]===')'?'':undefined;
         const value=literal===undefined?expression():undefined;
-        code.push(()=>{if(serial) text+=(literal??String(value!()))+(name==='Serial.println'?'\n':'');});
+        code.push(()=>{
+          if(literal!==undefined)transmit(encoder.encode(literal));
+          else if(asByte)transmit(Uint8Array.of(value!()));
+          else transmit(encoder.encode(String(value!())));
+          if(name==='Serial.println')transmit(Uint8Array.of(13,10));
+        });
       } else {
         const n=expression();
         if(name==='delay') code.push(()=>{waitUntil=now+Math.max(0,n());});
-        else if(name==='Serial.begin') code.push(()=>{serial=n()>0;});
+        else if(name==='Serial.begin') code.push(()=>{const speed=n();baud=Number.isSafeInteger(speed)&&speed>0?speed:0;});
         else {
           expect(',');
           const mode=name==='pinMode'?tokens[i++]:undefined;
@@ -355,9 +388,10 @@ export function espSketch(source:string,key:string) {
   let starting=true,loader=false;
   let drive:EspDrive={...bus,gpio:{}};
   return {
-    send(command:string) {if(serial) rx=(rx+command).slice(0,4096);},
+    send(command:string) {enqueue(encoder.encode(command));},
+    writeBytes:enqueue,
     tick(ms:number,next:Layout,buttons:ReadonlySet<string>) {
-      now=ms;text='';
+      now=ms;tx.length=0;
       if(layout!==next || pressed!==buttons) reading=undefined;
       layout=next;pressed=buttons;
       const board=circuit();
@@ -368,7 +402,7 @@ export function espSketch(source:string,key:string) {
         for(const state of [pwm,servoPulseUs,tones]) for(const n of Object.keys(state)) delete state[Number(n)];
         for(const name of servos.keys()) servos.set(name,-1);
         range=255;
-        variables.clear();serial=false;rx='';starting=true;loader=false;
+        variables.clear();baud=0;rx.length=0;decoder.decode();starting=true;loader=false;
         waitUntil=0;pc=0;code=setup;
       } else {
         if(starting) {
@@ -392,7 +426,9 @@ export function espSketch(source:string,key:string) {
       // Preserve the drive object between edges to avoid rerunning the entire
       // bench solver and renderer on every clock sample during a delay.
       if(bus.sda!==drive.sda||bus.scl!==drive.scl||JSON.stringify(drive.gpio)!==JSON.stringify(gpio)) drive={...bus,gpio:{...gpio}};
-      return {ms,text,pwm:{...pwm},servoPulseUs:{...servoPulseUs},tones:{...tones},lcd:lcd.network.frames(),esp:drive,levels,loader,listening:serial,queued:rx.length,outputs:0,driven:0};
+      const bytes=Uint8Array.from(tx);
+      const text=decoder.decode(bytes,{stream:true}).replaceAll('\r\n','\n');
+      return {ms,text,bytes,baud,pwm:{...pwm},servoPulseUs:{...servoPulseUs},tones:{...tones},lcd:lcd.network.frames(),esp:drive,levels,loader,listening:baud>0,queued:rx.length,outputs:0,driven:0};
     }
   };
 }

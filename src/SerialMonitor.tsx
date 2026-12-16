@@ -30,7 +30,7 @@ export function SerialMonitor({ sim, circuit, hidden, lock, port, connected, set
   const [frozen,freeze]=useState<string>();
   const display=virtual?frozen??sim.serialOutput:output;
   const isPaused=virtual?frozen!==undefined:paused;
-  const ready=virtual?!!sim.latest?.listening && (sim.latest.queued??0)<4096:connected&&!lock;
+  const ready=virtual?!sim.webOwnsPort && !!sim.latest?.listening && (sim.latest.queued??0)<4096:connected&&!lock;
   useEffect(()=>{if(sim.starting) freeze(undefined);},[sim.starting]);
   const [newline, setNewline] = useState('\n');
   const [busy, setBusy] = useState(false);
@@ -139,7 +139,7 @@ export function SerialMonitor({ sim, circuit, hidden, lock, port, connected, set
         }} disabled={!display && !isPaused}>Clear</button>
         <span className="muted">
           {virtual ? (sim.starting?'Starting…':!sim.running?'Run a sketch with Serial.begin()':
-            !sim.latest?.listening?'Waiting for Serial.begin()':!ready?'Sending…':'Listening · Auto baud') :
+            sim.webOwnsPort?'Virtual USB · Read only':!sim.latest?.listening?'Waiting for Serial.begin()':!ready?'Sending…':'Listening · Auto baud') :
             connected ? `${port} connected` : 'Disconnected'}
           {isPaused && ' · Display paused'}
         </span>

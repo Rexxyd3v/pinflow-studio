@@ -7,7 +7,8 @@ const network=new LcdNetwork();
 const serial:UnoSerial={incoming:[],outgoing:[],listening:false};
 const decoder=new TextDecoder();
 const inputs={wiring:emptyDigitalWiring,serial};
-self.onmessage = ({data}:MessageEvent<{hex?:string;bus?:LcdBus;wiring?:DigitalWiring;command?:string}>)=>{
+self.onmessage = ({data}:MessageEvent<{hex?:string;bus?:LcdBus;wiring?:DigitalWiring;bytes?:Uint8Array;command?:string}>)=>{
+  if(data.bytes && serial.listening && serial.incoming.length+data.bytes.length<=4096) serial.incoming.push(...data.bytes);
   if(data.command && serial.listening) serial.incoming.push(...new TextEncoder().encode(data.command));
   if(data.bus) network.update(data.bus);
   if(data.wiring) inputs.wiring=data.wiring;
@@ -45,10 +46,11 @@ self.onmessage = ({data}:MessageEvent<{hex?:string;bus?:LcdBus;wiring?:DigitalWi
     last = now;
     const animated=Object.keys(pins.tones).length || Object.keys(pins.servoPulseUs).length || Object.keys(pins.pwm).length;
     if (outputs !== previous || rx || ms - lastSent >= (animated?32:100)) {
-      const text=serial.outgoing.length?decoder.decode(Uint8Array.from(serial.outgoing),{stream:true}):'';
+      const bytes=Uint8Array.from(serial.outgoing);
+      const text=bytes.length?decoder.decode(bytes,{stream:true}):'';
       serial.outgoing.length=0;
       self.postMessage({ outputs, ms,tx:!!text,rx, driven:pins.driven,pullups:pins.pullups,servoPulseUs:pins.servoPulseUs,pwm:pins.pwm,tones:pins.tones,lcd:network.frames(),
-        text,listening:serial.listening,queued:serial.incoming.length });
+        text,bytes,baud:serial.baud,listening:serial.listening,queued:serial.incoming.length });
       lastSent = ms;
       previous = outputs;
     }

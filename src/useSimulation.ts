@@ -8,7 +8,7 @@ import type { BoardId } from './boards.ts';
 import {emptyDigitalWiring,type DigitalWiring} from './digital.ts';
 import type {LcdBus,LcdFrames} from './lcd.ts';
 
-export type Sample = { pullups?:number; tx?:boolean;rx?:boolean;esp?:EspDrive;levels?:number[];loader?:boolean;ms: number; outputs: number; driven:number;servoPulseUs?:Record<number,number>;pwm?:Record<number,number>;tones?:Record<number,{hz:number;duty:number}>;lcd?:LcdFrames;listening?:boolean;queued?:number };
+export type Sample = { baud?:number; pullups?:number; tx?:boolean;rx?:boolean;esp?:EspDrive;levels?:number[];loader?:boolean;ms: number; outputs: number; driven:number;servoPulseUs?:Record<number,number>;pwm?:Record<number,number>;tones?:Record<number,{hz:number;duty:number}>;lcd?:LcdFrames;listening?:boolean;queued?:number };
 export type Simulation = ReturnType<typeof useSimulation>;
 
 export function useSimulation(board: BoardId, code: string, layout:Layout, firmware: () => Promise<string | null | undefined>) {
@@ -27,7 +27,10 @@ export function useSimulation(board: BoardId, code: string, layout:Layout, firmw
     window.clearInterval(espTimer.current);
     espProgram.current=undefined;
   }
+  const serialSink=useRef<((bytes:Uint8Array)=>void)|null>(null);
+  const [webOwnsPort,setWebOwnsPort]=useState(false);
   function sendSerial(command:string) {
+    if(serialSink.current)return;
     espProgram.current?.send(command);
     if(worker.current && samples.at(-1)?.listening) worker.current.postMessage({command});
   }
@@ -50,6 +53,7 @@ export function useSimulation(board: BoardId, code: string, layout:Layout, firmw
   const running = samples.length > 0;
 
   function stop() {
+    serialSink.current=null;setWebOwnsPort(false);
     clearEsp();
     request.current++;
     worker.current?.terminate();
@@ -80,7 +84,8 @@ export function useSimulation(board: BoardId, code: string, layout:Layout, firmw
         espProgram.current=program;
         const tick=()=>{
           try {
-            const {text,...data}=program.tick(Math.round(performance.now()-began),circuit.current,buttons.current);
+            const {text,bytes,...data}=program.tick(Math.round(performance.now()-began),circuit.current,buttons.current);
+            if(bytes.length)serialSink.current?.(bytes);
             if(text) setSerialOutput(old=>(old+text).slice(-80000));
             setSamples(old=>[...old.filter(s=>s.ms>data.ms-8500),data]);
           } catch(e) {stop();setError(message(e));}
@@ -101,9 +106,10 @@ export function useSimulation(board: BoardId, code: string, layout:Layout, firmw
       const cpu = new Worker(new URL('./uno.worker.ts', import.meta.url), { type: 'module' });
       worker.current = cpu;
       setSerialOutput('');
-      cpu.onmessage = (event:MessageEvent<Sample & {text:string}>) => {
+      cpu.onmessage = (event:MessageEvent<Sample & {text:string;bytes?:Uint8Array}>) => {
         if (request.current !== token) return;
-        const {text,...data}=event.data;
+        const {text,bytes,...data}=event.data;
+        if(bytes?.length)serialSink.current?.(bytes);
         if(text) setSerialOutput(old=>(old+text).slice(-80000));
         setStarting(false);
         setSamples(old => {
@@ -126,7 +132,12 @@ export function useSimulation(board: BoardId, code: string, layout:Layout, firmw
 
   const unavailable = !activeKey && board!=='uno' ? 'Place '+boards[board].name+' in Circuit first.' : !isAvr(board) ? (!code?'Fix block errors first.':'')
     : !desktop ? 'Open the Windows app to simulate.' : !code ? 'Fix the block errors first.' : '';
-  return { start, stop,avrKey,buttons,setBus,setWiring, starting, running, error, samples, latest: samples.at(-1), unavailable,
+  return { start, stop,avrKey,activeKey,serialSink,webOwnsPort,setWebOwnsPort,
+    writeBytes:(bytes:Uint8Array)=>{
+      if(!serialSink.current)return;
+      if(espProgram.current)espProgram.current.writeBytes(bytes);
+      else worker.current?.postMessage({bytes});
+    },buttons,setBus,setWiring, starting, running, error, samples, latest: samples.at(-1), unavailable,
     serialOutput,sendSerial,clearSerial:()=>setSerialOutput('') };
 }
 

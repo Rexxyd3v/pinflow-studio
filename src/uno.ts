@@ -36,7 +36,7 @@ export function decodeUno(hex: string) {
   return program;
 }
 
-export type UnoSerial = { incoming:number[]; outgoing:number[]; listening:boolean };
+export type UnoSerial = { incoming:number[]; outgoing:number[]; listening:boolean;baud?:number };
 export function createUno(hex: string, pins?:{driven:number;pullups?:number;servoPulseUs?:Record<number,number>;pwm?:Record<number,number>;tones?:Record<number,{hz:number;duty:number}>}, bus?:LcdNetwork, inputs?:{wiring:DigitalWiring;serial?:UnoSerial}) {
   const cpu = new CPU(decodeUno(hex));
   const b = new AVRIOPort(cpu, portBConfig);
@@ -160,7 +160,7 @@ export function createUno(hex: string, pins?:{driven:number;pullups?:number;serv
       avrInstruction(cpu);
       cpu.tick();
     }
-    if(serial) serial.listening=uart.rxEnable;
+    if(serial) {serial.listening=uart.rxEnable;serial.baud=uart.baudRate;}
     let outputs = 0, driven=0,pullups=0;
     for (const [pin,{port,bit}] of gpio.entries()) {
       const state=port.pinState(bit);

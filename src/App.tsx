@@ -3,6 +3,10 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import type { ChangeEvent } from 'react';
 import lcdProject from '../examples/uno-lcd.pinflow.json';
 import blink from '../examples/uno-led-blink.pinflow.json';
+import {espRobot} from './espRobot';
+import {robotCircuit,robotSketch} from './robotArm';
+import {WebPreview} from './WebPreview';
+
 import {isEsp} from './espPins.ts';
 import nanoBlink from '../examples/arduino-nano-blink.pinflow.json';
 import wifiBlink from '../examples/nodemcu-esp8266-v2-blink.pinflow.json';
@@ -56,6 +60,9 @@ export function App() {
   const created = useRef(new Date().toISOString());
   const [librariesOpen,setLibrariesOpen]=useState(false);
   const [draft,setDraft]=useState<string>();
+
+  const [preview,setPreview]=useState<'closed'|'visible'|'minimized'>('closed');
+  const webOpen=preview==='visible';
   const [layout, setLayout] = useState(restoreBench);
   const [legacy,setLegacy]=useState<{backup?:Layout}>();
   const [projectEpoch, setProjectEpoch] = useState(0);
@@ -236,6 +243,7 @@ export function App() {
     const pendingCode=project.code===generatedCode?undefined:project.code;
     setDraft(pendingCode);
     setLegacy(project.circuit===undefined?{backup:recoveryBench()}:undefined);
+    setPreview('closed');
     setLayout(project.circuit ?? emptyBench());
     setProjectEpoch(epoch=>epoch+1);
     const design=project.circuit && partCount(project.circuit)>0?project.circuit:undefined;
@@ -260,6 +268,17 @@ export function App() {
 
   function mayReplace() {
     return !dirty || window.confirm('Discard the current unsaved changes?');
+  }
+
+  function robotExample(target:BoardId){
+    if(locked || active || !mayReplace())return;
+    try{
+      const {code,circuit}=target==='uno'||target==='nano'
+        ? {code:robotSketch,circuit:robotCircuit(target==='nano')} : espRobot(target);
+      load({...createProject('Robot Arm USB',target,cppWorkspace(code)),
+        code,circuit,view:'circuit'},null,'Robot Arm USB');
+      setPreview('visible');
+    }catch(e){setError(message(e))}
   }
 
   function newProject() {
@@ -551,10 +570,14 @@ export function App() {
       {(error || sim.error) && <div className="inline-error" role="alert">{error || sim.error}
         <button className="quiet" aria-label="Dismiss" onClick={()=>error?setError(''):sim.stop()}><X /></button></div>}
 
-      {benchOpen && <Suspense fallback={<div style={{flex:1}}>Loading circuit…</div>}>
+      <div className="web-layout" hidden={!benchOpen}>{benchOpen && <Suspense fallback={<div style={{flex:1}}>Loading circuit…</div>}>
         <Bench key={projectEpoch} layout={layout} setLayout={editCircuit} avrKey={sim.avrKey} pullups={sim.latest?.pullups} tx={sim.latest?.tx} rx={sim.latest?.rx} esp={sim.latest?.esp} buttons={sim.buttons} tones={sim.latest?.tones} pwm={sim.latest?.pwm} setWiring={sim.setWiring} servoPulseUs={sim.latest?.servoPulseUs} frames={sim.latest?.lcd} setBus={sim.setBus} loadExample={loadExample} outputs={sim.latest?.outputs ?? 0} driven={sim.latest?.driven ?? 0} running={active} dc={dc}
-          power={()=>setDC(!dc)} reportDigital={setDigital} reportIssue={setCircuitIssue} library={showLibrary} inspector={showInspector}/>
+          power={()=>setDC(!dc)} reportDigital={setDigital} reportIssue={setCircuitIssue} library={showLibrary&&!webOpen} inspector={showInspector&&!webOpen}/>
       </Suspense>}
+        {preview!=='closed' && <WebPreview key={projectEpoch}
+          hidden={!benchOpen || !webOpen || librariesOpen}
+          minimize={()=>setPreview('minimized')} sim={sim} board={boards[board].name} example={robotExample} close={()=>setPreview('closed')}/>}
+      </div>
       <div hidden={benchOpen && !circuitSerial} className={benchOpen?'circuit-terminal':'workspace'+(showInspector?' with-inspector':'')+(showLibrary?'':' no-library')}>
         <aside className="library" aria-label="Library" hidden={benchOpen || !showLibrary}>
           {mode==='blocks' && <BlockLibrary ws={canvas.current} focus={focusBlock} />}
@@ -599,6 +622,9 @@ export function App() {
           canvas.current?.getToolbox()?.clearSelection();
           toggleLibrary(!showLibrary);
         }}><PanelLeft /></button>
+        {benchOpen && <button aria-pressed={webOpen}
+          title={webOpen?'Minimize Web Preview':preview==='minimized'?'Restore Web Preview':'Open Web Preview'}
+          onClick={()=>setPreview(webOpen?'minimized':'visible')}>Web Preview</button>}
         {benchOpen && <button id="circuit-serial" aria-expanded={circuitSerial} aria-controls="panel-serial"
           onClick={()=>showCircuitSerial(open=>!open)}><Terminal/>Serial monitor{circuitSerial?<ChevronDown/>:<ChevronUp/>}</button>}
         <div className="status" role="status" title={status || sim.unavailable || 'Ready'}>

@@ -4,6 +4,10 @@ Use this brief when I ask you to plan, implement, extend, review or test connect
 
 Act as a senior embedded systems engineer, simulation engineer, desktop security engineer and product designer. Work directly in the existing PinFlow Studio repository. Preserve the user's circuits, sketches, blocks and unrelated edits. Make the result useful to someone who has no physical board, no cloud account and no internet connection during simulation.
 
+## Browser workflow override
+
+Web Preview is a browser beside the circuit. Paste an existing HTTP or HTTPS address, including a local server address, and press Enter. Provide navigation, reload, expand and close controls. Keep browsing separate from project files. Any references below to editing or bundling web files describe external example sites only. Never require a web editor in PinFlow. Treat visited sites as untrusted. Require explicit, revocable permission per site before sharing simulated serial data.
+
 ## 1. How to use this prompt
 
 - **Plan or review.** Inspect the relevant code and report the design, feasibility, risks and tests. Leave the application and release artifacts unchanged.
@@ -15,7 +19,7 @@ Act as a senior embedded systems engineer, simulation engineer, desktop security
 
 ## 2. Product goal
 
-I want to build an electronics project and its control website in the same application. I should be able to paste or write real Arduino C++, build a circuit in 3D, edit HTML, CSS and JavaScript, run the simulation and control the circuit from an interactive page.
+I want to build an electronics project and its control website in the same application. I should be able to paste or write real Arduino C++, build a circuit in 3D, paste a URL into a browser panel, run the simulation and control the circuit from an interactive page.
 
 My first success case is an **Arduino Uno or Nano connected to a browser by simulated USB Serial**. My second is an **ESP32 hosting a website over simulated Wi-Fi**. In both cases, dragging a slider should move a correctly wired SG90 servo. I should also be able to observe sensor readings, serial messages, network requests, errors and the physical response of the circuit.
 
