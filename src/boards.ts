@@ -15,7 +15,7 @@ interface Board {
 }
 
 const sequence = (length: number, prefix = '') => Array.from({ length }, (_, i) => prefix + i);
-const espOutput = ['4', '13', '14', '18', '19', '21', '22', '23', '25', '26', '27', '32', '33'];
+const espOutput = ['0', '1', '2', '3', '4', '5', '12', '13', '14', '15', '16', '17', '18', '19', '21', '22', '23', '25', '26', '27', '32', '33'];
 const espInputOnly = ['34', '35', '36', '39'];
 
 export const boards: Record<BoardId, Board> = {
@@ -36,24 +36,20 @@ export const boards: Record<BoardId, Board> = {
     fqbn: 'esp32:esp32:esp32',
     core: 'esp32:esp32',
     digital: [...espOutput, ...espInputOnly],
-    analog: ['4', '13', '14', '25', '26', '27', '32', '33', ...espInputOnly],
+    analog: ['0', '2', '4', '12', '13', '14', '15', '25', '26', '27', '32', '33', ...espInputOnly],
     pwm: espOutput,
     inputOnly: espInputOnly,
     restrictions: {
-      '0': 'GPIO0 is reserved by this profile because it sets the boot mode.',
-      '1': 'GPIO1 is reserved for the USB-serial adapter.',
-      '2': 'GPIO2 is reserved by this profile because it is a boot strapping pin.',
-      '3': 'GPIO3 is reserved for the USB-serial adapter.',
-      '5': 'GPIO5 is reserved by this profile because it is a boot strapping pin.',
       '6': 'GPIO6 is reserved for flash.', '7': 'GPIO7 is reserved for flash.',
       '8': 'GPIO8 is reserved for flash.', '9': 'GPIO9 is reserved for flash.',
       '10': 'GPIO10 is reserved for flash.', '11': 'GPIO11 is reserved for flash.',
-      '12': 'GPIO12 is reserved by this profile because it is a boot strapping pin.',
-      '15': 'GPIO15 is reserved by this profile because it is a boot strapping pin.',
-      '16': 'GPIO16 is reserved by this profile for modules that use PSRAM.',
-      '17': 'GPIO17 is reserved by this profile for modules that use PSRAM.',
     },
-    cautions: {},
+    cautions: {
+      ...Object.fromEntries(['0','2','5','12','15'].map(n=>[n,'GPIO'+n+' is a strapping pin. Check its level during reset.'])),
+      '0':'GPIO0 is exposed on NodeMCU-32S only and selects the boot mode.',
+      '1':'GPIO1 is shared with USB serial TX.', '3':'GPIO3 is shared with USB serial RX.',
+      '16':'GPIO16 requires a module without PSRAM.', '17':'GPIO17 requires a module without PSRAM.',
+    },
     peripherals: ['USB serial', 'ADC', 'LEDC PWM', 'Servo via LEDC'],
   },
 };

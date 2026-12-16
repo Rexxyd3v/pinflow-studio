@@ -1,0 +1,158 @@
+import {readFileSync} from 'node:fs';
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {emptyBench,parseBench,available,byId,getSockets,rotatePart,nudgePart,removePart,snapMount,worldPoint,socketPoint,jumperSeat,colors} from '../src/bench.ts';
+import {espPins} from '../src/espPins.ts';
+import {espSketch} from '../src/espSketch.ts';
+import {solveDC} from '../src/dc.ts';
+
+const wire=(a:string,b:string)=>({a,b,color:colors.Red});
+const pos={x:0,z:0};
+function bench() {
+  const l=emptyBench();
+  l.parts.espDev={...pos};
+  l.parts.nodeMcu={x:45,z:0};
+  return l;
+}
+test('component-side pin order, spacing, aliases and duplicated headers',()=>{
+  const l=bench();l.parts.nodeMcu2={x:89,z:0,flipped:true};
+  const sockets=getSockets(l);
+  assert.equal(new Set(sockets.map(s=>s.id)).size,sockets.length);
+  for(const [kind,count,span] of [['espDev',15,25.4],['nodeMcu',19,22.86]] as const) {
+    const pins=espPins(kind);
+    assert.equal(pins.length,count*2);
+    assert.equal(pins[count].x-pins[0].x,span);
+    assert.ok(Math.abs(pins[1].z-pins[0].z-2.54)<1e-6);
+    assert.deepEqual(pins.filter(p=>p.inputOnly).map(p=>p.gpio),[36,39,34,35]);
+  }
+  assert.equal(espPins('nodeMcu').filter(p=>p.flash).length,6);
+  assert.deepEqual(espPins('espDev').slice(15,19).map(p=>p.gpio),[23,22,1,3]);
+  const pin=byId.get('MCU2 CLK')!;
+  assert.equal(pin.part,'nodeMcu2');
+  assert.equal(socketPoint(l.parts.nodeMcu2,pin).x,89-11.43);
+  assert.equal(jumperSeat(l.parts.nodeMcu2,pin).direction.y,1);
+  assert.equal(jumperSeat(l.parts.espDev,byId.get('ESP D23')!).direction.y,-1);
+});
+test('all pins straddle the trench in order through rotation, movement and project reload',()=>{
+  for(const kind of ['espDev','nodeMcu'] as const) {
+    const l=emptyBench();
+    l.parts.halfboard={...pos};
+    let seated=snapMount(l,kind,pos)!;
+    assert.ok(seated);
+    seated.parts[kind].gpio={23:'high'};
+    for(let i=0;i<4;i++) {
+      const p=seated.parts[kind];
+      assert.equal(p.holes!.length,espPins(kind).length);
+      espPins(kind).forEach((s,j)=>{
+        const a=worldPoint(p,s),hole=byId.get(p.holes![j])!;
+        const b=worldPoint(seated.parts.halfboard,hole);
+        assert.ok(Math.hypot(a.x-b.x,a.z-b.z)<.001);
+        assert.equal(available(seated,hole),false);
+      });
+      seated=rotatePart(seated,'halfboard')!;
+      seated=rotatePart(seated,kind)!;
+      seated=parseBench(JSON.parse(JSON.stringify(seated)));
+    }
+    assert.deepEqual(nudgePart(seated,kind,'ArrowLeft')!.parts[kind].gpio,{23:'high'});
+    assert.equal(removePart(seated,'halfboard').parts[kind],undefined);
+    seated.parts[kind].holes!.reverse();
+    assert.throws(()=>parseBench(seated));
+  }
+  const mini=emptyBench();mini.parts.breadboard=pos;
+  assert.equal(snapMount(mini,'nodeMcu',pos),undefined);
+  assert.ok(snapMount(mini,'espDev',pos));
+});
+test('mounted DevKit drives an external LED through adjacent free breadboard contacts',()=>{
+  const l=emptyBench();l.parts.halfboard=pos;
+  const mounted=snapMount(l,'espDev',pos)!;
+  mounted.parts.espDev.gpio={23:'high'};
+  mounted.parts.resistor={x:60,z:0,resistance:220};
+  mounted.parts.led={x:94,z:0};
+  mounted.wires=[wire('BBH J22','R1 A'),wire('R1 B','LED +'),wire('LED −','BBH A9')];
+  parseBench(mounted);
+  const led=solveDC(mounted).readings[0];
+  assert.equal(led.state,'On');
+  assert.ok(led.ma>4 && led.ma<8);
+  assert.equal(solveDC(mounted,0,0,undefined,{},new Set(['espDev:Reset'])).readings[0].state,'Off');
+  mounted.wires.pop();
+  assert.equal(solveDC(mounted).readings[0].state,'Off');
+});
+test('USB and external power, floating signals, electrical limits and flash restrictions',()=>{
+  const l=bench();
+  l.parts.espDev.usb=false;
+  l.parts.espDev.gpio={2:'high'};
+  const read=()=>solveDC(l).esp[0];
+  assert.equal(read().power,false);
+  l.wires=[wire('MCU 5V','ESP VIN')];
+  assert.equal(read().power,false);
+  l.wires.push(wire('MCU GND1','ESP GND2'));
+  assert.equal(read().io2,true);
+  assert.equal(read().contacts.find(c=>c.gpio===35)?.logic,'Floating');
+  l.wires.push(wire('MCU P23','ESP D35'));
+  l.parts.nodeMcu.gpio={23:'high'};
+  assert.equal(read().contacts.find(c=>c.gpio===35)?.logic,'HIGH');
+  l.wires=[wire('ESP 3V3','MCU 3V3'),wire('ESP GND1','MCU GND3'),wire('MCU 5V','ESP D35')];
+  assert.match(read().issue,/outside GPIO/);
+  l.wires=[wire('ESP D2','ESP GND1')];l.parts.espDev.usb=true;
+  assert.match(read().issue,/overload/);
+  l.wires=[wire('ESP GND1','ESP 3V3')];
+  assert.match(solveDC(l).fault,/Short circuit/);
+  for(const pin of [6,9,11,34,35,36,39]) {
+    const invalid=bench();
+    invalid.parts.nodeMcu.gpio={[pin]:'up'};
+    assert.throws(()=>parseBench(invalid));
+  }
+});
+test('GPIO sketch uses electrical levels, separate outputs, reset and boot mode',()=>{
+  const l=bench();
+  const p=espSketch('const int led=2; void setup(){pinMode(led,OUTPUT);} void loop(){digitalWrite(led,HIGH);delay(250);digitalWrite(led,LOW);delay(250);}','nodeMcu');
+  const tick=(ms:number,...keys:string[])=>p.tick(ms,l,new Set(keys));
+  assert.deepEqual(tick(0).esp.gpio,{2:'high'});
+  assert.deepEqual(tick(250).esp.gpio,{2:'low'});
+  assert.deepEqual(tick(500).esp.gpio,{2:'high'});
+  assert.deepEqual(tick(600,'nodeMcu:Reset').esp.gpio,{});
+  assert.equal(tick(650,'nodeMcu:Boot').loader,true);
+  assert.equal(tick(700).loader,true);
+  tick(800,'nodeMcu:Reset');
+  assert.equal(tick(900).loader,false);
+  assert.equal(l.parts.nodeMcu.gpio,undefined);
+});
+test('button input and ADC report real nets to the sketch, unsupported calls stop',()=>{
+  const l=bench();
+  l.parts.button={x:84,z:0};
+  l.parts.trimmer={x:120,z:0,wiper:50};
+  l.wires=[wire('ESP D18','SW A1'),wire('SW B1','ESP GND1'),wire('ESP 3V3','POT 1'),wire('POT 3','ESP GND2'),wire('POT W','ESP VP')];
+  const program=espSketch('void setup(){Serial.begin(115200);pinMode(18,INPUT_PULLUP);pinMode(2,OUTPUT);} void loop(){if(!digitalRead(18)){digitalWrite(2,HIGH);}else digitalWrite(2,LOW);Serial.println(analogRead(36));}','espDev');
+  const sample=program.tick(0,l,new Set());
+  assert.equal(sample.esp.gpio[2],'low');
+  assert.ok(Math.abs(Number(sample.text)-2180)<5,sample.text);
+  assert.equal(program.tick(50,l,new Set(['button'])).esp.gpio[2],'high');
+  for(const n of [6,34,39]) assert.throws(()=>espSketch('void setup(){pinMode('+n+',OUTPUT);}void loop(){}','espDev').tick(0,l,new Set()),/input only|reserved/);
+  assert.throws(()=>espSketch('void setup(){WiFi.begin();}void loop(){}','espDev'),/Unsupported/);
+});
+
+test('every silver header tip in the shipped GLBs centres on its circuit contact',()=>{
+  for(const [kind,name] of [['espDev','esp32-devkit-v1'],['nodeMcu','nodemcu-32s']] as const) {
+    const bytes=readFileSync(new URL('../PinFlow-3D/'+name+'.glb',import.meta.url));
+    const end=20+bytes.readUInt32LE(12);
+    const glb=JSON.parse(bytes.toString('utf8',20,end));
+    const node=glb.nodes.find((n:{name:string})=>n.name.includes('Silver plated header pins'));
+    const primitive=glb.meshes[node.mesh].primitives[0];
+    const material=glb.materials[primitive.material];
+    assert.equal(material.name,'Silver plated header pins');
+    assert.ok(material.pbrMetallicRoughness.baseColorTexture);
+    const pos=glb.accessors[primitive.attributes.POSITION];
+    const view=glb.bufferViews[pos.bufferView];
+    const pins=espPins(kind);
+    const corners=pins.map(()=>new Set<string>());
+    for(let i=0;i<pos.count;i++) {
+      const offset=end+8+view.byteOffset+(pos.byteOffset??0)+i*(view.byteStride??12);
+      if(bytes.readFloatLE(offset+4)>.001) continue;
+      const x=bytes.readFloatLE(offset)*node.scale[0]*1000,z=bytes.readFloatLE(offset+8)*node.scale[2]*1000;
+      const index=pins.findIndex(p=>Math.hypot(x-p.x,z-p.z)<.22);
+      assert.ok(index>=0,'Unexpected post at '+x+', '+z);
+      corners[index].add((x-pins[index].x).toFixed(2)+','+(z-pins[index].z).toFixed(2));
+    }
+    for(const tip of corners) assert.deepEqual(tip,new Set(['-0.15,-0.15','-0.15,0.15','0.15,-0.15','0.15,0.15']));
+  }
+});

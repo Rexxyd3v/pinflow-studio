@@ -1,6 +1,11 @@
+import {withDrive,type EspDrive} from './espSketch.ts';
+import {isEsp,espBoards} from './espPins';
+import {EspMonitor} from './EspMonitor';
 import { useMemo, useEffect, useRef, useState } from 'react';
 import { ArrowUp, BookOpen, Box, ChevronDown, Maximize, Minus, Plus, RotateCw, Trash2, Undo2, X } from 'lucide-react';
-import { isBuzzer,colors, setWireHeight, nudgePart, rotatePart, place, snapMount, removePart, available, net, byId, parts, initial, powerExample, kindOf, nextId, getSockets, isBoard, isMountable, rgbChannels, type Layout, type Part, type Point } from './bench';
+import { PowerMonitor } from './PowerMonitor';
+import { stepSeconds, type Charge } from './powerParts';
+import { boundsOf,isHolder,isBuzzer,colors, setWireHeight, nudgePart, rotatePart, place, snapMount, removePart, available, net, byId, parts, initial, powerExample, kindOf, nextId, getSockets, isBoard, isMountable, rgbChannels, type Layout, type Part, type Point } from './bench';
 import {sonarRange,type DigitalWiring} from './digital.ts';
 import type {LcdBus,LcdFrames} from './lcd.ts';
 import { solveDC } from './dc';
@@ -14,7 +19,9 @@ import './bench.css';
 import { LibrarySearch } from './Library';
 
 const catalog = [
-  ['uno','Arduino Uno',new URL('../PinFlow-3D/arduino-uno-r3-smd.png',import.meta.url).href],
+  ['uno','Arduino Uno',new URL('../PinFlow-3D/arduino-uno-r3-dip.png',import.meta.url).href],
+  ['espDev',espBoards.espDev.name,new URL('../PinFlow-3D/esp32-devkit-v1.png',import.meta.url).href],
+  ['nodeMcu',espBoards.nodeMcu.name,new URL('../PinFlow-3D/nodemcu-32s.png',import.meta.url).href],
   ['breadboard','Mini · 170','/breadboard.svg'],
   ['resistor','Resistor',new URL('../PinFlow-3D/resistor-220-ohm.png',import.meta.url).href],
   ['led','LED',new URL('../PinFlow-3D/led-red-5mm.png',import.meta.url).href],
@@ -28,6 +35,15 @@ const catalog = [
   ['trimmer','Potentiometer 10 kΩ',new URL('../PinFlow-3D/trimmer-103.png',import.meta.url).href],
   ['activeBuzzer','Active buzzer',new URL('../PinFlow-3D/buzzer-active.png',import.meta.url).href],
   ['passiveBuzzer','Passive buzzer',new URL('../PinFlow-3D/buzzer-passive.png',import.meta.url).href],
+  ['capacitor','Capacitor',new URL('../PinFlow-3D/capacitor-1uf.png',import.meta.url).href],
+  ['diode','Diode',new URL('../PinFlow-3D/diode-1n5822.png',import.meta.url).href],
+  ['ldr','LDR GL5528',new URL('../PinFlow-3D/ldr-gl5528.png',import.meta.url).href],
+  ['battery','18650 · 1 slot',new URL('../PinFlow-3D/holder-1s.png',import.meta.url).href],
+  ['batteryPair','18650 · 2 slots',new URL('../PinFlow-3D/holder-2s.png',import.meta.url).href],
+  ['batteryTriple','18650 · 3 slots',new URL('../PinFlow-3D/holder-3s.png',import.meta.url).href],
+  ['batteryQuad','18650 · 4 slots',new URL('../PinFlow-3D/holder-4s.png',import.meta.url).href],
+  ['buck','Buck LM2596',new URL('../PinFlow-3D/buck-lm2596.png',import.meta.url).href],
+  ['relay','Relay 5 / 12 V',new URL('../PinFlow-3D/relay-srd.png',import.meta.url).href],
   ['rgb','RGB LED',new URL('../PinFlow-3D/rgb-led-5mm.png',import.meta.url).href],
 ] as const;
 type Item = Part | 'wire';
@@ -38,17 +54,22 @@ type Drag = {x:number;y:number;id:number} & (
   {index:number; height:number; slot:number; replace:boolean; result?:Layout}
 );
 
-export default function Bench({layout,setLayout,tones,pwm,setWiring,servoPulseUs,frames,setBus,loadLcd,outputs,driven,running,dc,power,reportDigital,reportIssue,library,inspector}:{
-  layout:Layout;setLayout:(next:Layout)=>void;
+export default function Bench({layout,setLayout,esp,buttons,tones,pwm,setWiring,servoPulseUs,frames,setBus,loadExample,outputs,driven,running,dc,power,reportDigital,reportIssue,library,inspector}:{
+  layout:Layout;esp?:EspDrive;buttons:{current:ReadonlySet<string>};setLayout:(next:Layout)=>void;
   tones?:Tones;
   pwm?:Record<number,number>;setWiring:(wiring:DigitalWiring)=>void;
-  servoPulseUs?:Record<number,number>;frames?:LcdFrames;setBus:(bus:LcdBus)=>void;loadLcd:()=>boolean;
+  servoPulseUs?:Record<number,number>;frames?:LcdFrames;setBus:(bus:LcdBus)=>void;loadExample:(example:'lcd'|'espDev'|'nodeMcu'|'espLcd'|'nodeLcd')=>boolean;
   outputs:number;running:boolean;library:boolean;inspector:boolean;driven:number;dc:boolean;power:()=>void;reportDigital:(used:boolean)=>void;reportIssue:(message:string)=>void;
 }) {
   const [query,search]=useState('');
   const [adding,add]=useState<Item>();
   const [ghost,setGhost]=useState<Point>();
-  const matches=catalog.filter(([item,name])=>(name+(item==='trimmer'?' trimmer 10 kΩ trimpot pot 10k 10 k ohm 103 variable resistor':'')+(item==='servo'?' motor micro 9g 180 deg':'')+(item==='lcd'?' i2c 1602 16x2 display':'')+(item.includes('board')?' breadboard':'')+(item==='halfboard'||item==='fullboard'?' power rails':'')+(item==='fullboard'?' long':'')).toLowerCase().includes(query.trim().toLowerCase()));
+  const keywords:Partial<Record<Item,string>>={
+    espDev:'esp-32 doit esp32 devkit v1 30 pin',nodeMcu:'node mcu esp32 wroom esp32s 38 pin',
+    diode:'schottky rectifier 1n5820 1n5821 1n5817 1n5818 1n5819 1n4001 1n4004 1n4007 silicon',capacitor:'electrolytic 160v polarized 1uf',ldr:'photoresistor light sensor',
+    buck:'step down voltage regulator dc dc converter',relay:'songle switch srd spdt hong wei jqc3f 12v'
+  };
+  const matches=catalog.filter(([item,name])=>(name+' '+(item.startsWith('battery')?'battery holder li-ion':keywords[item]??'')+(item==='trimmer'?' trimmer 10 kΩ trimpot pot 10k 10 k ohm 103 variable resistor':'')+(item==='servo'?' motor micro 9g 180 deg':'')+(item==='lcd'?' i2c 1602 16x2 display':'')+(item.includes('board')?' breadboard':'')+(item==='halfboard'||item==='fullboard'?' power rails':'')+(item==='fullboard'?' long':'')).toLowerCase().includes(query.trim().toLowerCase()));
   const canvas=useRef<HTMLCanvasElement>(null);
   const scene=useRef<ReturnType<typeof createBench> | null>(null);
   const [history,setHistory]=useState<Layout[]>([]);
@@ -58,6 +79,16 @@ export default function Bench({layout,setLayout,tones,pwm,setWiring,servoPulseUs
   const selected=typeof selection==='number'?selection:-1;
   const selectedPart=typeof selection==='string'?selection:'';
   const selectedWire=layout.wires[selected];
+  const monitorList=useRef<HTMLElement>(null);
+  useEffect(()=>{
+    if(!selectedPart) return;
+    const list=monitorList.current;
+    const section=list?.querySelector<HTMLElement>('[data-device="'+selectedPart+'"]');
+    if(list && section && !section.contains(document.activeElement)) {
+      const box=section.getBoundingClientRect(),view=list.getBoundingClientRect();
+      if(box.top<view.top || box.bottom>view.bottom) list.scrollTop+=box.top-view.top;
+    }
+  },[selectedPart,inspector]);
   const wireFlat=selectedWire?.flat??layout.flat??false;
   const selectedProperties=layout.parts[selectedPart];
   const selectedKind=selectedPart?kindOf(selectedPart):undefined;
@@ -117,13 +148,40 @@ export default function Bench({layout,setLayout,tones,pwm,setWiring,servoPulseUs
   },[bursts]);
   const powered=running||test;
   useEffect(()=>{
-    reportDigital(Object.keys(layout.parts).some(k=>['lcd','servo','sonar','button','trimmer'].includes(kindOf(k))&&!layout.parts[k].hidden) || layout.wires.some(w=>[w.a,w.b].some(id=>/^(U\d+ )?D\d+$/.test(id))));
+    reportDigital(Object.keys(layout.parts).some(k=>['lcd','servo','sonar','button','trimmer'].includes(kindOf(k))&&!layout.parts[k].hidden) || layout.wires.some(w=>[w.a,w.b].some(id=>/^(U\d+ )?(?:D\d+|A[0-5])$/.test(id))));
   },[layout,reportDigital]);
-  const result=useMemo(()=>solveDC(layout,test&&!running?0x3fff:outputs,test&&!running?0x3fff:driven,failed,frames,pressed,distances),
-    [layout,test,running,outputs,driven,failed,frames,pressed,distances]);
+  const [charge,setCharge]=useState<Charge>({});
+  useEffect(()=>{
+    buttons.current=pressed;
+    return ()=>{buttons.current=new Set();};
+  },[buttons,pressed]);
+  const result=useMemo(()=>solveDC(withDrive(layout,esp),test&&!running?0x3fff:outputs,test&&!running?0x3fff:driven,failed,frames,pressed,distances,charge,undefined,esp),
+    [layout,esp,test,running,outputs,driven,failed,frames,pressed,distances,charge]);
+  // Mounted boards expose their GPIO names at the free holes of each strip.
+  const stripNames=useMemo(()=>{
+    const names=new Map<string,string>();
+    for(const r of result.esp) for(const pin of r.contacts) if(pin.hole) names.set(net(pin.hole),pin.id);
+    return names;
+  },[result.esp]);
+  const nextCharge=useRef<Charge>({});
+  const capacitors=Object.keys(result.charges).length>0;
+  useEffect(()=>{nextCharge.current=result.charges},[result.charges]);
+  useEffect(()=>{
+    if(!powered || !capacitors) {
+      setCharge(old=>Object.keys(old).length?{}:old);
+      return;
+    }
+    const timer=setInterval(()=>setCharge(old=>{
+      const next=nextCharge.current;
+      if(Object.keys(old).length===Object.keys(next).length &&
+        Object.keys(next).every(k=>Math.abs(old[k]-next[k])<1e-6)) return old;
+      return next;
+    }),stepSeconds*1000);
+    return ()=>clearInterval(timer);
+  },[powered,capacitors]);
   const buzzers=useMemo(()=>buzzerStates(result,running,dc?{}:tones??{},(pin,high)=>
-    solveDC(layout,high?outputs|(1<<pin):outputs&~(1<<pin),driven,failed,frames,pressed,distances)),
-    [result,running,dc,tones,layout,outputs,driven,failed,frames,pressed,distances]);
+    solveDC(layout,high?outputs|(1<<pin):outputs&~(1<<pin),driven,failed,frames,pressed,distances,charge)),
+    [result,running,dc,tones,layout,outputs,driven,failed,frames,pressed,distances,charge]);
   const sound=useBuzzerAudio(buzzers);
   useEffect(()=>setWiring(result.digital),[setWiring,result.digital]);
   const rgbParts=Object.keys(layout.parts).filter(key=>kindOf(key)==='rgb'&&!layout.parts[key].hidden);
@@ -133,14 +191,14 @@ export default function Bench({layout,setLayout,tones,pwm,setWiring,servoPulseUs
     const pwmPins=Object.keys(pwm??{});
     if(!pwmPins.length || !readings.length) return readings;
     const highMask=pwmPins.reduce((mask,pin)=>mask|(1<<Number(pin)),outputs);
-    const peak=solveDC(layout,highMask,driven,failed,frames,pressed,distances);
+    const peak=solveDC(layout,highMask,driven,failed,frames,pressed,distances,charge);
     if(peak.fault) return readings;
     return peak.readings.map((reading,i)=>{
       const pin=/^D(\d+)$/.exec(reading.source??'');
       const duty=pin?pwm?.[Number(pin[1])]:undefined;
       return duty===undefined?readings[i]:{...reading,ma:reading.ma*duty};
     });
-  },[result,layout,outputs,driven,failed,frames,pressed,distances,pwm]);
+  },[result,layout,outputs,driven,failed,frames,pressed,distances,charge,pwm]);
   useEffect(()=>setBus(result.bus),[setBus,result.bus]);
   const rgbReadings=useMemo(()=>lampReadings.filter(reading=>reading.channel),[lampReadings]);
   const lights=useMemo(()=>lampReadings.filter(reading=>!reading.channel),[lampReadings]);
@@ -167,11 +225,13 @@ export default function Bench({layout,setLayout,tones,pwm,setWiring,servoPulseUs
   const unusedServoPins=running && !dc && servoPulseUs
     ? Object.keys(servoPulseUs).filter(pin=>!result.servos.some(servo=>servo.pin===Number(pin))).map(pin=>'D'+pin)
     : [];
+  const espIssue=powered?result.esp.find(r=>r.issue)?.issue:'';
+  useEffect(()=>scene.current?.espLamps(result.esp,powered),[result.esp,powered,status]);
   const fault=powered?result.fault:'';
   useEffect(()=>{
-    reportIssue(fault || (failed.size?'LED burned out':''));
+    reportIssue(fault || espIssue || (failed.size?'LED burned out':''));
     return ()=>reportIssue('');
-  },[reportIssue,fault,failed]);
+  },[reportIssue,fault,espIssue,failed]);
   const selectedLED=lights.find(l=>l.key===selectedPart);
   useEffect(()=>{
     if(!powered) return;
@@ -188,7 +248,10 @@ export default function Bench({layout,setLayout,tones,pwm,setWiring,servoPulseUs
 
   useEffect(()=>{
     const fail=()=>setStatus('3D unavailable. Check WebGL and reload the app.');
-    try { scene.current=createBench(canvas.current!,layout,()=>setStatus(''),fail); }
+    try {
+      scene.current=createBench(canvas.current!,layout,()=>setStatus(''),fail);
+      scene.current.controls.addEventListener('change',()=>highlight(''));
+    }
     catch { fail(); }
     return ()=>scene.current?.dispose();
   },[]);
@@ -203,6 +266,7 @@ export default function Bench({layout,setLayout,tones,pwm,setWiring,servoPulseUs
     }
     scene.current?.paintRgb(levels);
   },[rgbReadings,powered,fault,status,layout]);
+  useEffect(()=>scene.current?.powerDevices(result.devices,powered),[result.devices,powered,status]);
   useEffect(()=>scene.current?.pressButtons(pressed),[pressed,status,layout]);
   useEffect(()=>scene.current?.display(result.bus,frames??{},powered),[result.bus,frames,powered,status]);
   useEffect(()=>{scene.current?.mark(selection)},[selection,status]);
@@ -236,6 +300,13 @@ export default function Bench({layout,setLayout,tones,pwm,setWiring,servoPulseUs
     scene.current?.update(next);
   }
   const sliding=useRef(false);
+  function adjustDevice(key:string,patch:Partial<Point>,remember=true) {
+    if(remember) setHistory(old=>[...old.slice(-39),layout]);
+    const next={...layout,parts:{...layout.parts,[key]:{...layout.parts[key],...patch}}};
+    setLayout(next);
+    if(patch.lux===undefined && patch.setpoint===undefined) scene.current?.update(next);
+    select(key);
+  }
   function adjustDial(key:string,wiper:number,remember:boolean) {
     if(remember) setHistory(old=>[...old.slice(-39),layout]);
     const next={...layout,parts:{...layout.parts,[key]:{...layout.parts[key],wiper}}};
@@ -259,7 +330,7 @@ export default function Bench({layout,setLayout,tones,pwm,setWiring,servoPulseUs
     apply(next);
     select(selectedPart);
     const {turn,holes}=next.parts[selectedPart];
-    const pins=holes ? ' · '+holes.join(' → ') : '';
+    const pins=holes ? ' · '+holeSummary(holes) : '';
     tell((turn??0)*90+'°'+pins+(holes && net(holes[0])===net(holes[1])?' · Same strip':''));
   }
   function deleteSelection() {
@@ -307,7 +378,7 @@ export default function Bench({layout,setLayout,tones,pwm,setWiring,servoPulseUs
         apply(next);
         select(selectedPart);
         const pins=next.parts[selectedPart].holes;
-        tell(pins ? pins.join(' → ')+(net(pins[0])===net(pins[1])?' · Same strip':'') : 'Arrow keys to move');
+        tell(pins ? holeSummary(pins)+(net(pins[0])===net(pins[1])?' · Same strip':'') : 'Arrow keys to move');
         return;
       }
       if(selectedPart && event.key.toLowerCase()==='r' && !event.ctrlKey && !event.metaKey && !event.altKey) {
@@ -330,6 +401,12 @@ export default function Bench({layout,setLayout,tones,pwm,setWiring,servoPulseUs
     return ()=>window.removeEventListener('keydown',key,true);
   });
 
+  function holeSummary(holes?:string[]) {
+    if(!holes) return;
+    if(holes.length<=4) return holes.join(' → ');
+    const n=holes.length/2;
+    return [0,n].map(i=>holes[i]+' – '+holes[i+n-1]).join(' · ');
+  }
   function previewMount(key:string,e:React.PointerEvent) {
     const next=snapMount(layout,key,scene.current!.ground(e.nativeEvent,8));
     guideTo(next?.parts[key].holes??[]);
@@ -340,7 +417,7 @@ export default function Bench({layout,setLayout,tones,pwm,setWiring,servoPulseUs
       highlight(scene.current!.snapSocket(e.nativeEvent,layout));
     } else if(isMountable(item)) {
       const next=previewMount(nextId(layout,item),e);
-      tell(next?.parts[nextId(layout,item)].holes?.join(' → ') ?? 'Aim at matching free holes');
+      tell(holeSummary(next?.parts[nextId(layout,item)].holes) ?? 'Aim at matching free holes');
     }
   }
   function drop(item:Item,e:React.PointerEvent) {
@@ -352,9 +429,18 @@ export default function Bench({layout,setLayout,tones,pwm,setWiring,servoPulseUs
       return;
     }
     const key=nextId(layout,item);
-    let next=snapMount(layout,key,engine.ground(e.nativeEvent,8)) ??
+    const target=engine.ground(e.nativeEvent,8);
+    let next=snapMount(layout,key,target) ??
       place(layout,key,engine.ground(e.nativeEvent));
-    const large=item==='sonar'||item==='servo'||item==='lcd'||item==='halfboard'||item==='fullboard';
+    const large=isEsp(item)||isHolder(item)||item==='buck'||item==='relay'||item==='sonar'||item==='servo'||item==='lcd'||item==='halfboard'||item==='fullboard';
+    if(!next && isEsp(item) && Object.entries(layout.parts).some(([k,p])=>{
+      if(!isBoard(k) || p.hidden) return false;
+      const [w,d]=boundsOf(k,p.turn);
+      return Math.abs(p.x-target.x)<w && Math.abs(p.z-target.z)<d;
+    })) {
+      tell('Aim across the centre gap with '+espBoards[item].left.length+' free columns.');
+      return;
+    }
     if(!next && large) {
       // A standard board can exceed the initial viewport. Find the closest
       // clear work surface, then fit the camera to include the new board.
@@ -363,7 +449,7 @@ export default function Bench({layout,setLayout,tones,pwm,setWiring,servoPulseUs
       for(let x=-150;x<=150;x+=5) for(let z=-135;z<=135;z+=5) {
         const distance=Math.hypot(x-target.x,z-target.z);
         if(distance>=best) continue;
-        const trial=place(layout,key,{x,z});
+        const trial=place(layout,key,{x,z},0,true);
         if(trial) {best=distance;next=trial;}
       }
     }
@@ -397,13 +483,17 @@ export default function Bench({layout,setLayout,tones,pwm,setWiring,servoPulseUs
     e.stopPropagation();
     e.preventDefault();
     const start={x:e.clientX,y:e.clientY,id:e.pointerId};
+    if(typeof target==='object' && 'meter' in target && target.meter) {
+      adjustDevice(target.meter,{showInput:!layout.parts[target.meter].showInput});
+      return;
+    }
     if(typeof target==='object' && 'button' in target && target.button) {
       heldButton.current={key:target.button,pointer:e.pointerId};
       e.currentTarget.setPointerCapture(e.pointerId);
-      select(target.button);
+      select(target.button.split(':')[0]);
       highlight('');
       press(target.button,true);
-      tell('Pressed · Contacts closed');
+      tell(target.button.includes(':')?target.button.split(':')[1]+' held':'Pressed · Contacts closed');
       return;
     } else if(typeof target==='object' && 'dial' in target && target.dial) {
       drag.current={...start,dial:target.dial,initial:layout.parts[target.dial].wiper??50};
@@ -473,7 +563,7 @@ export default function Bench({layout,setLayout,tones,pwm,setWiring,servoPulseUs
       const next=previewMount(d.part,e) ?? place(layout,d.part,{x:old.x+dx,z:old.z+dz});
       d.result=next;
       engine.update(next ?? layout);
-      tell(next ? next.parts[d.part].holes?.join(' → ') ?? 'Move '+d.part : 'Space occupied');
+      tell(next ? holeSummary(next.parts[d.part].holes) ?? 'Move '+d.part : 'Space occupied');
       return;
     }
     const start=d?.start || pending;
@@ -526,7 +616,7 @@ export default function Bench({layout,setLayout,tones,pwm,setWiring,servoPulseUs
     add(item);
     tell(item==='wire'?'Choose a free socket':'Click to add a new part');
   }
-  function flipLCD(key:string) {
+  function flipBoard(key:string) {
     const p=layout.parts[key];
     apply({...layout,parts:{...layout.parts,[key]:{...p,flipped:!p.flipped}}});
     select(key);
@@ -575,17 +665,18 @@ export default function Bench({layout,setLayout,tones,pwm,setWiring,servoPulseUs
     <div className="bench-tools">
       <WireColors color={color} change={value=>{setColor(value);select(-1)}}/>
       <div className="bench-tool-group">
-        <button aria-label="Rotate 90 degrees" aria-keyshortcuts="R" disabled={!selectedPart}
-          title={selectedPart?'Rotate 90° (R) · Shift+R for reverse':'Select a component to rotate'}
+        <button aria-label={selectedProperties?.holes && selectedKind && isEsp(selectedKind)?"Rotate 180 degrees":"Rotate 90 degrees"} aria-keyshortcuts="R" disabled={!selectedPart}
+          title={selectedProperties?.holes && selectedKind && isEsp(selectedKind)?'Rotate 180° across the trench':selectedPart?'Rotate 90° (R) · Shift+R for reverse':'Select a component to rotate'}
           onClick={()=>rotate()}><RotateCw/>Rotate</button>
         <button title="Undo (Ctrl+Z)" disabled={!history.length} onClick={()=>apply(history[history.length-1],true)}><Undo2/>Undo</button>
         <button disabled={!layout.wires.length} onClick={()=>apply({...layout,wires:[]})}><Trash2/>Clear wires</button>
       </div>
       <div className="bench-tools-right">
+        {!!result.esp.length && !running && <button onClick={power} title="Test GPIO manually without a sketch">DC power</button>}
         <ExamplesMenu
           blink={()=>{setFailed(new Set());apply(initial);scene.current?.fit()}}
           power={()=>{setFailed(new Set());apply(powerExample());scene.current?.fit(true)}}
-          lcd={()=>{loadLcd();}}
+          loadExample={loadExample}
           lcdDisabled={!!status}
         />
       </div>
@@ -595,8 +686,8 @@ export default function Bench({layout,setLayout,tones,pwm,setWiring,servoPulseUs
         onPointerCancel={cancel} onLostPointerCapture={e=>{releaseButton(e.pointerId);if(drag.current?.id===e.pointerId)cancel()}}
         onPointerLeave={()=>{highlight('');guideTo([]);if(pending&&!drag.current)scene.current?.update(layout)}}>
         <canvas tabIndex={-1} ref={canvas} aria-label="3D circuit" />
-        {visibleSockets.map(({id})=><button hidden={!!status || (!guide.includes(id) && !available(layout,byId.get(id)!))} data-guide={guide.includes(id)} key={id} data-socket={id} data-hover={hover===id} data-strip={id.startsWith('BB') && net(id)===net(hover)}
-          className={id===hover || id===pending?'target':occupied(id)>=0?'taken':''}
+        {visibleSockets.map(({id})=><button hidden={!!status || (!guide.includes(id) && !available(layout,byId.get(id)!))} data-guide={guide.includes(id)} key={id} data-socket={id} data-hover={hover===id}
+          data-caption={hover===id && stripNames.has(net(id))?id+' · '+stripNames.get(net(id)):id}
           aria-label={id} onClick={()=>clickSocket(id)} onFocus={()=>highlight(id)} onBlur={()=>highlight('')}/>)}
         {bursts.map(key=><i key={key} data-burst={key} className="led-burst" aria-hidden="true"/>)}
         {status && <span className="bench-status">{status}</span>}
@@ -642,7 +733,7 @@ export default function Bench({layout,setLayout,tones,pwm,setWiring,servoPulseUs
       </div>}
       <div className="bench-feedback" role="status">{hover && <strong>{hover}</strong>}
         {selectedLED && <strong>{powered?selectedLED.volts.toFixed(2)+' V · '+selectedLED.ma.toFixed(1)+' mA':'Vf '+(ledProfile(selectedProperties.ledColor).knee+ledLimits.dynamicOhms*.02).toFixed(2)+' V at 20 mA'}</strong>}
-        {selectedPart ? selectedPart.toUpperCase()+(mounted?' + mounted parts':'')+' · '+(notice || 'Arrows to move · Backspace to delete')
+        {selectedPart ? (selectedKind && isEsp(selectedKind)?espBoards[selectedKind].name:selectedPart.toUpperCase())+(mounted?' + mounted parts':'')+' · '+(notice || 'Arrows to move · Backspace to delete')
           : selectedWire ? selectedWire.a+' → '+selectedWire.b+' · Backspace to delete'
           : notice || (pending?pending+' → choose a socket':'Drag a part or connect two sockets')}
         {selectedWire && <WireColors editing color={selectedWire.color} change={value=>{
@@ -657,8 +748,9 @@ export default function Bench({layout,setLayout,tones,pwm,setWiring,servoPulseUs
         {selectedKind==='led' && <LedColorField color={selectedProperties.ledColor??'red'} change={ledColor=>setPartOptions({ledColor})}/>}
         {selectedKind==='resistor' && <ResistorValueField key={selectedPart+'-'+selectedProperties.resistance}
           ohms={selectedProperties.resistance??defaultOhms} change={resistance=>setPartOptions({resistance})}/>}
-        {selectedPart && kindOf(selectedPart)==='lcd' && <button onClick={()=>flipLCD(selectedPart)}>Flip LCD</button>}
-        {selectedPart && (selectedKind==='led'||selectedKind==='resistor'||isBuzzer(selectedPart)) && layout.parts[selectedPart]?.holes && <button title="Reverse leads in the same holes" onClick={()=>rotate(2)}>180°</button>}
+        {selectedKind && isEsp(selectedKind) && !selectedProperties.holes && <button onClick={()=>flipBoard(selectedPart)}>Flip board</button>}
+        {selectedPart && kindOf(selectedPart)==='lcd' && <button onClick={()=>flipBoard(selectedPart)}>Flip LCD</button>}
+        {selectedPart && (selectedKind==='led'||selectedKind==='resistor'||selectedKind==='capacitor'||selectedKind==='diode'||isBuzzer(selectedPart)) && layout.parts[selectedPart]?.holes && <button title="Reverse leads in the same holes" onClick={()=>rotate(2)}>180°</button>}
         {(selectedWire || selectedPart) && <button aria-label="Delete selection" title="Delete selection (Backspace)" onClick={deleteSelection}><Trash2/></button>}
         {!!layout.wires[selected]?.bends?.length && <button onClick={()=>{
           const wires=[...layout.wires];
@@ -668,7 +760,11 @@ export default function Bench({layout,setLayout,tones,pwm,setWiring,servoPulseUs
         {(pending || selectedWire || selectedPart) && <button aria-label="Cancel" onClick={cancel}><X/></button>}
       </div>
     </div>
-    {inspector && <aside className="bench-list">
+    {inspector && <aside className="bench-list" ref={monitorList}>
+      {result.esp.map(r=><EspMonitor key={r.key} reading={r} point={layout.parts[r.key]} powered={powered}
+        program={esp?.key===r.key} change={patch=>adjustDevice(r.key,patch)} flip={()=>flipBoard(r.key)}/>)}
+      {result.devices.map(r=><PowerMonitor key={r.key} reading={r} powered={powered}
+        point={layout.parts[r.key]} change={(patch,remember)=>adjustDevice(r.key,patch,remember)}/>)}
       {result.trimmers.map(({key,percent,volts,inputs})=><section key={key} className="lcd-monitor servo-monitor">
         <h2>{key.toUpperCase()} <small>103 · 10 kΩ</small></h2>
         <label>Wiper <output>{percent}%</output>
@@ -745,10 +841,13 @@ export default function Bench({layout,setLayout,tones,pwm,setWiring,servoPulseUs
         const f=frames?.[d.key];
         return <section key={d.key} className="lcd-monitor">
           <h2>{d.key.toUpperCase()} 16×2 <small>0x27</small></h2>
-          <strong>{d.issue || (!powered?'Wired · Power off':dc||test?'DC only · No data':f?.initialized?'I²C active':'Waiting for LCD commands')}</strong>
+          <strong>{d.issue || (!powered?'Wired · Power off':dc||test?(result.esp.length&&layout.parts.uno?.hidden?'Select ESP32 Dev Module to run code':'DC only · No data'):f?.initialized?'I²C active':'Waiting for LCD commands')}</strong>
           <p>{powered?d.volts.toFixed(2):'0.00'} V · {powered?d.ma.toFixed(1):'0.0'} mA est.<br/>Backlight {powered&&d.power&&f?.backlight!==false?'on':'off'}</p>
-          <button onClick={()=>flipLCD(d.key)}>{layout.parts[d.key].flipped?'Show display':'Show backpack'}</button>
-          <p>VCC → 5V · GND → GND<br/>SDA → A4 · SCL → A5</p>
+          <button onClick={()=>flipBoard(d.key)}>{layout.parts[d.key].flipped?'Show display':'Show backpack'}</button>
+          {esp || (result.esp.length && layout.parts.uno?.hidden) ? <>
+            <p>VCC → {result.esp[0]?.kind==='espDev'?'VIN':'5V'} · GND → GND<br/>SDA → GPIO{esp?.sda??21} · SCL → GPIO{esp?.scl??22}</p>
+            <p>Simulation assumes 3.3 V I²C levels. Use level shifting with 5 V pull-ups on hardware.</p>
+          </> : <p>VCC → 5V · GND → GND<br/>SDA → A4 · SCL → A5</p>}
           <p>Use LCD I²C in Blocks and run the Uno sketch. Restart after reconnecting power.</p>
         </section>;
       })}
@@ -761,7 +860,7 @@ export default function Bench({layout,setLayout,tones,pwm,setWiring,servoPulseUs
         {failed.has(l.key) && <button disabled={powered} onClick={()=>setFailed(new Set([...failed].filter(k=>k!==l.key)))}>Replace LED</button>}
       </section>)}
       {failed.size>0 && <p>Stop power, check the series resistor, then replace the LED.</p>}
-      {!powered && <p>Use DC power for 5V and 3V3 without code.</p>}
+      {!powered && <p>{result.esp.length?'Select ESP32 Dev Module below for sketch preview. Use DC power for manual GPIO.':'Use DC power for 5V and 3V3 without code.'}</p>}
       </>}
       <h2>Jumpers <small>{layout.wires.length}</small></h2>
       {layout.wires.map((wire,i)=><div key={i}>
@@ -780,7 +879,7 @@ export default function Bench({layout,setLayout,tones,pwm,setWiring,servoPulseUs
   </div>;
 }
 
-function ExamplesMenu({blink,power,lcd,lcdDisabled}:{blink:()=>void;power:()=>void;lcd:()=>void;lcdDisabled:boolean}) {
+function ExamplesMenu({blink,power,loadExample,lcdDisabled}:{blink:()=>void;power:()=>void;loadExample:(example:'lcd'|'espDev'|'nodeMcu'|'espLcd'|'nodeLcd')=>boolean;lcdDisabled:boolean}) {
   const [open,setOpen]=useState(false);
   const menu=useRef<HTMLDivElement>(null);
   const trigger=useRef<HTMLButtonElement>(null);
@@ -803,7 +902,13 @@ function ExamplesMenu({blink,power,lcd,lcdDisabled}:{blink:()=>void;power:()=>vo
     {open && <div className="examples-dropdown" role="menu" aria-label="Examples">
       <button type="button" role="menuitem" onClick={()=>{setOpen(false);blink();}}>Blink example</button>
       <button type="button" role="menuitem" onClick={()=>{setOpen(false);power();}}>5V example</button>
-      <button type="button" role="menuitem" disabled={lcdDisabled} title="Load the LCD 1602 wiring and example blocks" onClick={()=>{setOpen(false);lcd();}}>LCD example</button>
+      <button type="button" role="menuitem" disabled={lcdDisabled} title="Load the LCD 1602 wiring and example blocks" onClick={()=>{setOpen(false);loadExample('lcd');}}>Uno LCD</button>
+      <button type="button" role="menuitem" disabled={lcdDisabled} onClick={()=>{setOpen(false);loadExample('espLcd');}}>ESP32 DevKit LCD</button>
+      <button type="button" role="menuitem" disabled={lcdDisabled} onClick={()=>{setOpen(false);loadExample('nodeLcd');}}>NodeMCU LCD</button>
+      {(['espDev','nodeMcu'] as const).map(kind=>
+        <button key={kind} type="button" role="menuitem" disabled={lcdDisabled} onClick={()=>{setOpen(false);loadExample(kind);}}>
+          {kind==='espDev'?'ESP32 DevKit':'NodeMCU'} Blink
+        </button>)}
     </div>}
   </div>;
 }

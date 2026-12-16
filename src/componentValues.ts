@@ -48,3 +48,19 @@ export function formatResistance(ohms:number) {
   const divisor=ohms>=1e6?1e6:ohms>=1e3?1e3:1;
   return Number((ohms/divisor).toPrecision(4))+' '+unit;
 }
+
+// 25 °C nominal linearizations for circuit previews. Reverse ratings and
+// average forward-current limits follow the Vishay 1N58xx / 1N400x families.
+export const diodeProfiles={
+  '1N5822':{knee:.27,ohms:.08,amps:3,reverse:40},
+  '1N5821':{knee:.25,ohms:.08,amps:3,reverse:30},
+  '1N5820':{knee:.23,ohms:.08,amps:3,reverse:20},
+  '1N5819':{knee:.26,ohms:.32,amps:1,reverse:40},
+  '1N5818':{knee:.24,ohms:.3,amps:1,reverse:30},
+  '1N5817':{knee:.21,ohms:.23,amps:1,reverse:20},
+  '1N4001':{knee:.65,ohms:.43,amps:1,reverse:50},
+  '1N4004':{knee:.65,ohms:.43,amps:1,reverse:400},
+  '1N4007':{knee:.65,ohms:.43,amps:1,reverse:1000},
+} as const;
+export type Diode=keyof typeof diodeProfiles;
+export const capacitorRatings=[6.3,10,16,25,35,50,63,100,160,200,250,400,450];

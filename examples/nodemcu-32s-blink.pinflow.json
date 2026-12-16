@@ -1,0 +1,210 @@
+{
+  "formatVersion": 1,
+  "name": "NodeMCU ESP-32S Blink",
+  "board": "esp32",
+  "boardConfiguration": {
+    "fqbn": "esp32:esp32:esp32"
+  },
+  "workspace": {
+    "blocks": {
+      "languageVersion": 0,
+      "blocks": [
+        {
+          "type": "pf_setup",
+          "id": "blink-setup",
+          "x": 40,
+          "y": 42,
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "pf_mode",
+                "id": "blink-pin-mode",
+                "fields": {
+                  "PIN": "2",
+                  "MODE": "OUTPUT"
+                }
+              }
+            }
+          }
+        },
+        {
+          "type": "pf_loop",
+          "id": "blink-loop",
+          "x": 338,
+          "y": 42,
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "pf_high",
+                "id": "blink-high",
+                "fields": {
+                  "PIN": "2"
+                },
+                "next": {
+                  "block": {
+                    "type": "pf_wait",
+                    "id": "blink-wait-high",
+                    "inputs": {
+                      "MS": {
+                        "shadow": {
+                          "type": "math_number",
+                          "id": "blink-ms-high",
+                          "fields": {
+                            "NUM": 500
+                          }
+                        }
+                      }
+                    },
+                    "next": {
+                      "block": {
+                        "type": "pf_low",
+                        "id": "blink-low",
+                        "fields": {
+                          "PIN": "2"
+                        },
+                        "next": {
+                          "block": {
+                            "type": "pf_wait",
+                            "id": "blink-wait-low",
+                            "inputs": {
+                              "MS": {
+                                "shadow": {
+                                  "type": "math_number",
+                                  "id": "blink-ms-low",
+                                  "fields": {
+                                    "NUM": 500
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "pinConfiguration": {
+    "2": [
+      "output"
+    ]
+  },
+  "requiredLibraries": [],
+  "metadata": {
+    "createdAt": "2026-12-16T05:49:03.330Z",
+    "updatedAt": "2026-12-16T05:49:03.330Z"
+  },
+  "view": "circuit",
+  "circuit": {
+    "parts": {
+      "uno": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "breadboard": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "resistor": {
+        "x": 22.86,
+        "z": 5.08,
+        "turn": 0,
+        "holes": [
+          "BBH F22",
+          "BBH F27"
+        ],
+        "resistance": 220
+      },
+      "led": {
+        "x": 30.48,
+        "z": 10.16,
+        "turn": 0,
+        "holes": [
+          "BBH H27",
+          "BBH H28"
+        ],
+        "ledColor": "red"
+      },
+      "halfboard": {
+        "x": 0,
+        "z": 0
+      },
+      "nodeMcu": {
+        "x": -11.43,
+        "z": -1.2699999999999996,
+        "turn": 1,
+        "holes": [
+          "BBH B20",
+          "BBH B19",
+          "BBH B18",
+          "BBH B17",
+          "BBH B16",
+          "BBH B15",
+          "BBH B14",
+          "BBH B13",
+          "BBH B12",
+          "BBH B11",
+          "BBH B10",
+          "BBH B9",
+          "BBH B8",
+          "BBH B7",
+          "BBH B6",
+          "BBH B5",
+          "BBH B4",
+          "BBH B3",
+          "BBH B2",
+          "BBH H20",
+          "BBH H19",
+          "BBH H18",
+          "BBH H17",
+          "BBH H16",
+          "BBH H15",
+          "BBH H14",
+          "BBH H13",
+          "BBH H12",
+          "BBH H11",
+          "BBH H10",
+          "BBH H9",
+          "BBH H8",
+          "BBH H7",
+          "BBH H6",
+          "BBH H5",
+          "BBH H4",
+          "BBH H3",
+          "BBH H2"
+        ]
+      }
+    },
+    "wires": [
+      {
+        "a": "BBH J6",
+        "b": "BBH J22",
+        "color": "#e43738"
+      },
+      {
+        "a": "BBH J14",
+        "b": "BBH J28",
+        "color": "#303239",
+        "bends": [
+          {
+            "x": -3,
+            "z": 24
+          },
+          {
+            "x": 29,
+            "z": 24
+          }
+        ]
+      }
+    ],
+    "flat": true
+  }
+}

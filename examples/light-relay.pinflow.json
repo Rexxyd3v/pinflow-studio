@@ -1,0 +1,193 @@
+{
+  "formatVersion": 1,
+  "name": "Light controlled relay · 4S and LM2596",
+  "board": "uno",
+  "boardConfiguration": {
+    "fqbn": "arduino:avr:uno"
+  },
+  "workspace": {},
+  "pinConfiguration": {},
+  "requiredLibraries": [],
+  "metadata": {
+    "createdAt": "2026-12-16T05:00:11.234Z",
+    "updatedAt": "2026-12-16T05:00:11.235Z"
+  },
+  "circuit": {
+    "parts": {
+      "uno": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "breadboard": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "resistor": {
+        "x": -73.16,
+        "z": 28.92,
+        "turn": 0,
+        "holes": [
+          "BBH E9",
+          "BBH E14"
+        ],
+        "resistance": 220
+      },
+      "led": {
+        "x": -65.54,
+        "z": 23.84,
+        "turn": 0,
+        "holes": [
+          "BBH C14",
+          "BBH C15"
+        ],
+        "ledColor": "green"
+      },
+      "batteryQuad": {
+        "x": 115,
+        "z": -4,
+        "turn": 1
+      },
+      "buck": {
+        "x": 0,
+        "z": -28,
+        "setpoint": 5
+      },
+      "halfboard": {
+        "x": -63,
+        "z": 34
+      },
+      "relay": {
+        "x": -88,
+        "z": -28,
+        "coil": 5
+      },
+      "diode": {
+        "x": -87.13,
+        "z": 23.84,
+        "turn": 0,
+        "holes": [
+          "BBH C3",
+          "BBH C9"
+        ],
+        "diode": "1N5822"
+      },
+      "ldr": {
+        "x": -57.92,
+        "z": 23.84,
+        "turn": 0,
+        "holes": [
+          "BBH C17",
+          "BBH C18"
+        ],
+        "lux": 200
+      },
+      "resistor2": {
+        "x": -45.22,
+        "z": 28.92,
+        "turn": 0,
+        "holes": [
+          "BBH E20",
+          "BBH E25"
+        ],
+        "resistance": 10000
+      },
+      "capacitor": {
+        "x": -50.3,
+        "z": 44.16,
+        "turn": 0,
+        "holes": [
+          "BBH H20",
+          "BBH H21"
+        ],
+        "uf": 100,
+        "rating": 16
+      }
+    },
+    "wires": [
+      {
+        "a": "BUCK IN+",
+        "b": "QUAD +",
+        "color": "#e43738"
+      },
+      {
+        "a": "BUCK IN−",
+        "b": "QUAD −",
+        "color": "#303239"
+      },
+      {
+        "a": "BUCK OUT+",
+        "b": "BBH T+25",
+        "color": "#e43738"
+      },
+      {
+        "a": "BUCK OUT−",
+        "b": "BBH T-25",
+        "color": "#303239"
+      },
+      {
+        "a": "RELAY VCC",
+        "b": "BBH T+11",
+        "color": "#e43738"
+      },
+      {
+        "a": "RELAY GND",
+        "b": "BBH T-9",
+        "color": "#303239"
+      },
+      {
+        "a": "RELAY IN",
+        "b": "BBH A20",
+        "color": "#2475dd"
+      },
+      {
+        "a": "RELAY COM",
+        "b": "BBH T+1",
+        "color": "#e43738"
+      },
+      {
+        "a": "RELAY NO",
+        "b": "BBH A3",
+        "color": "#f97416"
+      },
+      {
+        "a": "BBH A15",
+        "b": "BBH T-12",
+        "color": "#303239"
+      },
+      {
+        "a": "BBH A17",
+        "b": "BBH T+15",
+        "color": "#e43738"
+      },
+      {
+        "a": "BBH A25",
+        "b": "BBH T-21",
+        "color": "#303239"
+      },
+      {
+        "a": "BBH A18",
+        "b": "BBH B20",
+        "color": "#2475dd"
+      },
+      {
+        "a": "BBH C20",
+        "b": "BBH J20",
+        "color": "#2475dd"
+      },
+      {
+        "a": "BBH J21",
+        "b": "BBH J29",
+        "color": "#303239"
+      },
+      {
+        "a": "BBH F29",
+        "b": "BBH T-23",
+        "color": "#303239"
+      }
+    ],
+    "flat": true
+  },
+  "view": "circuit"
+}

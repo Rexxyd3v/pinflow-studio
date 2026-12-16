@@ -5,9 +5,9 @@ import './lab.css';
 
 const ModelStage = lazy(() => import('./ModelStage.tsx'));
 const parts = [
-  { name: 'Arduino Uno R3', detail: 'SMD · ATmega328P', eye: [-.51, .96, 1],
-    model: new URL('../PinFlow-3D/arduino-uno-r3-smd.glb', import.meta.url).href,
-    image: new URL('../PinFlow-3D/arduino-uno-r3-smd.png', import.meta.url).href },
+  { name: 'Arduino Uno R3', detail: 'DIP-28 · ATmega328P', eye: [-.51, .96, 1],
+    model: new URL('../PinFlow-3D/arduino-uno-r3-dip.glb', import.meta.url).href,
+    image: new URL('../PinFlow-3D/arduino-uno-r3-dip.png', import.meta.url).href },
   { name: 'Red LED', detail: '5 mm · Flat edge marks the cathode', eye: [.48, .41, 1],
     model: new URL('../PinFlow-3D/led-red-5mm.glb', import.meta.url).href,
     image: new URL('../PinFlow-3D/led-red-5mm.png', import.meta.url).href },

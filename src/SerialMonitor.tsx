@@ -122,7 +122,7 @@ export function SerialMonitor({ sim, circuit, hidden, lock, port, connected, set
     <section className="serial-monitor" role="tabpanel" id="panel-serial" aria-labelledby={circuit?'circuit-serial':'tab-serial'} hidden={hidden}>
       <div className="serial-toolbar">
         <select aria-label="Serial source" value={target} onChange={e=>setSource(e.target.value==='uno'?'uno':'port')}>
-          <option value="uno">Simulated Uno</option>
+          <option value="uno">Simulated board</option>
           <option value="port" disabled={!desktop}>{port || 'Hardware port'}</option>
         </select>
         {!virtual && <><label>Baud <select value={baud} onChange={(e) => setBaud(Number(e.target.value))} disabled={connected || busy}>
@@ -147,7 +147,7 @@ export function SerialMonitor({ sim, circuit, hidden, lock, port, connected, set
       {!virtual && error && <div className="inline-error" role="alert">{error}</div>}
       <pre className="console-body" ref={screen} tabIndex={0} aria-label="Serial output">{display || (ready ? 'Waiting for serial output…' : '')}</pre>
       <form className="serial-toolbar" onSubmit={send}>
-        <input aria-label="Serial message" placeholder={virtual?'Send a command to the simulated Uno':'Text to send'} value={command} maxLength={1000}
+        <input aria-label="Serial message" placeholder={virtual?'Send a command to the simulated board':'Text to send'} value={command} maxLength={1000}
           disabled={!ready} onChange={(event) => setCommand(event.target.value)} />
         <select aria-label="Line ending" value={newline} onChange={(event) => setNewline(event.target.value)}>
           <option value="">No ending</option>

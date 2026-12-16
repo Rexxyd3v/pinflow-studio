@@ -3,6 +3,9 @@ import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } fro
 import type { ChangeEvent } from 'react';
 import lcdProject from '../examples/uno-lcd.pinflow.json';
 import blink from '../examples/uno-led-blink.pinflow.json';
+import {isEsp} from './espPins.ts';
+import devKitBlink from '../examples/esp32-devkit-blink.pinflow.json';
+import nodeBlink from '../examples/nodemcu-32s-blink.pinflow.json';
 import { boards } from './boards.ts';
 import type { BoardId } from './boards.ts';
 import { desktop, message, native } from './desktop.ts';
@@ -19,7 +22,7 @@ import {cppWorkspace,cppLibraries} from './cppImport.ts';
 import { generate } from './generator.ts';
 import { createProject, maxProjectBytes, parseProject, projectFilename, restoreProject, serializeProject } from './projects.ts';
 import type { Project } from './projects.ts';
-import { emptyBench, initial, lcdExample, restoreBench, recoveryBench, rememberBench, partCount, type Layout } from './bench';
+import { emptyBench, initial, lcdExample, restoreBench, recoveryBench, rememberBench, partCount, kindOf, type Layout } from './bench';
 import { SerialMonitor } from './SerialMonitor.tsx';
 
 const Bench = lazy(()=>import('./Bench.tsx'));
@@ -122,7 +125,7 @@ export function App() {
     code:draft, diagnostics:[], pins:{}, libraries:cppLibraries(draft)
   },[draft,generated]);
   const canUpload = Boolean(compiled && compiled.source === result?.code && compiled.board === board && port);
-  const sim = useSimulation(board, result?.code ?? '', simulationFirmware);
+  const sim = useSimulation(board, result?.code ?? '', layout, simulationFirmware);
   const probe = { board, sim, pin, setPin, pins: result?.pins ?? {} };
   const filename = projectFilename(name).replace(/\.pinflow\.json$/, '.ino').replaceAll(' ', '_');
   const diagnostics = result?.diagnostics ?? [];
@@ -260,10 +263,19 @@ export function App() {
     if (mayReplace()) load({...createProject('Untitled', board),circuit:emptyBench()}, null, 'New project');
   }
 
-  function loadLcd() {
+  function loadExample(example: "lcd"|"espDev"|"nodeMcu"|"espLcd"|"nodeLcd") {
     if(fileBusy || busy || sim.starting || !mayReplace()) return false;
     try {
-      load({...parseProject(JSON.stringify(lcdProject)),circuit:lcdExample(),view:'circuit'},null,'LCD example · Run simulation');
+      const lcdBoard=example==='espLcd'?'espDev':example==='nodeLcd'?'nodeMcu':undefined;
+      const project=parseProject(JSON.stringify(example==='lcd'||lcdBoard?lcdProject:example==='espDev'?devKitBlink:nodeBlink));
+      if(example==='lcd'||lcdBoard) project.circuit=lcdExample(lcdBoard);
+      if(lcdBoard) {
+        project.board='esp32';
+        project.boardConfiguration={fqbn:boards.esp32.fqbn};
+        project.name=lcdBoard==='espDev'?'ESP32 DevKit LCD':'NodeMCU LCD';
+      }
+      load({...project,view:'circuit'},null,project.name+' · Run simulation');
+      if(example!=='lcd') setPin('2');
       setDC(false);
       setMode('circuit');
       return true;
@@ -463,7 +475,9 @@ export function App() {
   const active=dc||sim.running;
   const issue=benchOpen && circuitIssue;
   const usesSerial=/\bSerial\s*\./.test(result?.code??'');
-  const powerOnly=benchOpen && ((!digital && !usesSerial) || !!sim.unavailable);
+  const visibleParts=Object.keys(layout.parts).filter(k=>!layout.parts[k].hidden).map(kindOf);
+  const espOnly=visibleParts.some(isEsp) && !visibleParts.includes('uno');
+  const powerOnly=benchOpen && (board==='esp32'?!!sim.unavailable:espOnly || (!digital && !usesSerial) || !!sim.unavailable);
   function toggleRun() {
     if(dc) setDC(false);
     else if(sim.running) sim.stop();
@@ -495,7 +509,7 @@ export function App() {
               title={canUpload?'Upload to '+port:'Compile the current sketch and select a port'}><Upload /><span>{busy==='upload'?'Uploading…':'Upload'}</span></button>
           </div>
           <button className="primary" onClick={toggleRun}
-            title={active?'Stop simulation':powerOnly?'Simulate DC power without compiling':sim.unavailable || 'Run Uno firmware'}
+            title={active?'Stop simulation':powerOnly?'Simulate DC power without compiling':sim.unavailable || (board==='esp32'?'Run ESP32 GPIO preview':'Run Uno firmware')}
             aria-label={active?'Stop simulation':'Run simulation'}
             disabled={sim.starting || (!active && ((!powerOnly && !!sim.unavailable)||locked))}>
             {active?<Square fill="currentColor" />:<Play fill="currentColor" />}
@@ -523,7 +537,7 @@ export function App() {
         <button className="quiet" aria-label="Dismiss" onClick={()=>error?setError(''):sim.stop()}><X /></button></div>}
 
       {benchOpen && <Suspense fallback={<div style={{flex:1}}>Loading circuit…</div>}>
-        <Bench key={projectEpoch} layout={layout} setLayout={editCircuit} tones={sim.latest?.tones} pwm={sim.latest?.pwm} setWiring={sim.setWiring} servoPulseUs={sim.latest?.servoPulseUs} frames={sim.latest?.lcd} setBus={sim.setBus} loadLcd={loadLcd} outputs={sim.latest?.outputs ?? 0} driven={sim.latest?.driven ?? 0} running={active} dc={dc}
+        <Bench key={projectEpoch} layout={layout} setLayout={editCircuit} esp={sim.latest?.esp} buttons={sim.buttons} tones={sim.latest?.tones} pwm={sim.latest?.pwm} setWiring={sim.setWiring} servoPulseUs={sim.latest?.servoPulseUs} frames={sim.latest?.lcd} setBus={sim.setBus} loadExample={loadExample} outputs={sim.latest?.outputs ?? 0} driven={sim.latest?.driven ?? 0} running={active} dc={dc}
           power={()=>setDC(!dc)} reportDigital={setDigital} reportIssue={setCircuitIssue} library={showLibrary} inspector={showInspector}/>
       </Suspense>}
       <div hidden={benchOpen && !circuitSerial} className={benchOpen?'circuit-terminal':'workspace'+(showInspector?' with-inspector':'')+(showLibrary?'':' no-library')}>
@@ -574,7 +588,7 @@ export function App() {
           onClick={()=>showCircuitSerial(open=>!open)}><Terminal/>Serial monitor{circuitSerial?<ChevronDown/>:<ChevronUp/>}</button>}
         <div className="status" role="status" title={status || sim.unavailable || 'Ready'}>
           <i className={active?'dot lit':'dot'} />
-          <span className="truncate">{dc?'DC simulation · No code':sim.running?'Simulation running':sim.starting?'Preparing simulation…':status || 'Ready'}</span>
+          <span className="truncate">{dc?'DC simulation · No code':sim.latest?.esp?(sim.latest.loader?'Download mode · Press EN':'ESP32 GPIO preview'):sim.running?'Simulation running':sim.starting?'Preparing simulation…':status || 'Ready'}</span>
           {sim.latest && (!showInspector || mode === 'circuit') && <code>{elapsed(sim.latest.ms)}</code>}
         </div>
         <button className={'health '+(issue||errors.length?'problem':'')} onClick={()=>{if(issue){toggleInspector(true);return;}if(benchOpen)openBlocks();setTab('build');collapse(false);}}>

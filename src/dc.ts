@@ -1,14 +1,31 @@
+import {stampEsp,readEsp} from './espCircuit.ts';
+import {isEsp} from './espPins.ts';
 import {defaultOhms,ledLimits,ledProfile} from './componentValues.ts';
 import type {DigitalWiring} from './digital.ts';
-import type {LcdBus,LcdFrames} from './lcd.ts';
-import { trimmerPins,buzzerPins,kindOf, net, pin, rgbChannels, type Layout } from './bench.ts';
+import type {LcdBus,LcdFrames,EspI2c} from './lcd.ts';
+import {stampPart,readPart,stepSeconds,type Controls,type Charge,type Element,type PowerReading} from './powerParts.ts';
+import { isPowerPart,trimmerPins,buzzerPins,kindOf, net, pin, rgbChannels, type Layout } from './bench.ts';
 
 // Piecewise-linear LED profiles. Bench faults are simulated
 // open circuits, not estimates of junction temperature or failure time.
 export type Reading={key:string;volts:number;ma:number;state:'Off'|'On'|'Reversed'|'Bypassed'|'Burned out';source?:string;part?:string;channel?:typeof rgbChannels[number]};
-type Branch={key:string;a:string;b:string;kind:'activeBuzzer'|'passiveBuzzer'|'led'|'resistor'|'lcd'|'servo'|'sonar';ohms:number;knee:number;part?:string;channel?:typeof rgbChannels[number]};
+type Branch={key:string;a:string;b:string;kind:Element['kind']|'activeBuzzer'|'passiveBuzzer'|'led'|'resistor'|'lcd'|'servo'|'sonar';ohms:number;knee:number;part?:string;channel?:typeof rgbChannels[number]};
 
-export function solveDC(layout:Layout,outputs=0,driven=outputs,failed:ReadonlySet<string>=new Set(),frames:LcdFrames={},pressed:ReadonlySet<string>=new Set(),distances:Readonly<Record<string,number|null>>={}) {
+export function solveDC(layout:Layout,outputs=0,driven=outputs,failed:ReadonlySet<string>=new Set(),frames:LcdFrames={},pressed:ReadonlySet<string>=new Set(),distances:Readonly<Record<string,number|null>>={},charge:Charge={},dt=stepSeconds,i2c?:EspI2c) {
+  // Resolve switched contacts and voltage-dependent supplies without advancing time
+  // between iterations. A disconnected or unpowered converter starts high impedance.
+  let controls:Controls={};
+  for(let pass=0;;pass++) {
+    const next:Controls={};
+    const result=solvePass(layout,outputs,driven,failed,frames,pressed,distances,charge,dt,controls,next,pass>=10,i2c);
+    if(result.fault || Object.keys(next).every(k=>next[k]===(controls[k]??0))) return result;
+    controls=next;
+  }
+}
+
+function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet<string>,frames:LcdFrames,
+  pressed:ReadonlySet<string>,distances:Readonly<Record<string,number|null>>,charge:Charge,dt:number,
+  controls:Controls,next:Controls,unstable:boolean,i2c?:EspI2c) {
   // Ideal wires and voltage sources constrain voltage differences. Floating
   // boards retain separate references until a wire joins them.
   const parent=new Map<string,{id:string;v:number}>();
@@ -20,7 +37,7 @@ export function solveDC(layout:Layout,outputs=0,driven=outputs,failed:ReadonlySe
     parent.set(id,r);
     return r;
   }
-  let fault='';
+  let fault=unstable?'Unstable circuit feedback':'';
   function join(a:string,b:string,difference=0) {
     const x=root(net(a)),y=root(net(b));
     const delta=difference-x.v+y.v;
@@ -41,6 +58,7 @@ export function solveDC(layout:Layout,outputs=0,driven=outputs,failed:ReadonlySe
   const branches:Branch[]=[];
   const pots:{key:string;w:string;percent:number}[]=[];
   const controllers:string[]=[];
+  const espBoards:ReturnType<typeof stampEsp>[]=[];
   const groundPins=['GND','GND 1','GND 2'];
   for(const [key,p] of Object.entries(layout.parts)) {
     if(p.hidden) continue;
@@ -60,6 +78,16 @@ export function solveDC(layout:Layout,outputs=0,driven=outputs,failed:ReadonlySe
       if(controllers.length===1) {
         for(let i=0;i<=13;i++) if(driven & (1<<i)) supply('D'+i,outputs & (1<<i)?5:0);
       }
+    } else if(isEsp(kind)) {
+      espBoards.push(stampEsp(key,kind,p,pressed,controls,connect,(a,b,v)=>{
+        join(a,b,v);
+        sources.push(a);
+      },element=>branches.push(element)));
+    } else if(isPowerPart(kind)) {
+      stampPart(key,kind,layout,controls,charge,dt,connect,(a,b,v)=>{
+        join(a,b,v);
+        sources.push(a);
+      },element=>branches.push(element));
     } else if(kind==='trimmer') {
       const [a,w,b]=(p.holes??trimmerPins.map(id=>pin(key,id))).map(net);
       const percent=p.wiper??50;
@@ -118,7 +146,7 @@ export function solveDC(layout:Layout,outputs=0,driven=outputs,failed:ReadonlySe
   for(let iteration=0;!fault;iteration++) {
     const m=Array.from({length:n},(_,i)=>{const row=new Float64Array(n+1);row[i]=1e-11;return row;});
     for(const c of components) {
-      if(c.kind==='led' && !active.has(c.key)) continue;
+      if((c.kind==='led'||c.kind==='diode') && !active.has(c.key)) continue;
       const i=c.x.index,j=c.y.index;
       if(i===j) continue;
       const g=1/c.ohms;
@@ -139,7 +167,7 @@ export function solveDC(layout:Layout,outputs=0,driven=outputs,failed:ReadonlySe
     }
     let changed=false;
     for(const c of components) {
-      if(c.kind!=='led' || failed.has(c.key)) continue;
+      if((c.kind!=='led' && c.kind!=='diode') || failed.has(c.key)) continue;
       const v=drop(c);
       if(v>c.knee+1e-7 && !active.has(c.key)) {active.add(c.key);changed=true;}
       if(v<c.knee-1e-7 && active.delete(c.key)) changed=true;
@@ -152,7 +180,7 @@ export function solveDC(layout:Layout,outputs=0,driven=outputs,failed:ReadonlySe
     for(const from of group) {
       for(const to of links.get(from)??[]) group.add(to);
       if(throughResistors) for(const b of branches) {
-        if(b.kind!=='resistor') continue;
+        if(b.kind!=='resistor' && b.kind!=='capacitor' && !(b.kind==='diode' && active.has(b.key))) continue;
         if(b.a===from) group.add(b.b);
         if(b.b===from) group.add(b.a);
       }
@@ -181,16 +209,21 @@ export function solveDC(layout:Layout,outputs=0,driven=outputs,failed:ReadonlySe
       const n=root(id);
       return n.id===p.id && Math.abs(n.v-p.v)<1e-6;
     };
-    const controller=controllers.find(id=>same(pin(id,'GND'),ground) &&
-      same(pin(id,'SDA'),data) && same(pin(id,'SCL'),clock));
-    const swapped=controllers.some(id=>same(pin(id,'SCL'),data) && same(pin(id,'SDA'),clock));
-    const tied=data.id===clock.id || controllers.some(id=>{
-      const rail=root(pin(id,'GND')).id;
-      return data.id===rail || clock.id===rail;
-    });
+    // A sketch drives only its own bus. LCD supply may come from a
+    // separate regulator, but the controller must share the return path.
+    const esp=i2c?espBoards.find(b=>b.key===i2c.key):!controllers.length?espBoards[0]:undefined;
+    const gpio=(n:number)=>esp?.pins.find(s=>s.gpio===n)?.id;
+    const uno=controllers[0];
+    const sda=esp?gpio(i2c?.sda??21):uno&&pin(uno,'SDA');
+    const scl=esp?gpio(i2c?.scl??22):uno&&pin(uno,'SCL');
+    const gnd=esp?.ground??(uno&&pin(uno,'GND'));
+    const controller=gnd && sda && scl && same(gnd,ground) && same(sda,data) && same(scl,clock);
+    const swapped=sda && scl && same(scl,data) && same(sda,clock);
+    const tied=data.id===clock.id || [ground.id,root(c.a).id,...(esp?[root(esp.rail).id,root(esp.vin).id]:[])]
+      .some(id=>data.id===id || clock.id===id);
     const issue=fault?'Supply fault':v<-.1?'Reversed supply':v>5.5?'Overvoltage':
       v<.1?'Check VCC and GND':!power?'Low supply · 5 V required':tied?'I²C line short':
-      swapped?'SDA and SCL swapped':!controller?'Check SDA, SCL and common GND':'';
+      swapped?'SDA and SCL swapped':esp && !controls[esp.key]?'ESP32 in reset':!controller?'Check SDA, SCL and common GND':'';
     if(power) bus[key]=issue?'power':'ready';
     return {key,volts:v,ma:Math.abs(v)*1000/c.ohms,issue,power};
   });
@@ -276,5 +309,30 @@ export function solveDC(layout:Layout,outputs=0,driven=outputs,failed:ReadonlySe
     return {key:c.key,active:c.kind==='activeBuzzer',volts,ma:1000*Math.abs(volts)/c.ohms,pins,
       bypassed:trace(c.a,false).has(c.b)};
   });
-  return {trimmers,readings,fault,bus,displays,servos,sonars,digital,buzzers};
+  const devices:PowerReading[]=[];
+  const charges:Record<string,number>={};
+  function milliamps(c:typeof components[number]) {
+    if(fault || ((c.kind==='led'||c.kind==='diode')&&!active.has(c.key))) return 0;
+    return 1000*(drop(c)-c.knee)/c.ohms;
+  }
+  function current(key:string) {
+    const c=components.find(c=>c.key===key);
+    return c?milliamps(c):0;
+  }
+  function delivered(id:string) {
+    const group=trace(id,false);
+    return components.reduce((total,c)=>total+milliamps(c)*(Number(group.has(c.a))-Number(group.has(c.b))),0);
+  }
+  for(const [key,p] of Object.entries(layout.parts)) {
+    const kind=kindOf(key);
+    if(p.hidden || !isPowerPart(kind)) continue;
+    const reading=readPart(key,kind,layout,fault,potential,current,delivered,next);
+    devices.push(reading);
+    if(kind==='capacitor') charges[key]=fault?charge[key]??0:reading.volts;
+  }
+  const esp=espBoards.map(board=>readEsp(board,fault,next,potential,current,(a,b)=>{
+    const reference=root(b).id;
+    return root(a).id===reference || Array.from(trace(a,true)).some(id=>root(id).id===reference);
+  }));
+  return {esp,devices,charges,trimmers,readings,fault,bus,displays,servos,sonars,digital,buzzers};
 }

@@ -1,9 +1,27 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
 import { Vector3 } from 'three';
 import { getSockets,initial,place,rotatePart,setWireHeight,type Layout } from '../src/bench.ts';
 import { flatRouter } from '../src/flatWires.ts';
 import { solveDC } from '../src/dc.ts';
+
+test('mounted GL5528 has long leads, embedded tips and clearance for a wire crossing its head',()=>{
+  const bytes=readFileSync(new URL('../PinFlow-3D/ldr-gl5528.glb',import.meta.url));
+  const glb=JSON.parse(bytes.toString('utf8',20,20+bytes.readUInt32LE(12)));
+  const bounds=glb.meshes.map((m:{primitives:{attributes:{POSITION:number}}[]})=>
+    glb.accessors[m.primitives[0].attributes.POSITION]);
+  const bodyHeight=bounds.map((b:{min:number[]})=>b.min[1]).filter((y:number)=>y>0);
+  assert.equal(Math.min(...bodyHeight),14);
+  assert.ok(bounds.some((b:{min:number[]})=>Math.abs(b.min[1]+4.59)<.001));
+  const top=8.12+Math.max(...bounds.map((b:{max:number[]})=>b.max[1]));
+  const layout=place({parts:{breadboard:{x:0,z:0}},wires:[]},'ldr',{x:1.27,z:-10.16})!;
+  assert.deepEqual(layout.parts.ldr.holes,['BB C9','BB C10']);
+  const route=flatRouter(layout);
+  const {points,knots}=route({a:'',b:'',color:'blue',bends:[{x:1.27,z:-10.16}]},
+    new Vector3(-25,4,-10.16),new Vector3(25,4,-10.16));
+  assert.ok(points[knots[0]].y-.735>top);
+});
 
 test('wire height changes survive moving parts and leave bends and connectivity intact',()=>{
   const before=structuredClone(initial);

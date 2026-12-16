@@ -1,7 +1,8 @@
-import {ledProfiles,resistanceBands,type LedColor} from './componentValues.ts';
+import {espBoards,espPins,espFlipHeight,isEsp,validSettings,type EspSettings,type EspKind} from './espPins.ts';
+import {capacitorRatings,diodeProfiles,type Diode,ledProfiles,resistanceBands,type LedColor} from './componentValues.ts';
 
-export type Part = 'trimmer' | 'activeBuzzer' | 'passiveBuzzer' | 'button' | 'rgb' | 'sonar' | 'servo' | 'lcd' | 'halfboard' | 'fullboard' | 'breadboard' | 'uno' | 'led' | 'resistor';
-export type Point = { x: number; z: number; hidden?: boolean; ledColor?:LedColor; resistance?:number; wiper?:number; turn?: number; flipped?:boolean; holes?: string[] };
+export type Part = EspKind | 'capacitor' | 'diode' | 'ldr' | 'battery' | 'batteryPair' | 'batteryTriple' | 'batteryQuad' | 'buck' | 'relay' | 'trimmer' | 'activeBuzzer' | 'passiveBuzzer' | 'button' | 'rgb' | 'sonar' | 'servo' | 'lcd' | 'halfboard' | 'fullboard' | 'breadboard' | 'uno' | 'led' | 'resistor';
+export type Point = EspSettings & { x: number; z: number; hidden?: boolean; ledColor?:LedColor; resistance?:number; wiper?:number; uf?:number; rating?:number; diode?:Diode; coil?:5|12; lux?:number; cells?:number; setpoint?:number; showInput?:boolean; activeLow?:boolean; turn?: number; flipped?:boolean; holes?: string[] };
 export type Wire = { a: string; b: string; color: string; bends?: Pick<Point,"x"|"z">[]; flat?:boolean };
 export type Layout = { parts: Record<string, Point>; wires: Wire[]; flat?:boolean };
 
@@ -9,14 +10,18 @@ export function setWireHeight(layout:Layout,flat:boolean,index?:number):Layout {
   if(index!==undefined) return {...layout,wires:layout.wires.map((w,i)=>i===index?{...w,flat}:w)};
   return {...layout,flat,wires:layout.wires.map(w=>({...w,flat:undefined}))};
 }
-export type Socket = Point & { id: string; part: string; y: number };
+export type Socket = Point & { id: string; part: string; y: number; entry?: 'clamp'|'header'|'lead' };
 export const colors = {
   Red:'#e43738', Orange:'#f97416', Yellow:'#eaa615', Lemon:'#ffe337', Lime:'#8acd28', Green:'#159569',
   Mint:'#48dfa6', Teal:'#088c96', Cyan:'#12c7df', Sky:'#76bafa', Blue:'#2475dd', Navy:'#223c88',
   Indigo:'#5144cb', Violet:'#964bdd', Purple:'#732598', Magenta:'#d432bd', Pink:'#ff70aa', Rose:'#de185c',
   Brown:'#814528', Tan:'#c79968', White:'#ffffff', Silver:'#c6cbd3', Gray:'#78818e', Black:'#303239',
 };
-export const sizes = { trimmer:[11,10], activeBuzzer:[11,7], passiveBuzzer:[11,7], button:[6,7], rgb:[11.5,5], sonar:[23,17], servo:[23,20], lcd:[55,19], halfboard:[42,28],fullboard:[83,28],breadboard:[24,19], uno: [41,28], resistor: [14,7], led: [11,8] };
+export const sizes = {
+  espDev:[14.1,27], nodeMcu:[12.7,26],
+  capacitor:[9,4.5], diode:[13,4], ldr:[8,4], battery:[11,48], batteryPair:[21,48],
+  batteryTriple:[31,48], batteryQuad:[41,48], buck:[33,18], relay:[23,10],
+  trimmer:[11,10], activeBuzzer:[11,7], passiveBuzzer:[11,7], button:[6,7], rgb:[11.5,5], sonar:[23,17], servo:[23,20], lcd:[55,19], halfboard:[42,28],fullboard:[83,28],breadboard:[24,19], uno: [41,28], resistor: [14,7], led: [11,8] };
 export const initial: Layout = {
   parts: {
     uno:{x:-30,z:0}, breadboard:{x:44,z:0},
@@ -45,6 +50,37 @@ for (const sign of [-1,1]) {
   sockets.push({part:'resistor',id:sign<0?'R1 A':'R1 B',x:sign*10.5,y:7,z:0});
   sockets.push({part:'led',id:sign<0?'LED +':'LED −',x:sign*7,y:7,z:0});
 }
+
+export const twoLeadParts=['capacitor','diode','ldr'] as const;
+export const holderSlots={battery:1,batteryPair:2,batteryTriple:3,batteryQuad:4} as const;
+export function installedCells(key:Holder,p:Point) {
+  return p.cells??holderSlots[key];
+}
+export type Holder=keyof typeof holderSlots;
+export function isHolder(kind:Part):kind is Holder {return Object.hasOwn(holderSlots,kind);}
+export const terminals={
+  capacitor:['CAP +','CAP −'], diode:['DIO A','DIO K'], ldr:['LDR 1','LDR 2'],
+  battery:['BAT +','BAT −'],batteryPair:['PAIR +','PAIR −'],
+  batteryTriple:['TRIPLE +','TRIPLE −'],batteryQuad:['QUAD +','QUAD −'],
+  buck:['BUCK IN+','BUCK IN−','BUCK OUT+','BUCK OUT−'],
+  relay:['RELAY IN','RELAY GND','RELAY VCC','RELAY NC','RELAY COM','RELAY NO'],
+};
+export type PowerPart=keyof typeof terminals;
+export function isPowerPart(kind:Part):kind is PowerPart {return Object.hasOwn(terminals,kind);}
+function contacts(part:PowerPart,points:number[][]) {
+  points.forEach(([x,y,z],i)=>{
+    const entry=isHolder(part)?'lead':part==='buck'?'clamp':part==='relay'?(i<3?'header':'clamp'):undefined;
+    sockets.push({part,id:terminals[part][i],x,y,z,entry});
+  });
+}
+for(const kind of twoLeadParts) {
+  const dx=kind==='diode'?10.8:kind==='ldr'?5.7:6.6;
+  contacts(kind,[[-dx,7,0],[dx,7,0]]);
+}
+for(const kind of Object.keys(holderSlots) as Holder[]) contacts(kind,[[5,2.3,48],[-5,2.3,48]]);
+contacts('buck',[[31.37,4.8,2.54],[31.37,4.8,-2.54],[-31.37,4.8,2.54],[-31.37,4.8,-2.54]]);
+contacts('relay',[[15.32,10.94,-2.54],[15.32,10.94,0],[15.32,10.94,2.54],
+                  [-21.3,4.8,-5.08],[-21.3,4.8,0],[-21.3,4.8,5.08]]);
 
 export const trimmerPins=['POT 1','POT W','POT 3'];
 trimmerPins.forEach((id,i)=>sockets.push({part:'trimmer',id,x:(i-1)*8,y:7,z:i===1?8:0}));
@@ -81,10 +117,40 @@ for(const [name,x] of rgbSockets) sockets.push({part:'rgb',id:'RGB '+name,x,y:7,
 // Horizontal male header on the reverse; socket marker sits on the exposed pin.
 export const lcdPins=['GND','VCC','SDA','SCL'] as const;
 lcdPins.forEach((name,i)=>sockets.push({part:'lcd',id:'LCD '+name,x:-45,y:4.495,z:i*2.54-13.08}));
+for(const part of ['espDev','nodeMcu'] as const) {
+  for(const {x,z,id} of espPins(part)) sockets.push({part,x,z,id,y:11.78,entry:'header'});
+}
+// The unconnected board rests on its posts. A wired board rests on its
+// underside plug boots, leaving room for the flexible lead to turn outward.
+export function espHeight(p:Point,wired:boolean) {
+  return p.holes?1.54:p.flipped?espFlipHeight:wired?11:0;
+}
 export const lcdFlipHeight=20.2;
-export function socketPoint(base:Point,s:Socket) {
+export function socketPoint(base:Point,s:Socket,wired=false) {
+  if(isEsp(kindOf(s.part))) {
+    const x=base.flipped?-s.x:s.x;
+    return {...worldPoint(base,{x,z:s.z}),y:espHeight(base,wired)+(base.flipped?0:s.y)};
+  }
   const flipped=base.flipped && kindOf(s.part)==='lcd';
   return {...worldPoint(base,flipped?{x:-s.x,z:s.z}:s),y:flipped?lcdFlipHeight-s.y:s.y};
+}
+
+// Positions in millimetres. Socket coordinates are where the user points.
+// Female plugs slide down the post. Male plugs seat against the clamp mouth.
+export function jumperSeat(base:Point,s:Socket) {
+  const kind=kindOf(s.part);
+  if(isEsp(kind)) {
+    const tip=socketPoint(base,s,true);
+    const y=espHeight(base,true)+(base.flipped?-6.46:6.46);
+    return {direction:{x:0,y:base.flipped?1:-1,z:0},female:true,x:tip.x,y,z:tip.z};
+  }
+  const outward=s.entry==='clamp'?{x:Math.sign(s.x),z:0}:s.entry==='lead'?{x:0,z:1}:
+    kind==='lcd'?{x:base.flipped?1:-1,z:0}:kind==='sonar'?{x:0,z:-1}:undefined;
+  const direction=outward?{...spin(outward.x,outward.z,base.turn??0),y:0}:{x:0,y:1,z:0};
+  const female=s.entry==='header'||s.entry==='lead'||kind==='lcd'||kind==='sonar';
+  const offset=s.entry==='header'?-6.7:s.entry==='lead'?-2:kind==='sonar'?-1.2:kind==='lcd'?-3.1:0;
+  const tip=socketPoint(base,s);
+  return {direction,female,x:tip.x+offset*direction.x,y:tip.y+offset*direction.y,z:tip.z+offset*direction.z};
 }
 
 export const boardSpecs={
@@ -131,7 +197,7 @@ export function pin(key:string,id:string) {
   if(kind===key) return id;
   const n=key.slice(kind.length);
   if(kind==='uno') return 'U'+n+' '+id;
-  return id.replace(/^(BB[HF]?|SERVO|SONAR|POT|ABZ|PBZ|RGB|SW|LCD|LED|R1)/,prefix=>(prefix==='R1'?'R':prefix)+n);
+  return id.replace(/^(BB[HF]?|ESP|MCU|SERVO|SONAR|CAP|DIO|LDR|BAT|PAIR|TRIPLE|QUAD|BUCK|RELAY|POT|ABZ|PBZ|RGB|SW|LCD|LED|R1)/,prefix=>(prefix==='R1'?'R':prefix)+n);
 }
 
 const templates=new Map<string,Socket[]>();
@@ -156,7 +222,7 @@ function spin(x:number,z:number,turn:number) {
   }
 }
 
-export function worldPoint(base:Point,p:Point) {
+export function worldPoint(base:Point,p:Pick<Point,"x"|"z">) {
   const offset=spin(p.x,p.z,base.turn??0);
   return {x:base.x+offset.x,z:base.z+offset.z};
 }
@@ -217,10 +283,19 @@ const grids=new Map(Object.entries(boardHoles).map(([kind,list])=>[kind,new Map(
 type Footprint=Point & ({r:number}|{w:number;h:number});
 
 function footprints(key:string,p:Point):Footprint[] {
+  if(kindOf(key)==='capacitor') return [{...p,r:3.2}];
+  if(kindOf(key)==='ldr') return [{...p,r:2.56}];
   if(isBuzzer(key)) return [{...p,r:6}];
   if(kindOf(key)==='led') return [{...p,r:2.52}];
   if(kindOf(key)==='rgb') return [{...p,r:2.68}];
   const rect=(w:number,h:number)=>p.turn && p.turn%2?{...p,w:h,h:w}:{...p,w,h};
+  const kind=kindOf(key);
+  if(isEsp(kind)) {
+    const {width,length}=espBoards[kind];
+    // Allow a header sleeve to sit against the bevel of the PCB edge.
+    return [rect(width/2-.16,length/2),{...rect(3.8,1.1),...worldPoint(p,{x:0,z:length/2+.65})}];
+  }
+  if(kindOf(key)==='diode') return [rect(4.85,2.57),rect(8.2,.58)];
   if(kindOf(key)==='trimmer') return [rect(4.77,4.77)];
   if(kindOf(key)==='button') return [rect(3.08,3.08)];
   if(kindOf(key)==='sonar') return [
@@ -240,6 +315,9 @@ function overlap(a:Footprint,b:Footprint) {
   return false;
 }
 const leadPatterns={
+  espDev:espPins('espDev').map(s=>[s.dx,s.dz]),
+  nodeMcu:espPins('nodeMcu').map(s=>[s.dx,s.dz]),
+  capacitor:[[0,0],[1,0]],diode:[[0,0],[6,0]],ldr:[[0,0],[1,0]],
   trimmer:[[0,0],[1,-1],[2,0]],
   activeBuzzer:[[0,0],[3,0]],passiveBuzzer:[[0,0],[3,0]],
   led:[[0,0],[1,0]],resistor:[[0,0],[5,0]],rgb:[[0,0],[1,0],[2,0],[3,0]],
@@ -255,16 +333,25 @@ function mount(layout:Layout,key:string,point:Point,boardKey:string,turn:number,
   const board=layout.parts[boardKey];
   const kind=kindOf(key);
   if(!isMountable(kind)) return;
+  const esp=isEsp(kind);
+  // Always straddle the trench. Never discard jumpers to seat a wired module.
+  if(esp) {
+    if(layout.wires.some(w=>[w.a,w.b].some(id=>byId.get(id)?.part===key))) return;
+    if((turn-(board.turn??0))%2===0) turn=(turn+1)%4;
+  }
   const offsets=leadPatterns[kind].map(([x,z])=>spin(x,z,turn-(board.turn??0)));
   const pairs=[];
   const grid=grids.get(kindOf(boardKey))!;
   for(const left of grid.values()) {
+    // Reject impossible starting rows before probing all 30/38 positions.
+    if(esp && Math.abs(left.z+1.27*offsets.at(-1)!.z)>2.541) continue;
     const contacts=offsets.map(({x,z})=>grid.get(coordinate(left,x,z)));
     if(!contacts.every(contact=>contact!==undefined)) continue;
     const right=contacts.at(-1)!;
+    if(esp && (Math.abs(left.z)>15.241 || Math.abs(right.z)>15.241 || left.z*right.z>=0)) continue;
     const center=worldPoint(board,{x:(left.x+right.x)/2,z:(left.z+right.z)/2});
     const d=Math.hypot(point.x-center.x,point.z-center.z);
-    if(d<=6) pairs.push({contacts,center,d});
+    if(d<=(esp&&assist?14:6)) pairs.push({contacts,center,d});
   }
   for(const [i,{contacts,center,d}] of pairs.sort((a,b)=>a.d-b.d).entries()) {
     if(i && (!assist || d>3.7)) break;
@@ -284,17 +371,28 @@ function mount(layout:Layout,key:string,point:Point,boardKey:string,turn:number,
 
 function componentValues(part:Point|undefined) {
   return {
+    ...(part?.usb!==undefined?{usb:part.usb}:{}),
+    ...(part?.gpio?{gpio:part.gpio}:{}),
+    ...(part?.uf!==undefined?{uf:part.uf}:{}),
+    ...(part?.rating!==undefined?{rating:part.rating}:{}),
+    ...(part?.diode!==undefined?{diode:part.diode}:{}),
+    ...(part?.coil!==undefined?{coil:part.coil}:{}),
+    ...(part?.lux!==undefined?{lux:part.lux}:{}),
+    ...(part?.cells!==undefined?{cells:part.cells}:{}),
+    ...(part?.setpoint!==undefined?{setpoint:part.setpoint}:{}),
+    ...(part?.showInput!==undefined?{showInput:part.showInput}:{}),
+    ...(part?.activeLow!==undefined?{activeLow:part.activeLow}:{}),
     ...(part?.wiper!==undefined?{wiper:part.wiper}:{}),
     ...(part?.ledColor!==undefined?{ledColor:part.ledColor}:{}),
     ...(part?.resistance!==undefined?{resistance:part.resistance}:{}),
   };
 }
 
-export function place(layout:Layout,key:string,point:Point,turn=layout.parts[key]?.turn??0):Layout|undefined {
+export function place(layout:Layout,key:string,point:Point,turn=layout.parts[key]?.turn??0,looseOnly=false):Layout|undefined {
   const part=kindOf(key);
   const old=layout.parts[key];
   const board=boardAt(layout,point);
-  if(isMountable(part) && board) return mount(layout,key,point,board,turn,false);
+  if(isMountable(part) && board) return looseOnly?undefined:mount(layout,key,point,board,turn,false);
   const [w,h]=boundsOf(key,turn);
   if(Math.abs(point.x)+w>240 || Math.abs(point.z)+h>165) return;
   const next={...layout.parts};
@@ -368,6 +466,7 @@ export function nudgePart(layout:Layout,key:string,arrow:string,azimuth=0):Layou
 export function rotatePart(layout:Layout,key:string,step=1) {
   const p=layout.parts[key];
   const turn=((p.turn??0)+step+4)%4;
+  if(p.holes && isEsp(kindOf(key))) return snapMount(layout,key,p,((p.turn??0)+2)%4);
   if(p.holes) return snapMount(layout,key,p,turn);
   return place(layout,key,p,turn);
 }
@@ -405,22 +504,42 @@ export function parseBench(value:unknown):Layout {
   try {
     if(!saved || !saved.parts || Array.isArray(saved.parts) || typeof saved.parts!=='object' || !Array.isArray(saved.wires)) return invalid();
     if([saved,...saved.wires].some(item=>item.flat!==undefined && typeof item.flat!=='boolean')) return invalid();
-    if(parts.some(k=>!saved.parts[k]) || Object.keys(saved.parts).some(k=>!/^(trimmer|activeBuzzer|passiveBuzzer|button|rgb|sonar|servo|lcd|uno|breadboard|halfboard|fullboard|led|resistor)([2-9]|[1-9]\d+)?$/.test(k))) return invalid();
+    if(parts.some(k=>!saved.parts[k]) || Object.keys(saved.parts).some(k=>!/^(espDev|nodeMcu|capacitor|diode|ldr|battery|batteryPair|batteryTriple|batteryQuad|buck|relay|trimmer|activeBuzzer|passiveBuzzer|button|rgb|sonar|servo|lcd|uno|breadboard|halfboard|fullboard|led|resistor)([2-9]|[1-9]\d+)?$/.test(k))) return invalid();
 
     for(const key in saved.parts) {
       const p=saved.parts[key];
+      const kind=kindOf(key);
+      if(isEsp(kind)?!validSettings(kind,p):p.gpio!==undefined||p.usb!==undefined) return invalid();
+      if(p.uf!==undefined && (kind!=='capacitor'||!Number.isFinite(p.uf)||p.uf<.1||p.uf>100000)) return invalid();
+      if(p.rating!==undefined && (kind!=='capacitor'||!capacitorRatings.includes(p.rating))) return invalid();
+      if(p.diode!==undefined && (kind!=='diode'||typeof p.diode!=='string'||!Object.hasOwn(diodeProfiles,p.diode))) return invalid();
+      if(p.coil!==undefined && (kind!=='relay'||![5,12].includes(p.coil))) return invalid();
+      if(p.lux!==undefined && (kind!=='ldr'||!Number.isFinite(p.lux)||p.lux<0||p.lux>100000)) return invalid();
+      if(p.cells!==undefined && (!isHolder(kind)||!Number.isInteger(p.cells)||p.cells<0||p.cells>holderSlots[kind])) return invalid();
+      if(p.setpoint!==undefined && (kind!=='buck'||!Number.isFinite(p.setpoint)||p.setpoint<1.2||p.setpoint>37)) return invalid();
+      if(p.showInput!==undefined && (kind!=='buck'||typeof p.showInput!=='boolean')) return invalid();
+      if(p.activeLow!==undefined && (kind!=='relay'||typeof p.activeLow!=='boolean')) return invalid();
       if(p.wiper!==undefined && (kindOf(key)!=='trimmer'||!Number.isFinite(p.wiper)||p.wiper<0||p.wiper>100)) return invalid();
       if(p.ledColor!==undefined && (kindOf(key)!=='led' || !Object.hasOwn(ledProfiles,p.ledColor))) return invalid();
       if(p.resistance!==undefined && (kindOf(key)!=='resistor' || !resistanceBands(p.resistance))) return invalid();
-      if(p.flipped!==undefined && (typeof p.flipped!=='boolean' || kindOf(key)!=='lcd')) return invalid();
+      if(p.flipped!==undefined && (typeof p.flipped!=='boolean' || (kind!=='lcd' && (!isEsp(kind)||p.holes)))) return invalid();
       if(p.turn!==undefined && ![0,1,2,3].includes(p.turn)) return invalid();
       if(!Number.isFinite(p.x)||!Number.isFinite(p.z)||(p.holes!==undefined && (!Array.isArray(p.holes) || !isMountable(kindOf(key)) || p.holes.length!==leadPatterns[kindOf(key) as keyof typeof leadPatterns].length || new Set(p.holes).size!==p.holes.length))) return invalid();
     }
     const valid=new Set(getSockets(saved).map(s=>s.id));
-    for(const p of Object.values(saved.parts)) {
+    for(const [key,p] of Object.entries(saved.parts)) {
       if(!p.holes) continue;
       const board=byId.get(p.holes[0])?.part;
       if(!board || !isBoard(board) || p.holes.some(id=>!valid.has(id)||byId.get(id)?.part!==board)) return invalid();
+      const kind=kindOf(key);
+      if(isEsp(kind)) {
+        const row=espPins(kind);
+        if(p.holes.some((id,i)=>{
+          const hole=byId.get(id)!;
+          const a=worldPoint(saved.parts[board],hole),b=worldPoint(p,row[i]);
+          return Math.abs(hole.z)>15.241 || Math.hypot(a.x-b.x,a.z-b.z)>.01;
+        })) return invalid();
+      }
     }
     const ends=saved.wires.flatMap(w=>[w.a,w.b]);
     if(new Set(ends).size!==ends.length) return invalid();
@@ -485,7 +604,20 @@ export function powerExample():Layout {
   return ready;
 }
 
-export function lcdExample():Layout {
+export function lcdExample(kind?:EspKind):Layout {
+  if(kind) {
+    const layout=emptyBench();
+    layout.parts[kind]={x:-54,z:0};
+    layout.parts.lcd={x:39,z:0};
+    const dev=kind==='espDev';
+    layout.wires=[
+      {a:dev?'ESP GND2':'MCU GND2',b:'LCD GND',color:colors.Black},
+      {a:dev?'ESP VIN':'MCU 5V',b:'LCD VCC',color:colors.Red},
+      {a:dev?'ESP D21':'MCU P21',b:'LCD SDA',color:colors.Green},
+      {a:dev?'ESP D22':'MCU P22',b:'LCD SCL',color:colors.Yellow},
+    ];
+    return layout;
+  }
   return {
     parts:{
       uno:{x:-58,z:0},lcd:{x:55,z:0},

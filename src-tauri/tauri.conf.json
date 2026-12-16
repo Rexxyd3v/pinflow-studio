@@ -14,7 +14,7 @@
       { "label": "main", "title": "PinFlow Studio", "width": 1200, "height": 800, "minWidth": 740, "minHeight": 560 }
     ],
     "security": {
-      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; worker-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:"
+      "csp": "default-src 'self'; connect-src 'self' blob: ipc: http://ipc.localhost; worker-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; media-src 'self' data: blob:"
     }
   },
   "bundle": { "active": true, "targets": "all", "icon": ["icons/icon.ico", "icons/icon.png"] }

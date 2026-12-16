@@ -1,3 +1,6 @@
+import {isEsp} from './espPins.ts';
+import {espSketch,type EspDrive} from './espSketch.ts';
+import {kindOf,type Layout} from './bench.ts';
 import {useCallback, useEffect, useRef, useState } from 'react';
 import { desktop, message } from './desktop.ts';
 import type { BoardId } from './boards.ts';
@@ -5,13 +8,24 @@ import type { BoardId } from './boards.ts';
 import {emptyDigitalWiring,type DigitalWiring} from './digital.ts';
 import type {LcdBus,LcdFrames} from './lcd.ts';
 
-export type Sample = { ms: number; outputs: number; driven:number;servoPulseUs?:Record<number,number>;pwm?:Record<number,number>;tones?:Record<number,{hz:number;duty:number}>;lcd?:LcdFrames;listening?:boolean;queued?:number };
+export type Sample = { esp?:EspDrive;levels?:number[];loader?:boolean;ms: number; outputs: number; driven:number;servoPulseUs?:Record<number,number>;pwm?:Record<number,number>;tones?:Record<number,{hz:number;duty:number}>;lcd?:LcdFrames;listening?:boolean;queued?:number };
 export type Simulation = ReturnType<typeof useSimulation>;
 
-export function useSimulation(board: BoardId, code: string, firmware: () => Promise<string | null | undefined>) {
+export function useSimulation(board: BoardId, code: string, layout:Layout, firmware: () => Promise<string | null | undefined>) {
   const [samples, setSamples] = useState<Sample[]>([]);
   const [serialOutput,setSerialOutput]=useState('');
+  const circuit=useRef(layout);
+  circuit.current=layout;
+  const espKey=Object.keys(layout.parts).find(k=>isEsp(kindOf(k))&&!layout.parts[k].hidden);
+  const buttons=useRef<ReadonlySet<string>>(new Set());
+  const espProgram=useRef<ReturnType<typeof espSketch>|undefined>(undefined);
+  const espTimer=useRef<number|undefined>(undefined);
+  function clearEsp() {
+    window.clearInterval(espTimer.current);
+    espProgram.current=undefined;
+  }
   function sendSerial(command:string) {
+    espProgram.current?.send(command);
     if(worker.current && samples.at(-1)?.listening) worker.current.postMessage({command});
   }
   const [starting, setStarting] = useState(false);
@@ -33,6 +47,7 @@ export function useSimulation(board: BoardId, code: string, firmware: () => Prom
   const running = samples.length > 0;
 
   function stop() {
+    clearEsp();
     request.current++;
     worker.current?.terminate();
     worker.current = null;
@@ -45,13 +60,34 @@ export function useSimulation(board: BoardId, code: string, firmware: () => Prom
   useEffect(() => {
     stop();
     return () => {
+      clearEsp();
       request.current++;
       worker.current?.terminate();
     };
-  }, [board, code]);
+  }, [board, code, board==='esp32'?espKey:undefined]);
 
   async function start() {
-    if (starting || running || !desktop || board !== 'uno' || !code) return;
+    if (starting || running || !code) return;
+    if(board==='esp32') {
+      if(!espKey) return;
+      setError('');setSerialOutput('');
+      const began=performance.now();
+      try {
+        const program=espSketch(code,espKey);
+        espProgram.current=program;
+        const tick=()=>{
+          try {
+            const {text,...data}=program.tick(Math.round(performance.now()-began),circuit.current,buttons.current);
+            if(text) setSerialOutput(old=>(old+text).slice(-80000));
+            setSamples(old=>[...old.filter(s=>s.ms>data.ms-8500),data]);
+          } catch(e) {stop();setError(message(e));}
+        };
+        espTimer.current=window.setInterval(tick,25);
+        tick();
+      } catch(e) {stop();setError(message(e));}
+      return;
+    }
+    if(!desktop) return;
     const token = ++request.current;
     setStarting(true);
     setError('');
@@ -85,9 +121,9 @@ export function useSimulation(board: BoardId, code: string, firmware: () => Prom
     }
   }
 
-  const unavailable = board !== 'uno' ? 'Simulation requires Arduino Uno R3.'
+  const unavailable = board==='esp32' ? (!espKey?'Place an ESP32 board in Circuit first.':!code?'Fix block errors first.':'')
     : !desktop ? 'Open the Windows app to simulate.' : !code ? 'Fix the block errors first.' : '';
-  return { start, stop,setBus,setWiring, starting, running, error, samples, latest: samples.at(-1), unavailable,
+  return { start, stop,buttons,setBus,setWiring, starting, running, error, samples, latest: samples.at(-1), unavailable,
     serialOutput,sendSerial,clearSerial:()=>setSerialOutput('') };
 }
 

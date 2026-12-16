@@ -108,12 +108,12 @@ def commit():
     groups.clear()
     return result
 
-def export(name,objs):
+def export(name,objs,*,copyright=''):
     bpy.ops.object.select_all(action='DESELECT')
     for obj in objs:
         obj.select_set(True)
         obj.scale=(.001,)*3
-    bpy.ops.export_scene.gltf(filepath=str(out/(name+'.glb')),use_selection=True,export_format='GLB',export_yup=True,export_animations=False,export_cameras=False,export_lights=False,export_extras=True)
+    bpy.ops.export_scene.gltf(filepath=str(out/(name+'.glb')),use_selection=True,export_format='GLB',export_yup=True,export_animations=False,export_cameras=False,export_lights=False,export_extras=True,export_copyright=copyright)
     for obj in objs: obj.scale=(1,1,1)
 
 def studio(width,samples):

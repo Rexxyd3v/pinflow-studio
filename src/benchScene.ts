@@ -1,3 +1,6 @@
+import {isEsp} from './espPins.ts';
+import {espHeight,worldPoint} from './bench.ts';
+import type {EspReading} from './espCircuit.ts';
 import {bandHex,defaultOhms,ledProfile,resistanceBands} from './componentValues.ts';
 import { rgbLight } from './rgbLight.ts';
 import { flatRouter } from './flatWires.ts';
@@ -9,10 +12,12 @@ import * as T from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
-import { isBuzzer,buzzerTypes,isBoard,boardSpecs,boardHoles,type BoardKind,net,available,byId,boundsOf,socketPoint,lcdFlipHeight,sockets,getSockets,kindOf,rgbWireGuide, type Layout, type Wire } from './bench';
+import {applyPrint} from './partMarkings';
+import type {PowerReading} from './powerParts';
+import { isHolder,installedCells,twoLeadParts,isBuzzer,buzzerTypes,isBoard,boardSpecs,boardHoles,type BoardKind,net,available,byId,boundsOf,jumperSeat,socketPoint,lcdFlipHeight,sockets,getSockets,kindOf,rgbWireGuide, type Layout, type Wire } from './bench';
 
 const urls = [
-  new URL('../PinFlow-3D/arduino-uno-r3-smd.glb',import.meta.url),
+  new URL('../PinFlow-3D/arduino-uno-r3-dip.glb',import.meta.url),
   new URL('../PinFlow-3D/led-red-5mm.glb',import.meta.url),
   new URL('../PinFlow-3D/resistor-220-ohm.glb',import.meta.url),
   new URL('../PinFlow-3D/jumper-wires.glb',import.meta.url),
@@ -24,14 +29,102 @@ const urls = [
   new URL('../PinFlow-3D/buzzer-active.glb',import.meta.url),
   new URL('../PinFlow-3D/buzzer-passive.glb',import.meta.url),
   new URL('../PinFlow-3D/trimmer-103.glb',import.meta.url),
+  new URL('../PinFlow-3D/diode-do41.glb',import.meta.url),
+  new URL('../PinFlow-3D/capacitor-1uf.glb',import.meta.url),
+  new URL('../PinFlow-3D/diode-1n5822.glb',import.meta.url),
+  new URL('../PinFlow-3D/ldr-gl5528.glb',import.meta.url),
+  new URL('../PinFlow-3D/holder-1s.glb',import.meta.url),
+  new URL('../PinFlow-3D/holder-2s.glb',import.meta.url),
+  new URL('../PinFlow-3D/holder-3s.glb',import.meta.url),
+  new URL('../PinFlow-3D/holder-4s.glb',import.meta.url),
+  new URL('../PinFlow-3D/buck-lm2596.glb',import.meta.url),
+  new URL('../PinFlow-3D/relay-srd.glb',import.meta.url),
+  new URL('../PinFlow-3D/esp32-devkit-v1.glb',import.meta.url),
+  new URL('../PinFlow-3D/nodemcu-32s.glb',import.meta.url),
 ];
+
+function onMeterButton(group:T.Group,point:T.Vector3) {
+  const p=group.worldToLocal(point.clone());
+  return p.y>6 && Math.hypot(p.x+19.83,p.z+12.8)<2.2;
+}
+
+// Match the casing, bar positions and decimal points in scripts/power_parts.py.
+function showMeter(group:T.Group,value?:number) {
+  let panel=group.getObjectByName('Voltmeter') as T.Mesh<T.PlaneGeometry,T.MeshBasicMaterial>|undefined;
+  if(!panel) {
+    if(value===undefined) return;
+    const canvas=document.createElement('canvas');
+    canvas.width=1016;
+    canvas.height=480;
+    const map=new T.CanvasTexture(canvas);
+    map.colorSpace=T.SRGBColorSpace;
+    map.anisotropy=4;
+    panel=new T.Mesh(new T.PlaneGeometry(25.4,11.96),new T.MeshBasicMaterial({map,toneMapped:false}));
+    panel.name='Voltmeter';
+    panel.rotation.x=-Math.PI/2;
+    panel.position.set(0,10.24,-9.46);
+    group.add(panel);
+  }
+  panel.visible=value!==undefined;
+  if(value===undefined) return;
+  const text=value.toFixed(value<9.995?2:1);
+  if(panel.userData.voltage===text) return;
+  panel.userData.voltage=text;
+  const texture=panel.material.map!;
+  const ctx=(texture.image as HTMLCanvasElement).getContext('2d')!;
+  ctx.setTransform(1,0,0,1,0,0);
+  const glass=ctx.createLinearGradient(0,0,70,480);
+  glass.addColorStop(0,'#291c20');
+  glass.addColorStop(.48,'#170f13');
+  glass.addColorStop(1,'#10090d');
+  ctx.fillStyle=glass;
+  ctx.fillRect(0,0,1016,480);
+  // Draw at 40 pixels/mm. One path per state keeps neighbouring segments
+  // equally bright and makes the decimal point share the same diffusion.
+  const lit=new Path2D(),dim=new Path2D();
+  const masks=[63,6,91,79,102,109,125,7,127,111];
+  const bars=[[0,-170],[96,-85],[96,85],[0,170],[-96,85],[-96,-85],[0,0]];
+  [...text.replace('.','')].forEach((digit,i)=>{
+    const centre=188+i*320;
+    for(const [j,[x,y]] of bars.entries()) {
+      const vertical=x!==0;
+      const r=vertical?80:91;
+      const bar=new Path2D();
+      bar.moveTo(-r,0);
+      bar.lineTo(15-r,-16);bar.lineTo(r-15,-16);bar.lineTo(r,0);
+      bar.lineTo(r-15,16);bar.lineTo(15-r,16);bar.closePath();
+      const path=masks[Number(digit)] & (1<<j)?lit:dim;
+      path.addPath(bar,new DOMMatrix().translate(centre+x,240+y).rotate(vertical?90:0));
+    }
+    const dot=i+1===text.indexOf('.')?lit:dim;
+    dot.moveTo(centre+165,409);
+    dot.arc(centre+147,409,18,0,Math.PI*2);
+  });
+  ctx.fillStyle='#573c40';
+  ctx.fill(dim);
+  ctx.save();
+  ctx.globalCompositeOperation='lighter';
+  ctx.fillStyle='#eb0601';
+  ctx.shadowColor='#ec0404';
+  for(const radius of [85,48,24,12]) {
+    ctx.shadowBlur=radius;
+    ctx.fill(lit);
+  }
+  ctx.shadowBlur=0;
+  ctx.globalCompositeOperation='source-over';
+  ctx.fillStyle='#fff9de';
+  ctx.filter='blur(3px)';
+  ctx.fill(lit);
+  ctx.restore();
+  texture.needsUpdate=true;
+}
 
 function release(root:T.Object3D) {
   root.traverse(obj=>{
     if (obj instanceof T.Mesh || obj instanceof T.Line) {
       obj.geometry.dispose();
       if(obj instanceof T.InstancedMesh) obj.dispose();
-      if(obj.material.map instanceof T.CanvasTexture) obj.material.map.dispose();
+      if(obj.material.map) obj.material.map.dispose();
       for (const material of [obj.material].flat()) material.dispose();
     }
   });
@@ -149,10 +242,21 @@ function resistorStripes(model:T.Object3D) {
 }
 
 // Vertical strain relief at each plug, with separate routing heights for crossing wires.
-function cable(a:T.Vector3,b:T.Vector3,index:number,bends:Wire['bends']=[]) {
+function cable(a:T.Vector3,b:T.Vector3,index:number,bends:Wire['bends']=[],from:T.Vector3,to:T.Vector3,before:T.Vector3[],after:T.Vector3[]) {
   const start=a.clone(), end=b.clone();
   const span=start.distanceTo(end);
   const height=Math.max(32+index*2.5,start.y+5,end.y+5);
+  if(!from.y || !to.y) {
+    // Horizontal sockets need an outward tangent before the wire rises.
+    const neck=(tip:T.Vector3,dir:T.Vector3)=>dir.y?[tip,tip.clone().setY(height-2)]:
+      [tip,tip.clone().addScaledVector(dir,2.4),tip.clone().addScaledVector(dir,4.2).setY(tip.y+2.5),
+        tip.clone().addScaledVector(dir,4.2).setY(height-2)];
+    const a=neck(start,from),b=neck(end,to);
+    const curve=new T.CatmullRomCurve3([...before,...a,...bends.map(p=>new T.Vector3(p.x,height,p.z)),...b.reverse(),...after.reverse()]);
+    const geometry=new T.TubeGeometry(curve,Math.max(96,curve.points.length*16),.735,10,false);
+    geometry.userData.bendOffset=a.length+before.length;
+    return geometry;
+  }
   if(bends.length) {
     const points=[start,start.clone().setY(height-2),
       ...bends.map(p=>new T.Vector3(p.x,height,p.z)),
@@ -282,12 +386,15 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
   grid.material.transparent=true;
   grid.material.opacity=.14;
   scene.add(floor,grid);
-  const groups:Record<string,T.Group>={trimmer:new T.Group(),activeBuzzer:new T.Group(),passiveBuzzer:new T.Group(),button:new T.Group(),sonar:new T.Group(),rgb:new T.Group(),servo:new T.Group(),lcd:new T.Group(),halfboard:new T.Group(),fullboard:new T.Group(),breadboard:new T.Group(),uno:new T.Group(),led:new T.Group(),resistor:new T.Group()};
+  const modules=['capacitor','diode','ldr','battery','batteryPair','batteryTriple','batteryQuad','buck','relay','espDev','nodeMcu'] as const;
+  const groups:Record<string,T.Group>={...Object.fromEntries(modules.map(k=>[k,new T.Group()])),trimmer:new T.Group(),activeBuzzer:new T.Group(),passiveBuzzer:new T.Group(),button:new T.Group(),sonar:new T.Group(),rgb:new T.Group(),servo:new T.Group(),lcd:new T.Group(),halfboard:new T.Group(),fullboard:new T.Group(),breadboard:new T.Group(),uno:new T.Group(),led:new T.Group(),resistor:new T.Group()};
   const servos=new Map<string,{horn:T.Object3D;angle:number;target:number}>();
   let lastMotion=0;
   const surfaces=new Map<string,ReturnType<typeof lcdSurface>>();
+  const indicatorLights=new Map<string,{mesh:T.Mesh<T.BufferGeometry,T.MeshStandardMaterial>;halo:T.Sprite}[]>();
   const buttonCaps=new Map<string,T.Object3D[]>();
   const rgbMaterials=new Map<string,T.MeshPhysicalMaterial>();
+  const prints=new Map<string,ReturnType<typeof applyPrint>>();
   const resistorPaint=new Map<string,ReturnType<typeof resistorStripes>>();
   const falloff=ledFalloff();
   const glows=new Map<string,ReturnType<typeof ledGlow>>();
@@ -299,10 +406,11 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
   let disposed=false, queued=0, loaded=false;
   let current=layout;
   let activeSockets=getSockets(layout);
+  const wired=new Set<string>();
   function position(id:string) {
     const s=byId.get(id)!;
     const p=current.parts[s.part];
-    const {x,y,z}=socketPoint(p,s);
+    const {x,y,z}=socketPoint(p,s,wired.has(s.part));
     return new T.Vector3(x,y,z);
   }
   function screen(p:T.Vector3) {
@@ -343,6 +451,14 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
         halo.quaternion.copy(camera.quaternion);
         spill.position.copy(group.position).y=current.parts[key].holes?8.04:6.52;
       }
+      for(const [key,lights] of indicatorLights) for(const {mesh,halo} of lights) {
+        halo.visible=groups[key].visible && !current.parts[key]?.flipped && mesh.material.emissiveIntensity>0;
+        if(halo.visible) {
+          if(!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+          mesh.localToWorld(mesh.geometry.boundingBox!.getCenter(halo.position));
+          halo.position.y+=.43;
+        }
+      }
       renderer.render(scene,camera);
       if(typeof selection==='string') {
         const target=groups[selection];
@@ -362,6 +478,12 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       bounds.expandByPoint(new T.Vector3(p.x+w,highest,p.z+d));
     }
     current.wires.forEach((wire,i)=>{
+      for(const id of [wire.a,wire.b]) {
+        const socket=byId.get(id);
+        if(!socket?.entry) continue;
+        const s=jumperSeat(current.parts[socket.part],socket);
+        bounds.expandByPoint(new T.Vector3(s.x+18*s.direction.x,highest,s.z+18*s.direction.z));
+      }
       for(const p of wire.bends??[]) bounds.expandByPoint(new T.Vector3(p.x,(wire.flat??current.flat)?12:32+i*2.5,p.z));
     });
     if(bounds.isEmpty()) bounds.setFromCenterAndSize(new T.Vector3(),new T.Vector3(128,30,78));
@@ -423,21 +545,40 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     if(current.parts!==next.parts) activeSockets=getSockets(next);
     current=next;
     if (!loaded) return;
+    const wires=preview?[...next.wires,preview.wire]:next.wires;
+    wired.clear();
+    for(const wire of wires) for(const id of [wire.a,wire.b]) {
+      const socket=byId.get(id);
+      if(socket) wired.add(socket.part);
+    }
     for(const group of Object.values(groups)) group.visible=false;
     for(const [key,p] of Object.entries(next.parts)) {
       const part=kindOf(key);
       if(!groups[key]) {
         groups[key]=groups[part].clone(true);
+        // A duplicated converter owns a separate live texture.
+        groups[key].getObjectByName('Voltmeter')?.removeFromParent();
         register(key,groups[key],true);
       }
       const group=groups[key];
+      prints.get(key)?.(p);
       if(part==='resistor') resistorPaint.get(key)?.(p.resistance??defaultOhms);
       group.visible=!p.hidden;
-      const flip=part==='lcd' && p.flipped;
-      group.position.set(p.x,flip?lcdFlipHeight:0,p.z);
+      const flip=(part==='lcd'||isEsp(part)) && p.flipped;
+      group.position.set(p.x,isEsp(part)?espHeight(p,wired.has(key)):flip?lcdFlipHeight:0,p.z);
       group.rotation.set(0,-(p.turn??0)*Math.PI/2,flip?Math.PI:0,'YXZ');
       if(part==='trimmer') turnDial(key,p.wiper??50);
-      if(isBuzzer(key)||part==='trimmer') {
+      if(isHolder(part)) {
+        const cells=installedCells(part,p);
+        for(const mesh of group.children[0].children) {
+          const found=/^(Cell|Spring)([1-4])/.exec(mesh.name);
+          if(found) {
+            const index=Number(found[2]);
+            mesh.visible=(index<=cells)===(found[1]==='Cell');
+          }
+        }
+      }
+      if(isBuzzer(key)||part==='trimmer'||twoLeadParts.some(k=>k===part)) {
         group.children[0].position.y=p.holes?8.12:7.1;
         group.children.slice(1).forEach(node=>node.visible=!p.holes);
       }
@@ -451,7 +592,6 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
         group.children[0].position.y=part==='led'?(p.holes?13:12):(p.holes?11:10);
       }
     }
-    const wires=preview?[...next.wires,preview.wire]:next.wires;
     while(lines.length>wires.length) {
       const line=lines.pop()!;
       scene.remove(line,connectors.pop()!,connectors.pop()!);
@@ -474,23 +614,30 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
         }
       }
       const exit=(end:T.Group,id:string,point:T.Vector3)=>{
-        const part=byId.get(id)?.part;
-        const kind=part?kindOf(part):undefined;
-        const side=kind==='lcd'||kind==='sonar';
-        const dir=new T.Vector3(0,1,0);
-        if(side) {
-          const p=next.parts[part!];
-          if(kind==='sonar') dir.set(0,0,-1);
-          else dir.set(p.flipped?1:-1,0,0);
-          dir.applyAxisAngle(new T.Vector3(0,1,0),-(p.turn??0)*Math.PI/2);
-        }
+        const socket=byId.get(id);
+        const seat=socket && jumperSeat(next.parts[socket.part],socket);
+        const dir=seat?new T.Vector3(seat.direction.x,seat.direction.y,seat.direction.z):new T.Vector3(0,1,0);
         end.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),dir);
-        end.position.copy(point).addScaledVector(dir,kind==='sonar'?-1.2:side?-3.1:0);
-        for(const node of end.children) node.visible=!side || !(node instanceof T.Mesh && node.material.name==='Polished tin');
-        return end.position.clone().addScaledVector(dir,13.4);
+        end.scale.set(1,1,socket?.entry==='header'?.93:1);
+        if(seat) end.position.set(seat.x,seat.y,seat.z);
+        else end.position.copy(point);
+        for(const node of end.children) {
+          node.visible=!seat?.female || !(node instanceof T.Mesh && node.material.name==='Polished tin');
+        }
+        const tip=end.position.clone().addScaledVector(dir,13.4);
+        if(socket && dir.y<0) {
+          // Bend the flexible tail under the ESP, then route outside the row.
+          const p=next.parts[socket.part];
+          const lateral=worldPoint({...p,x:0,z:0},{x:Math.sign(socket.x),z:0});
+          const side=new T.Vector3(lateral.x,0,lateral.z);
+          const elbow=[tip,tip.clone().setY(2.6),tip.clone().addScaledVector(side,1.3).setY(1.35)];
+          return {tip:tip.clone().addScaledVector(side,4.4).setY(1.35),dir:side,elbow};
+        }
+        return {tip,dir,elbow:[]};
       };
-      const start=exit(connectors[i*2],wire.a,a);
-      const finish=exit(connectors[i*2+1],wire.b,b);
+      const left=exit(connectors[i*2],wire.a,a);
+      const right=exit(connectors[i*2+1],wire.b,b);
+      const start=left.tip,finish=right.tip;
       // The target reticle replaces the bulky plug until the jumper is seated.
       connectors[i*2+1].visible=!!wire.b;
       const line=lines[i];
@@ -498,6 +645,9 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       line.geometry.dispose();
       if(flat && route) {
         const {points,knots}=route(wire,start,wire.b?finish:b);
+        points.unshift(...left.elbow);
+        points.push(...right.elbow.reverse());
+        for(let j=0;j<knots.length;j++) knots[j]+=left.elbow.length;
         const path=new T.CatmullRomCurve3(points);
         line.geometry=new T.TubeGeometry(path,Math.max(24,points.length*2),.735,10,false);
         line.geometry.userData.knots=knots;
@@ -512,7 +662,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
           if(to && byId.get(wire.a)?.part!==byId.get(wire.b)?.part) bends.push(to);
         }
       }
-      line.geometry=cable(start,finish,i,bends);
+      line.geometry=cable(start,finish,i,bends,left.dir,right.dir,left.elbow,right.elbow);
     });
     draw();
   }
@@ -529,7 +679,24 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       return model;
     }));
     if(disposed) return;
-    const [uno,led,resistor,jumper,lcd,servo,button,sonar,rgb,active,passive,trimmer]=models;
+    const [uno,led,resistor,jumper,lcd,servo,button,sonar,rgb,active,passive,trimmer,do41,...extra]=models;
+    modules.forEach((kind,index)=>groups[kind].add(extra[index]));
+    groups.diode.children[0].add(...[...do41.children]);
+    for(const kind of twoLeadParts) {
+      const holder=groups[kind];
+      const [w,d]=boundsOf(kind);
+      box(holder,0,.92,0,2*w-.6,1.78,d,0x313940);
+      const pitch=kind==='diode'?7.62:1.27;
+      for(const x of [-pitch,pitch]) {
+        box(holder,x,2.13,0,1.95,.84,2.4,0x21252a);
+        box(holder,x,2.59,0,1.61,.1,1.74,0xb29b68);
+      }
+      for(const s of sockets.filter(s=>s.part===kind)) {
+        box(holder,s.x,4.05,0,3.38,5.28,3.38,0x212328);
+        box(holder,s.x,6.8,0,3.3,.4,3.3,kind==='ldr'?0xb78a46:s.x<0?0xcb3638:0x141820);
+        box(holder,s.x,7,0,1.48,.08,1.48,0x080910);
+      }
+    }
     const adapter=groups.trimmer;
     adapter.add(trimmer);
     // A thin breakout keeps the three leads visible when off the breadboard.
@@ -595,6 +762,12 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
 
   function register(key:string,group:T.Group,copy:boolean) {
       scene.add(group);
+      const part=kindOf(key);
+      if(part==='capacitor'||part==='diode'||part==='relay') prints.set(key,applyPrint(group.children[0],part));
+      if(isEsp(part)) {
+        for(const name of ['Reset','Boot'])
+          buttonCaps.set(key+':'+name,group.children[0].children.filter(node=>node.name.startsWith(name)));
+      }
       if(kindOf(key)==='button') {
         const caps=group.children[0].children.filter(node=>node.name.startsWith('Actuator'));
         buttonCaps.set(key,caps);
@@ -616,7 +789,29 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
           node.material.transparent=true;
           node.material.opacity=.82;
         }
-        if (/solder mask|PCB routes|Trace relief/i.test(node.material.name)) node.material.roughness=.58;
+        if(isEsp(part)) node.receiveShadow=true;
+        const meterLens=part==='buck' && /^Meter (IN|OUT) lens$/.test(node.material.name);
+        if(meterLens || (isEsp(part) && node.material.name.endsWith(' lamp'))) {
+          if(copy) node.material=node.material.clone();
+          const halo=new T.Sprite(new T.SpriteMaterial({map:falloff,transparent:true,depthWrite:false,
+            color:node.material.name==='IO2 lamp'?0x328cff:0xff1810,blending:T.AdditiveBlending,opacity:.83}));
+          halo.scale.setScalar(meterLens?7.8:5.6);
+          scene.add(halo);
+          if(!indicatorLights.has(key)) indicatorLights.set(key,[]);
+          indicatorLights.get(key)!.push({mesh:node,halo});
+        }
+        if(kindOf(key)==='relay' && copy && node.material.name.startsWith('Relay ')) {
+          node.material=node.material.clone();
+        }
+        if(kindOf(key)==='buck'||kindOf(key)==='relay'||isHolder(kindOf(key))) node.receiveShadow=true;
+        if(kindOf(key)==='uno') {
+          node.receiveShadow=true;
+          if(/solder mask|PCB routes|Trace relief/i.test(node.material.name)) {
+            node.material.roughness=.7;
+            node.material.metalness=.18;
+            node.material.color.multiplyScalar(.86);
+          }
+        }
         if(node.material.name==='RGB clear epoxy') {
           if(copy) node.material=node.material.clone();
           const material=node.material as T.MeshPhysicalMaterial;
@@ -690,15 +885,36 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     }
     return result;
   }
+  function socketDistance(cursor:T.Vector2,s:typeof activeSockets[number]) {
+    const point=position(s.id);
+    const d=cursor.distanceTo(screen(point.clone()));
+    if(s.entry==='header') {
+      const esp=isEsp(kindOf(s.part));
+      if(esp && !current.parts[s.part].flipped) return d;
+      // Let the user pick any visible point on a male post.
+      const segment=new T.Line3();
+      const a=screen(point.clone()),b=screen(point.setY(esp?point.y-6.46:4.36));
+      segment.set(new T.Vector3(a.x,a.y,0),new T.Vector3(b.x,b.y,0));
+      const target=new T.Vector3(cursor.x,cursor.y,0);
+      return segment.closestPointToPoint(target,true,new T.Vector3()).distanceTo(target);
+    }
+    if(s.entry!=='clamp') return d;
+    // The top screw is also a handle for the same recessed side terminal.
+    const {direction}=jumperSeat(current.parts[s.part],s);
+    point.x-=direction.x*3.78;
+    point.z-=direction.z*3.78;
+    point.y=11.94;
+    return Math.min(d,cursor.distanceTo(screen(point)));
+  }
   function nearest(e:PointerEvent) {
     const p=pointer(e);
-    const onCap=[...buttonCaps].some(([key,caps])=>groups[key].visible && ray.intersectObjects(caps,false).length>0);
+    const onCap=[...buttonCaps].some(([key,caps])=>groups[key.split(':')[0]].visible && !current.parts[key.split(':')[0]]?.flipped && ray.intersectObjects(caps,false).length>0);
     canvas.style.cursor=onCap?'pointer':'';
     if(onCap) return '';
     let distance=Math.min(16,Math.max(7,camera.zoom*1.35)),id='';
     for(const socket of candidates(distance)) {
       if(!available(current,socket)) continue;
-      const d=p.distanceTo(screen(position(socket.id)));
+      const d=socketDistance(p,socket);
       if(d<distance){id=socket.id;distance=d}
     }
     return id;
@@ -714,7 +930,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     for(const socket of candidates(radius)) {
       const part=layout.parts[socket.part];
       if(part.hidden || part.holes) continue;
-      const d=cursor.distanceTo(screen(position(socket.id)));
+      const d=socketDistance(cursor,socket);
       if(d<distance) {distance=d;closest=socket.id;}
     }
     if(!closest) return '';
@@ -742,6 +958,10 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       .find(hit=>hit.object.visible);
     const part=body && Object.keys(groups).find(key=>groups[key].getObjectById(body.object.id));
     // Prefer the plunger when a raised wire crosses it in the camera projection.
+    if(part && isEsp(kindOf(part)) && !current.parts[part].flipped) {
+      for(const name of ['Reset','Boot']) if(body?.object.name.startsWith(name)) return {button:part+':'+name};
+    }
+    if(part && kindOf(part)==='buck' && body && onMeterButton(groups[part],body.point)) return {meter:part};
     if(part && kindOf(part)==='button' && body?.object.name.startsWith('Actuator')) return {button:part};
     const nearby=nearest(e);
     const hit=ray.intersectObjects([...connectors,...lines],true)[0];
@@ -774,7 +994,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
           const slot=near>=0?near:flatKnots.filter(k=>k<knot).length;
           return {index,height,slot,replace:near>=0};
         }
-        const closest=Math.round(knot)-2;
+        const closest=Math.round(knot)-(lines[index].geometry.userData.bendOffset??2);
         const p=bends[closest];
         const replace=!!p && Math.hypot(p.x-origin.x,p.z-origin.z)<Math.max(3,10/camera.zoom);
         const slot=replace?closest:T.MathUtils.clamp(Math.floor(knot)-1,0,bends.length);
@@ -803,7 +1023,39 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     },
     pressButtons(pressed:ReadonlySet<string>) {
       for(const [key,caps] of buttonCaps) for(const cap of caps)
-        cap.position.y=pressed.has(key)?-.00068:0;
+        cap.position.y=pressed.has(key)?(key.includes(':')?-.00043:-.00068):0;
+      draw();
+    },
+    espLamps(readings:EspReading[],powered:boolean) {
+      for(const r of readings) groups[r.key]?.traverse(node=>{
+        if(!(node instanceof T.Mesh)) return;
+        const m=node.material;
+        if(m.name==='Power lamp') {m.emissive.setHex(0xff1604);m.emissiveIntensity=powered&&r.power?2.5:0;}
+        if(m.name==='IO2 lamp') {m.emissive.setHex(0x1672ff);m.emissiveIntensity=powered&&r.io2?3:0;}
+      });
+      draw();
+    },
+    powerDevices(readings:PowerReading[],powered:boolean) {
+      for(const r of readings) {
+        const group=groups[r.key];
+        if(!group) continue;
+        if(r.kind==='buck') {
+          const value=powered?r.meter:undefined;
+          showMeter(group,value);
+          const mode=current.parts[r.key]?.showInput?'IN':'OUT';
+          for(const {mesh} of indicatorLights.get(r.key)??[]) {
+            const m=mesh.material;
+            m.emissive.setHex(0xff3623);
+            m.emissiveIntensity=value!==undefined && m.name==='Meter '+mode+' lens'?5:0;
+          }
+        }
+        if(r.kind==='relay') group.traverse(obj=>{
+          if(!(obj instanceof T.Mesh)) return;
+          const m=obj.material;
+          if(m.name==='Relay signal lens') m.emissive.setHex(powered&&r.enabled?0xff1905:0);
+          if(m.name==='Relay power lens') m.emissive.setHex(powered&&r.power?0x13fc28:0);
+        });
+      }
       draw();
     },
     paintRgb(currents:ReadonlyMap<string,number[]>) {

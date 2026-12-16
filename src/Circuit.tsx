@@ -15,6 +15,7 @@ function pinLabel(board: BoardId, pin: string) {
 }
 
 function isHigh(sample: Sample | undefined, pin: string) {
+  if(sample?.levels) return sample.levels.includes(Number(pin));
   return Boolean(sample && (sample.outputs & (1 << Number(pin))));
 }
 
@@ -70,7 +71,8 @@ export function Inspector({ probe }: { probe: Probe }) {
         <span>{pins[pin]?.includes('output')?'Digital output':pins[pin]?'Input':'Unassigned'}</span>
         <code className={high?'level high':'level'}>{level}</code>
       </div>
-      {board==='uno'?<Trace probe={probe} />:<p className="preview-note">Select Arduino Uno R3 to simulate a sketch.</p>}
+      <Trace probe={probe} />
+      {board==='esp32' && <p className="preview-note">GPIO preview runs on the first ESP32 in Circuit. Use digital I/O, analogRead, delay, Serial and I²C LCD.</p>}
     </section>
     <section className="pin-section">
       <h3>Digital pins <small>{board === 'uno' ? 'UNO R3' : 'ESP32'}</small></h3>
