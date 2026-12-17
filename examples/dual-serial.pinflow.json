@@ -1,0 +1,122 @@
+{
+  "formatVersion": 1,
+  "name": "Dual serial",
+  "board": "uno",
+  "boardConfiguration": {
+    "fqbn": "arduino:avr:uno"
+  },
+  "workspace": {
+    "blocks": {
+      "languageVersion": 0,
+      "blocks": [
+        {
+          "type": "pf_cpp_sketch",
+          "x": 30,
+          "y": 25,
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "pf_cpp_function",
+                "fields": {
+                  "NAME": "setup",
+                  "HEAD": "void setup() {"
+                },
+                "inputs": {
+                  "DO": {
+                    "block": {
+                      "type": "pf_cpp_call",
+                      "fields": {
+                        "BEFORE": "\n  ",
+                        "NAME": "Serial.begin",
+                        "SPACE": "",
+                        "ARGS": "9600",
+                        "AFTER": ";\n"
+                      }
+                    }
+                  }
+                },
+                "next": {
+                  "block": {
+                    "type": "pf_cpp_raw",
+                    "fields": {
+                      "CODE": "\n\n"
+                    },
+                    "next": {
+                      "block": {
+                        "type": "pf_cpp_function",
+                        "fields": {
+                          "NAME": "loop",
+                          "HEAD": "void loop() {"
+                        },
+                        "inputs": {
+                          "DO": {
+                            "block": {
+                              "type": "pf_cpp_raw",
+                              "fields": {
+                                "CODE": "\n  if (Serial.available()) {\n    String line = Serial.readStringUntil('\\n');\n    Serial.print(\"Uno received \");\n    Serial.println(line);\n  }\n"
+                              }
+                            }
+                          }
+                        },
+                        "next": {
+                          "block": {
+                            "type": "pf_cpp_raw",
+                            "fields": {
+                              "CODE": "\n"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "pinConfiguration": {},
+  "requiredLibraries": [],
+  "metadata": {
+    "createdAt": "2026-12-17T10:28:09.587Z",
+    "updatedAt": "2026-12-17T10:28:09.588Z"
+  },
+  "code": "void setup() {\n  Serial.begin(9600);\n}\n\nvoid loop() {\n  if (Serial.available()) {\n    String line = Serial.readStringUntil('\\n');\n    Serial.print(\"Uno received \");\n    Serial.println(line);\n  }\n}\n",
+  "view": "circuit",
+  "circuit": {
+    "parts": {
+      "uno": {
+        "x": -34,
+        "z": 0
+      },
+      "breadboard": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "resistor": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "led": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "nano": {
+        "x": 40,
+        "z": 0
+      }
+    },
+    "wires": []
+  },
+  "activePart": "uno",
+  "sketches": {
+    "nano": {
+      "code": "void setup() {\n  Serial.begin(115200);\n}\n\nvoid loop() {\n  if (Serial.available()) {\n    String line = Serial.readStringUntil('\\n');\n    Serial.print(\"Nano received \");\n    Serial.println(line);\n  }\n}\n"
+    }
+  }
+}

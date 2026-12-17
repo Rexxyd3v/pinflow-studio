@@ -127,7 +127,7 @@ test('button input and ADC report real nets to the sketch, unsupported calls sto
   const program=espSketch('void setup(){Serial.begin(115200);pinMode(18,INPUT_PULLUP);pinMode(2,OUTPUT);} void loop(){if(!digitalRead(18)){digitalWrite(2,HIGH);}else digitalWrite(2,LOW);Serial.println(analogRead(36));}','espDev');
   const sample=program.tick(0,l,new Set());
   assert.equal(sample.esp.gpio[2],'low');
-  assert.ok(Math.abs(Number(sample.text)-2180)<5,sample.text);
+  assert.equal(Number(sample.text),Math.round(1650*4095/3300));
   assert.equal(program.tick(50,l,new Set(['button'])).esp.gpio[2],'high');
   for(const n of [6,34,39]) assert.throws(()=>espSketch('void setup(){pinMode('+n+',OUTPUT);}void loop(){}','espDev').tick(0,l,new Set()),/input only|reserved/);
   assert.throws(()=>espSketch('void setup(){WiFi.begin();}void loop(){}','espDev'),/Unsupported/);

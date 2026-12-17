@@ -1,0 +1,88 @@
+{
+  "formatVersion": 1,
+  "name": "Live WiFi servo",
+  "board": "esp32",
+  "boardConfiguration": {
+    "fqbn": "esp32:esp32:esp32"
+  },
+  "workspace": {
+    "blocks": {
+      "languageVersion": 0,
+      "blocks": [
+        {
+          "type": "pf_cpp_sketch",
+          "x": 30,
+          "y": 25,
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "pf_cpp_raw",
+                "fields": {
+                  "CODE": "#include <WiFi.h>\n#include <WebServer.h>\n#if !__has_include(\"PinFlowRadio.h\")\n#include <LittleFS.h>\n#endif\n\nWebServer server(80);\nconst int servoPin = 18;\nint angle = 90;\n\nvoid moveServo(int degrees) {\n  angle = degrees;\n  ledcWrite(servoPin, map(angle, 0, 180, 1783, 7864));\n  Serial.print(\"Angle \");\n  Serial.println(angle);\n}\n\nvoid statusReply() {\n  server.send(200, \"application/json\", \"{\\\"angle\\\":\" + String(angle) + \"}\");\n}\n\nvoid setAngle() {\n  String value = server.arg(\"angle\");\n  bool valid = value.length() > 0 && value.length() <= 3;\n  for (unsigned i = 0; i < value.length(); i++) {\n    if (!isDigit(value[i])) valid = false;\n  }\n  if (!valid || value.toInt() > 180) {\n    server.send(400, \"text/plain\", \"Angle must be an integer from 0 to 180\");\n    return;\n  }\n  moveServo(value.toInt());\n  statusReply();\n}\n\nvoid home() {\n#if !__has_include(\"PinFlowRadio.h\")\n  File page = LittleFS.open(\"/index.html\", \"r\");\n  if (page) {\n    server.streamFile(page, \"text/html; charset=utf-8\");\n    page.close();\n    return;\n  }\n#endif\n  server.send(200, \"text/plain\", \"Open data/index.html with Open HTML in PinFlow, or install it on LittleFS for hardware.\");\n}\n\nvoid setup() {\n  Serial.begin(115200);\n  if (!ledcAttach(servoPin, 50, 16)) {\n    Serial.println(\"PWM failed\");\n    return;\n  }\n  moveServo(90);\n#if !__has_include(\"PinFlowRadio.h\")\n  LittleFS.begin(false);\n#endif\n  if (!WiFi.softAP(\"ESP32-Servo\", \"ServoLab18\")) {\n    Serial.println(\"Access point failed\");\n    return;\n  }\n  Serial.println(WiFi.softAPIP());\n  server.on(\"/\", home);\n  server.on(\"/status\", HTTP_GET, statusReply);\n  server.on(\"/servo\", setAngle);\n  server.begin();\n}\n\nvoid loop() {\n  server.handleClient();\n  delay(2);\n}\n"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "pinConfiguration": {},
+  "requiredLibraries": [],
+  "metadata": {
+    "createdAt": "2026-12-17T11:10:13.746Z",
+    "updatedAt": "2026-12-17T11:10:13.747Z"
+  },
+  "code": "#include <WiFi.h>\n#include <WebServer.h>\n#if !__has_include(\"PinFlowRadio.h\")\n#include <LittleFS.h>\n#endif\n\nWebServer server(80);\nconst int servoPin = 18;\nint angle = 90;\n\nvoid moveServo(int degrees) {\n  angle = degrees;\n  ledcWrite(servoPin, map(angle, 0, 180, 1783, 7864));\n  Serial.print(\"Angle \");\n  Serial.println(angle);\n}\n\nvoid statusReply() {\n  server.send(200, \"application/json\", \"{\\\"angle\\\":\" + String(angle) + \"}\");\n}\n\nvoid setAngle() {\n  String value = server.arg(\"angle\");\n  bool valid = value.length() > 0 && value.length() <= 3;\n  for (unsigned i = 0; i < value.length(); i++) {\n    if (!isDigit(value[i])) valid = false;\n  }\n  if (!valid || value.toInt() > 180) {\n    server.send(400, \"text/plain\", \"Angle must be an integer from 0 to 180\");\n    return;\n  }\n  moveServo(value.toInt());\n  statusReply();\n}\n\nvoid home() {\n#if !__has_include(\"PinFlowRadio.h\")\n  File page = LittleFS.open(\"/index.html\", \"r\");\n  if (page) {\n    server.streamFile(page, \"text/html; charset=utf-8\");\n    page.close();\n    return;\n  }\n#endif\n  server.send(200, \"text/plain\", \"Open data/index.html with Open HTML in PinFlow, or install it on LittleFS for hardware.\");\n}\n\nvoid setup() {\n  Serial.begin(115200);\n  if (!ledcAttach(servoPin, 50, 16)) {\n    Serial.println(\"PWM failed\");\n    return;\n  }\n  moveServo(90);\n#if !__has_include(\"PinFlowRadio.h\")\n  LittleFS.begin(false);\n#endif\n  if (!WiFi.softAP(\"ESP32-Servo\", \"ServoLab18\")) {\n    Serial.println(\"Access point failed\");\n    return;\n  }\n  Serial.println(WiFi.softAPIP());\n  server.on(\"/\", home);\n  server.on(\"/status\", HTTP_GET, statusReply);\n  server.on(\"/servo\", setAngle);\n  server.begin();\n}\n\nvoid loop() {\n  server.handleClient();\n  delay(2);\n}\n",
+  "view": "circuit",
+  "circuit": {
+    "parts": {
+      "uno": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "breadboard": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "resistor": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "led": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "espDev": {
+        "x": -28,
+        "z": 0
+      },
+      "servo": {
+        "x": 25,
+        "z": 0
+      }
+    },
+    "wires": [
+      {
+        "a": "ESP VIN",
+        "b": "SERVO VCC",
+        "color": "#e43738"
+      },
+      {
+        "a": "ESP GND1",
+        "b": "SERVO GND",
+        "color": "#303239"
+      },
+      {
+        "a": "ESP D18",
+        "b": "SERVO SIG",
+        "color": "#f97416"
+      }
+    ]
+  },
+  "activePart": "espDev"
+}

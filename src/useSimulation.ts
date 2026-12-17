@@ -1,144 +1,349 @@
-import {boards,isAvr} from './boards.ts';
-import {espSketch,type EspDrive} from './espSketch.ts';
-import {kindOf,type Layout} from './bench.ts';
-import {useCallback, useEffect, useRef, useState } from 'react';
-import { desktop, message } from './desktop.ts';
-import type { BoardId } from './boards.ts';
+import {RadioNetwork} from './radio.ts';
+import {SpiHub,spiBus,spiCommand,spiEvent,type SpiEvent} from './spi.ts';
+import {WireHub,wireCommand,wireEvent,type WireEvent} from './i2c.ts';
+import {useEffect,useRef,useState} from 'react';
+import {isAvr,type BoardId} from './boards.ts';
+import {baudMatches} from './hybrid.ts';
+import {boardFor,tabLabel} from './sketchTabs.ts';
+import {type Layout} from './bench.ts';
+import {espFirmware,type BenchFeedback} from './espFirmware.ts';
+import {desktop,message,native} from './desktop.ts';
+import {solveDC} from './dc.ts';
+import {boardFrame,type Sample} from './simulationFrame.ts';
+export type {Sample} from './simulationFrame.ts';
+export type Simulation=ReturnType<typeof useSimulation>;
 
-import {emptyDigitalWiring,type DigitalWiring} from './digital.ts';
-import type {LcdBus,LcdFrames} from './lcd.ts';
+type Session={
+  key:string;board:BoardId;source:string;id:number;mounted:boolean;
+  worker?:Worker;cpu?:ReturnType<typeof espFirmware>;
+  state:Sample;history:Sample[];log:string;phase:string;
+  address?:number;wireInput?:string;lastInputs?:string;busy?:boolean;boot?:number;started?:number;
+};
+type Packet=Sample & {text:string;bytes?:Uint8Array};
+let sequence=0;
 
-export type Sample = { baud?:number; pullups?:number; tx?:boolean;rx?:boolean;esp?:EspDrive;levels?:number[];loader?:boolean;ms: number; outputs: number; driven:number;servoPulseUs?:Record<number,number>;pwm?:Record<number,number>;tones?:Record<number,{hz:number;duty:number}>;lcd?:LcdFrames;listening?:boolean;queued?:number };
-export type Simulation = ReturnType<typeof useSimulation>;
-
-export function useSimulation(board: BoardId, code: string, layout:Layout, firmware: () => Promise<string | null | undefined>) {
-  const [samples, setSamples] = useState<Sample[]>([]);
-  const [serialOutput,setSerialOutput]=useState('');
+export function useSimulation(part:string,sources:Record<string,string>,layout:Layout,
+  firmware:()=>Promise<string|null|undefined>,log:(line:string)=>void,projectEpoch:number,
+  invalidateBuild:()=>void) {
+  const sessions=useRef(new Map<string,Session>()).current;
+  const [air]=useState(()=>new RadioNetwork());
+  const [wireHub]=useState(()=>new WireHub((key,wire)=>{
+    const s=sessions.get(key);
+    if(s?.worker)s.worker.postMessage({wire});
+    else if(s?.cpu)s.wireInput=(s.wireInput??'')+wireCommand(wire);
+  }));
+  const [spiHub]=useState(()=>new SpiHub((key,spi)=>{
+    const s=sessions.get(key);
+    if(s?.worker)s.worker.postMessage({spi});
+    else if(s?.cpu)s.wireInput=(s.wireInput??'')+spiCommand(spi);
+  }));
+  const [spiStatus,setSpiStatus]=useState('');
+  const busRef=useRef(spiBus());
+  function spiMessage(s:Session,event:SpiEvent){
+    const status=spiHub.receive(s.key,event,busRef.current);
+    if(status)setSpiStatus(tabLabel(s.key)+' · '+status);
+  }
+  const [wireStatus,setWireStatus]=useState('');
+  function wireMessage(s:Session,msg:WireEvent){
+    if('address' in msg)s.address=msg.address;
+    else wireHub.receive(s.key,msg);
+  }
+  const cache=useRef(new Map<string,{code:string;hex:string}>()).current;
+  const authorized=useRef(new Map<string,string>()).current;
+  const compiler=useRef(Promise.resolve());
+  const standby=useRef<number|undefined>(undefined);
+  const [preparing,setPreparing]=useState('');
+  const [error,setError]=useState('');
+  const [link,setLink]=useState('');
+  const [monitor,setMonitor]=useState('');
+  const sinks=useRef(new Map<string,(bytes:Uint8Array)=>void>()).current;
+  const buttons=useRef<ReadonlySet<string>>(new Set());
+  const feedback=useRef<BenchFeedback|undefined>(undefined);
   const circuit=useRef(layout);
   circuit.current=layout;
-  const kind={uno:'uno',nano:'nano',esp32:'espDev',nodemcu:'nodeMcu',esp8266:'nodeWifi'}[board];
-  const activeKey=Object.keys(layout.parts).find(k=>kindOf(k)===kind && !layout.parts[k].hidden);
-  const espKey=isAvr(board)?undefined:activeKey;
-  const avrKey=isAvr(board)?activeKey:undefined;
-  const buttons=useRef<ReadonlySet<string>>(new Set());
-  const espProgram=useRef<ReturnType<typeof espSketch>|undefined>(undefined);
-  const espTimer=useRef<number|undefined>(undefined);
-  function clearEsp() {
-    window.clearInterval(espTimer.current);
-    espProgram.current=undefined;
-  }
-  const serialSink=useRef<((bytes:Uint8Array)=>void)|null>(null);
-  const [webOwnsPort,setWebOwnsPort]=useState(false);
-  function sendSerial(command:string) {
-    if(serialSink.current)return;
-    espProgram.current?.send(command);
-    if(worker.current && samples.at(-1)?.listening) worker.current.postMessage({command});
-  }
-  const [starting, setStarting] = useState(false);
-  const [error, setError] = useState('');
-  const worker = useRef<Worker | null>(null);
-  const bus=useRef<LcdBus>({});
-  const setBus=useCallback((next:LcdBus)=>{
-    if(JSON.stringify(bus.current)===JSON.stringify(next)) return;
-    bus.current=next;
-    worker.current?.postMessage({bus:next});
-  },[]);
-  const wiring=useRef(emptyDigitalWiring);
-  const setWiring=useCallback((next:DigitalWiring)=>{
-    if(JSON.stringify(wiring.current)===JSON.stringify(next)) return;
-    wiring.current=next;
-    worker.current?.postMessage({wiring:next});
-  },[]);
-  const request = useRef(0);
-  const running = samples.length > 0;
+  const [,refresh]=useState(0);
+  const redraw=()=>refresh(n=>n+1);
+  const mounted=(key:string)=>!!layout.parts[key]&&!layout.parts[key].hidden;
+  const alive=(s:Session)=>sessions.get(s.key)===s;
+  const list=[...sessions.values()];
+  const ready=list.filter(s=>s.started!==undefined);
+  const current=sessions.get(monitor)??sessions.get(part)??ready[0]??list[0];
+  const focus=current?.key??part;
+  const focusRef=useRef(focus);
+  focusRef.current=focus;
+  const source=sources[part];
+  const selected=boardFor(part)!;
+  const qemu=!isAvr(selected);
+  const running=ready.length>0,starting=list.some(s=>!s.started);
+  const unavailable=!desktop?'Open the Windows app to simulate.':!source?.trim()?'Enter a sketch first.':
+    !mounted(part)&&(selected!=='uno'||Object.keys(layout.parts).some(k=>boardFor(k)&&mounted(k)))?'Place '+tabLabel(part)+' in Circuit.':'';
 
-  function stop() {
-    serialSink.current=null;setWebOwnsPort(false);
-    clearEsp();
-    request.current++;
-    worker.current?.terminate();
-    worker.current = null;
-    setSamples([]);
-    setStarting(false);
-    setError('');
+  function release(s:Session){
+    if(!alive(s))return;
+    air.remove(s.key);sessions.delete(s.key);sinks.delete(s.key);
+    spiHub.remove(s.key);setSpiStatus('');
+    wireHub.remove(s.key);setWireStatus('');
+    routes.current=routes.current.filter(r=>r.from!==s.key&&r.to!==s.key);
+    s.worker?.terminate();
+    if(focusRef.current===s.key){
+      setMonitor('');
+    }
+    if(s.cpu)return native.espStop(s.id).catch(()=>{});
+  }
+  function stopBoard(key:string){
+    const s=sessions.get(key);
+    if(s)void release(s);
+    setLink('');redraw();
+  }
+  function stop(){
+    const tasks=[...sessions.values()].map(release);
+    setLink('');setError('');redraw();
+    return Promise.all(tasks);
+  }
+  function stopAndPrepare(){
+    const warm=sessions.size===1&&current?.started&&current.cpu?current:undefined;
+    const done=stop();
+    if(!warm)return;
+    const id=standby.current=++sequence;
+    void done.then(async()=>{
+      if(standby.current!==id||sessions.size)return;
+      await native.espBoot(id,warm.board,warm.source,'standby',()=>{});
+      if(standby.current!==id)await native.espStop(id);
+    }).catch(()=>{});
+  }
+  function fail(s:Session,e:unknown){
+    if(!alive(s))return;
+    const detail=tabLabel(s.key)+' · '+message(e);
+    log(detail+'\n');setError(detail);stopBoard(s.key);
+  }
+  function deliver(s:Session,bytes:Uint8Array,usb=false){
+    try{
+      if(s.cpu)s.cpu.writeBytes(bytes);
+      else s.worker?.postMessage(usb?{usb:bytes}:{bytes});
+    }catch(e){setError(message(e));}
+  }
+  const routes=useRef<ReturnType<typeof solveDC>['routes']>([]);
+  function accept(s:Session,{bytes,text,...sample}:Packet){
+    if(!alive(s))return;
+    s.state=sample;
+    if(text)s.log=(s.log+text).slice(-80000);
+    if(bytes?.length){
+      sinks.get(s.key)?.(bytes);
+      for(const route of routes.current){
+        if(route.from!==s.key||route.issue)continue;
+        const other=sessions.get(route.to);
+        if(other?.started&&other.state.listening&&baudMatches(sample.baud,other.state.baud))deliver(other,bytes);
+      }
+    }
+    if(sample.ms<(s.history.at(-1)?.ms??0))s.history=[];
+    s.history.push(sample);
+    while(s.history.length>1&&s.history[1].ms<sample.ms-8500)s.history.shift();
   }
 
-  // A run belongs to exactly one compiled sketch. Editing blocks invalidates it.
-  useEffect(() => {
-    stop();
-    return () => {
-      clearEsp();
-      request.current++;
-      worker.current?.terminate();
+  // All engines see the same electrical snapshot on a tick. Serial bytes
+  // stay ordered per source. Slow QEMU exchanges never block another board.
+  function measure(group:Session[]){
+    const {drives,lcd}=boardFrame(group);
+    const inputs=feedback.current;
+    return solveDC(circuit.current,0,0,inputs?.failed,lcd,buttons.current,inputs?.distances,
+      inputs?.charge,undefined,undefined,undefined,drives);
+  }
+  const tick=useRef(()=>{});
+  tick.current=()=>{
+    const group=[...sessions.values()].filter(s=>s.worker||s.boot!==undefined);
+    if(!group.length)return;
+    if(group.some(s=>s.mounted&&!circuit.current.parts[s.key]))return;
+    const result=measure(group);
+    busRef.current=spiBus(result.spi);spiHub.expire();
+    routes.current=result.routes;
+    const links=result.wireLinks;
+    const addresses=new Map<string,number[]>();
+    for(const r of links){
+      const lcd=Object.values(result.ports.get(r.from)?.bus??{});
+      if((r.address===39&&lcd.includes('ready'))||(r.address===63&&lcd.includes(63)))r.issue='LCD address conflict';
+      if(!r.issue)addresses.set(r.from,[...(addresses.get(r.from)??[]),r.address]);
+    }
+    wireHub.update(links);
+    const targets=group.filter(s=>s.address);
+    setWireStatus(!targets.length?'':targets.map(s=>{
+      const peers=links.filter(r=>r.to===s.key);
+      const info=peers.some(r=>!r.issue)?'connected':peers[0]?.issue??(group.length<sessions.size?'waiting for controller':'check wiring');
+      return tabLabel(s.key)+' · 0x'+s.address!.toString(16).padStart(2,'0')+' · '+info;
+    }).join(' / '));
+    const status=result.routes.map(r=>{
+      const a=sessions.get(r.from)?.state.baud,b=sessions.get(r.to)?.state.baud;
+      return r.issue||(!a||!b?'waiting for Serial.begin':!baudMatches(a,b)?'baud mismatch':'');
+    }).find(Boolean);
+    setLink(group.length<2?'':status?'UART · '+status:result.routes.length?'UART · '+result.routes.length+' active links':'UART · no link');
+    for(const s of group){
+      if(s.worker){
+        const view=result.ports.get(s.key)!;
+        const inputs={wiring:view.digital,bus:view.bus,targets:addresses.get(s.key)??[]};
+        const key=JSON.stringify(inputs);
+        if(key!==s.lastInputs){s.worker.postMessage(inputs);s.lastInputs=key;}
+      }else if(s.cpu&&!s.busy){
+        const cpu=s.cpu;
+        s.busy=true;
+        void (async()=>{
+          try{
+            const {input,levels}=cpu.exchange(result);
+            const outgoing=input+(s.wireInput??'')+air.take(s.key);s.wireInput='';
+            const lines=await native.espExchange(s.id,outgoing);
+            if(!alive(s))return;
+            const {panic,...data}=cpu.receive(lines);
+            for(const line of lines)if(line.startsWith('radio '))air.receive(s.key,line.slice(6));
+            else if(line.startsWith('spi-')){
+              const event=spiEvent(line);
+              if(event)spiMessage(s,event);
+            }else if(line.startsWith('wire-')){
+              const event=wireEvent(line);
+              if(event)wireMessage(s,event);
+            }
+            if(panic)throw new Error('ESP32 firmware panic. Check Serial Monitor.');
+            const now=performance.now();
+            if(!s.started&&lines.includes('ready')){
+              s.started=now;s.phase='';
+              log(tabLabel(s.key)+' ready in '+Math.round(now-s.boot!)+' ms\n');
+            }
+            if(!s.started&&now-s.boot!>90000)throw new Error('ESP32 boot timed out.');
+            accept(s,{...data,levels,ms:s.started?Math.round(now-s.started):0});
+          }catch(e){fail(s,e);}
+          finally{s.busy=false;}
+        })();
+      }
+    }
+    redraw();
+  };
+  useEffect(()=>{
+    const timer=window.setInterval(()=>tick.current(),32);
+    return ()=>{
+      window.clearInterval(timer);
+      for(const s of [...sessions.values()])void release(s);
+      const warm=standby.current;
+      standby.current=undefined;
+      if(warm!==undefined)void native.espStop(warm).catch(()=>{});
+      cache.clear();authorized.clear();routes.current=[];
     };
-  }, [board, code, activeKey]);
-
-  async function start() {
-    if (starting || running || !code) return;
-    if(!isAvr(board)) {
-      if(!espKey) return;
-      setError('');setSerialOutput('');
-      const began=performance.now();
-      try {
-        const program=espSketch(code,espKey);
-        espProgram.current=program;
-        const tick=()=>{
-          try {
-            const {text,bytes,...data}=program.tick(Math.round(performance.now()-began),circuit.current,buttons.current);
-            if(bytes.length)serialSink.current?.(bytes);
-            if(text) setSerialOutput(old=>(old+text).slice(-80000));
-            setSamples(old=>[...old.filter(s=>s.ms>data.ms-8500),data]);
-          } catch(e) {stop();setError(message(e));}
-        };
-        espTimer.current=window.setInterval(tick,25);
-        tick();
-      } catch(e) {stop();setError(message(e));}
-      return;
+  },[projectEpoch]);
+  // Editing or removing one board must not reset its neighbours.
+  useEffect(()=>{
+    for(const s of sessions.values()){
+      if(s.source!==sources[s.key]||mounted(s.key)!==s.mounted)stopBoard(s.key);
     }
-    if(!desktop) return;
-    const token = ++request.current;
-    setStarting(true);
-    setError('');
-    try {
-      const hex = await firmware();
-      if (token !== request.current) return;
-      if (!hex) throw new Error('Check Build output before starting the simulation.');
-      const cpu = new Worker(new URL('./uno.worker.ts', import.meta.url), { type: 'module' });
-      worker.current = cpu;
-      setSerialOutput('');
-      cpu.onmessage = (event:MessageEvent<Sample & {text:string;bytes?:Uint8Array}>) => {
-        if (request.current !== token) return;
-        const {text,bytes,...data}=event.data;
-        if(bytes?.length)serialSink.current?.(bytes);
-        if(text) setSerialOutput(old=>(old+text).slice(-80000));
-        setStarting(false);
-        setSamples(old => {
-          const cutoff = old.findIndex(point => point.ms >= data.ms - 8500);
-          return [...old.slice(Math.max(0, cutoff - 1)), data];
+  },[sources,layout]);
+  useEffect(()=>{
+    if(!desktop||!qemu||!mounted(part)||!source||running||starting||!authorized.has(part)||authorized.get(part)===source)return;
+    let cancelled=false;
+    const timer=setTimeout(()=>{
+      setPreparing('Preparing firmware…');
+      void native.espBoot(++sequence,selected,source,'prepare',()=>{}).then(()=>{
+        if(!cancelled)setPreparing('Firmware ready');
+      }).catch(()=>{if(!cancelled)setPreparing('');});
+    },2000);
+    return ()=>{cancelled=true;clearTimeout(timer);setPreparing('');};
+  },[part,source,projectEpoch,running,starting,qemu,selected]);
+
+  async function launch(s:Session,solo:boolean){
+    const {key,source,board}=s;
+    const report=(line:string)=>{if(alive(s))log(line);};
+    try{
+      if(s.cpu){
+        s.cpu.exchange(measure([...sessions.values()]),true);
+        authorized.set(key,source);
+        await native.espBoot(s.id,board,source,'run',report);
+        if(!alive(s)){await native.espStop(s.id);return;}
+        s.boot=performance.now();s.phase='Booting ESP32…';
+      }else{
+        // Arduino CLI shares its build slot with upload. Queue compilations,
+        // but run each completed firmware in an independent AVR worker.
+        const job=compiler.current.then(async()=>{
+          if(!alive(s))return;
+          const cached=cache.get(key);
+          if(cached?.code===source)return cached.hex;
+          if(solo&&key===part)return firmware();
+          invalidateBuild();
+          return (await native.compile(board,source,report)).unoHex;
         });
-      };
-      cpu.onerror = () => {
-        if (request.current !== token) return;
-        stop();
-        setError('Could not simulate this firmware. Try the Blink example.');
-      };
-      cpu.postMessage({hex,bus:bus.current,wiring:wiring.current});
-    } catch (failure) {
-      if (token !== request.current) return;
-      stop();
-      setError(message(failure));
-    }
+        compiler.current=job.then(()=>{},()=>{});
+        const hex=await job;
+        if(!alive(s))return;
+        if(!hex)throw new Error('Check Build output before running this sketch.');
+        cache.set(key,{code:source,hex});
+        const inputs=measure([...sessions.values()]).ports.get(key)!;
+        const worker=new Worker(new URL('./uno.worker.ts',import.meta.url),{type:'module'});
+        s.worker=worker;
+        worker.onmessage=({data}:MessageEvent<Packet|{wire:WireEvent}|{spi:SpiEvent}>)=>{
+          if(!alive(s))return;
+          if('spi' in data){spiMessage(s,data.spi);return;}
+          if('wire' in data){wireMessage(s,data.wire);return;}
+          s.started??=performance.now();s.phase='';
+          accept(s,data);
+        };
+        worker.onerror=()=>fail(s,new Error('AVR firmware stopped.'));
+        worker.postMessage({hex,bus:inputs.bus,wiring:inputs.digital});
+      }
+    }catch(e){fail(s,e);}
   }
-
-  const unavailable = !activeKey && board!=='uno' ? 'Place '+boards[board].name+' in Circuit first.' : !isAvr(board) ? (!code?'Fix block errors first.':'')
-    : !desktop ? 'Open the Windows app to simulate.' : !code ? 'Fix the block errors first.' : '';
-  return { start, stop,avrKey,activeKey,serialSink,webOwnsPort,setWebOwnsPort,
-    writeBytes:(bytes:Uint8Array)=>{
-      if(!serialSink.current)return;
-      if(espProgram.current)espProgram.current.writeBytes(bytes);
-      else worker.current?.postMessage({bytes});
-    },buttons,setBus,setWiring, starting, running, error, samples, latest: samples.at(-1), unavailable,
-    serialOutput,sendSerial,clearSerial:()=>setSerialOutput('') };
+  function start(keys:string[]=[part]){
+    if(!desktop)return;
+    setError('');
+    if(standby.current!==undefined&&keys.every(k=>isAvr(boardFor(k)!))){
+      void native.espStop(standby.current).catch(()=>{});
+    }
+    standby.current=undefined;
+    const added:Session[]=[];
+    for(const key of keys){
+      const board=boardFor(key);
+      if(!board||sessions.has(key))continue;
+      if((!mounted(key)&&(key!==part||!!unavailable))||!sources[key]?.trim()){
+        setError(tabLabel(key)+' needs a board and a sketch.');continue;
+      }
+      const cpu=isAvr(board)?undefined:espFirmware(key);
+      const state:Sample={ms:0,outputs:0,driven:0,esp:cpu?.receive([]).esp};
+      const s:Session={key,board,source:sources[key],mounted:mounted(key),cpu,id:++sequence,
+        history:[],state,log:'',phase:'Compiling '+tabLabel(key)+'…'};
+      if(cpu)air.add(key,tabLabel(key));
+      sessions.set(key,s);added.push(s);
+    }
+    if(!sessions.has(monitor)&&added.length)setMonitor(keys.includes(part)?part:added[0].key);
+    for(const s of added)void launch(s,sessions.size===1);
+    redraw();
+  }
+  function resetBoard(key:string){stopBoard(key);start([key]);}
+  const frame=boardFrame(ready);
+  const probe=sessions.get(part);
+  const probeState={running:!!probe?.started,qemu,samples:probe?.history??[],latest:probe?.history.at(-1)};
+  return {air,probeState,start,stop,stopBoard,resetBoard,stopAndPrepare,link,wireStatus,spiStatus,preparing,feedback,buttons,
+    phase:list.find(s=>s.phase)?.phase,unavailable,starting,running,error,clearError:()=>setError(''),
+    focus,qemu,
+    portFor:(key:string)=>{
+      const s=sessions.get(key);
+      const ready=s?.started!==undefined&&s.state.listening&&!s.state.loader;
+      return {id:s?.id,baud:ready?s.state.baud:undefined,queued:s?.state.queued??0,
+        mounted:mounted(key),owned:sinks.has(key),listening:!!ready};
+    },
+    claim:(key:string,id:number,receive:(bytes:Uint8Array)=>void)=>{
+      const s=sessions.get(key);
+      if(!s||s.id!==id||!s.state.listening||sinks.has(key))return;
+      sinks.set(key,receive);redraw();
+      return {
+        active:()=>alive(s)&&sinks.get(key)===receive,
+        send:(bytes:Uint8Array)=>{
+          if(alive(s)&&s.state.listening&&sinks.get(key)===receive)deliver(s,bytes,true);
+        },
+        close:()=>{if(sinks.get(key)===receive){sinks.delete(key);redraw();}}
+      };
+    },
+    selectMonitor:(key:string)=>{if(sessions.has(key))setMonitor(key);},
+    keys:list.map(s=>s.key),runningKeys:ready.map(s=>s.key),frame,
+    serialOutput:current?.log??'',outputFor:(key:string)=>sessions.get(key)?.log??'',
+    samples:current?.history??[],latest:current?.history.at(-1),
+    clearSerial:(key=focus)=>{const s=sessions.get(key);if(s)s.log='';redraw();},
+    sendSerial:(command:string,key=focus)=>{
+      const s=sessions.get(key);
+      if(s?.state.listening&&!sinks.has(key))deliver(s,new TextEncoder().encode(command));
+    }
+  };
 }
 
 export function elapsed(ms: number) {

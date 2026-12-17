@@ -19,6 +19,7 @@ export function espRobot(board:keyof typeof profiles){
     const replacement=remap.get(wire.a);
     if(replacement)wire.a=prefix+replacement;
   }
+  const limits=',544,2400';
   const code=String.raw`#include <${board==='esp8266'?'Servo':'ESP32Servo'}.h>
 // Simulation example. Use a separate suitable servo supply on hardware.
 Servo base;
@@ -40,10 +41,10 @@ int action=0;
 
 void setup() {
   Serial.begin(115200);
-  base.attach(${pins[0]});
-  shoulder.attach(${pins[1]});
-  elbow.attach(${pins[2]});
-  claw.attach(${pins[3]});
+  base.attach(${pins[0]}${limits});
+  shoulder.attach(${pins[1]}${limits});
+  elbow.attach(${pins[2]}${limits});
+  claw.attach(${pins[3]}${limits});
   base.write(a);
   shoulder.write(b);
   elbow.write(c);

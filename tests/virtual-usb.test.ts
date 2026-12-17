@@ -22,9 +22,13 @@ function setup(){
     window,top:window,isSecureContext:true,location,crypto:webcrypto,navigator,EventTarget,
     addEventListener(){},Event,ReadableStream,WritableStream,DOMException,Uint8Array,ArrayBuffer
   });
-  const exchange=window.__pinflowUsb;
-  const packet={id:exchange({}).id,origin:location.origin,rate:117647,bytes:[],capacity:4096};
-  return {serial:navigator.serial,exchange,packet};
+  const poll=window.__pinflowUsb;
+  const packet={id:poll({}).id,origin:location.origin,rate:117647,bytes:[],capacity:4096};
+  const exchange=(p:typeof packet&{answer?:string;detach?:boolean})=>{
+    const r=poll({...p,answer:p.answer==='allow'?'uno':p.answer,ports:p.detach?[]:[{token:'uno',rate:p.rate,bytes:p.bytes,capacity:p.capacity}]});
+    return {granted:r.ports.length>0,bytes:r.ports[0]?.bytes};
+  };
+  return {serial:navigator.serial,exchange,packet,poll};
 }
 
 test('Virtual USB requires approval and honors baud, raw bytes, disconnect and bounded writes',async()=>{
@@ -101,3 +105,48 @@ for(const board of ['esp32','nodemcu','esp8266'] as const){
     assert.deepEqual([...program.tick(50,circuit,new Set()).bytes],[0,255,128,10]);
   });
 }
+
+test('one web document can own two independent ports with separate permissions, rates and disconnects',async()=>{
+  const {serial,packet,poll}=setup();
+  const a={token:'a',rate:9600,capacity:4096,bytes:[]};
+  const b={token:'b',rate:115200,capacity:4096,bytes:[]};
+  const first=serial.requestPort();
+  poll({...packet,ports:[a],answer:'a'});
+  const uno=await first;
+  await uno.open({baudRate:9600});
+  const second=serial.requestPort();
+  assert.equal((await serial.getPorts()).length,1);
+  poll({...packet,ports:[a,b],answer:'b'});
+  const esp=await second;
+  assert.equal((await serial.getPorts()).length,2);
+  await assert.rejects(esp.open({baudRate:9600}));
+  await esp.open({baudRate:115200});
+  const aw=uno.writable.getWriter(),bw=esp.writable.getWriter();
+  const ar=uno.readable.getReader(),br=esp.readable.getReader();
+  await aw.write(Uint8Array.of(1,2));
+  await bw.write(Uint8Array.of(8,9));
+  const r=poll({...packet,ports:[{...b,bytes:[99]},{...a,bytes:[44]}]});
+  assert.deepEqual([...r.ports.find((p:any)=>p.token==='b').bytes],[8,9]);
+  assert.deepEqual([...r.ports.find((p:any)=>p.token==='a').bytes],[1,2]);
+  assert.deepEqual([...(await ar.read()).value],[44]);
+  assert.deepEqual([...(await br.read()).value],[99]);
+  poll({...packet,ports:[b]});
+  assert.equal((await ar.read()).done,true);
+  await assert.rejects(aw.write(Uint8Array.of(3)));
+  assert.equal((await serial.getPorts())[0],esp);
+  await bw.write(Uint8Array.of(5));
+  assert.deepEqual([...poll({...packet,ports:[b]}).ports[0].bytes],[5]);
+  await esp.close();
+  assert.equal((await serial.getPorts()).length,0);
+});
+
+test('canceling an extra port request leaves existing grants active',async()=>{
+  const {serial,exchange,packet}=setup();
+  const request=serial.requestPort();
+  exchange({...packet,answer:'allow'});
+  const existing=await request;
+  const extra=serial.requestPort();
+  exchange({...packet,answer:'deny'});
+  await assert.rejects(extra);
+  assert.equal((await serial.getPorts())[0],existing);
+});

@@ -4,6 +4,8 @@ import type {EspReading} from './espCircuit.ts';
 import {bandHex,defaultOhms,ledProfile,resistanceBands} from './componentValues.ts';
 import { rgbLight } from './rgbLight.ts';
 import { flatRouter } from './flatWires.ts';
+import {makeArm} from './armRig.ts';
+import {armKeys,pedestal} from './robotArm.ts';
 import { stepServo } from './servo.ts';
 import { lcdSurface } from './lcdSurface.ts';
 import type { LcdFrames,LcdBus } from './lcd.ts';
@@ -42,7 +44,6 @@ const urls = [
   new URL('../PinFlow-3D/esp32-devkit-v1.glb',import.meta.url),
   new URL('../PinFlow-3D/nodemcu-32s.glb',import.meta.url),
   new URL('../PinFlow-3D/arduino-nano.glb',import.meta.url),
-  new URL('../PinFlow-3D/nodemcu-esp8266-v2.glb',import.meta.url),
 ];
 
 function onMeterButton(group:T.Group,point:T.Vector3) {
@@ -350,7 +351,7 @@ function ledGlow(scene:T.Scene,map:T.CanvasTexture) {
   return {halo,spill,core:new T.Color()};
 }
 
-export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>void,fail:()=>void) {
+export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>void,fail:()=>void,onServoMove?:(key:string,speed:number)=>void) {
   const scene=new T.Scene();
   const camera=new T.OrthographicCamera(-1,1,1,-1,.1,1500);
   const renderer=new T.WebGLRenderer({canvas,antialias:true,alpha:true});
@@ -388,9 +389,10 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
   grid.material.transparent=true;
   grid.material.opacity=.14;
   scene.add(floor,grid);
-  const modules=['capacitor','diode','ldr','battery','batteryPair','batteryTriple','batteryQuad','buck','relay','espDev','nodeMcu','nano','nodeWifi'] as const;
+  const modules=['capacitor','diode','ldr','battery','batteryPair','batteryTriple','batteryQuad','buck','relay','espDev','nodeMcu','nano'] as const;
   const groups:Record<string,T.Group>={...Object.fromEntries(modules.map(k=>[k,new T.Group()])),trimmer:new T.Group(),activeBuzzer:new T.Group(),passiveBuzzer:new T.Group(),button:new T.Group(),sonar:new T.Group(),rgb:new T.Group(),servo:new T.Group(),lcd:new T.Group(),halfboard:new T.Group(),fullboard:new T.Group(),breadboard:new T.Group(),uno:new T.Group(),led:new T.Group(),resistor:new T.Group()};
-  const servos=new Map<string,{horn:T.Object3D;angle:number;target:number}>();
+  const servos=new Map<string,{horn:T.Object3D;angle:number;target:number;speed:number}>();
+  let arm:ReturnType<typeof makeArm>|undefined;
   let lastMotion=0;
   const surfaces=new Map<string,ReturnType<typeof lcdSurface>>();
   const indicatorLights=new Map<string,{mesh:T.Mesh<T.BufferGeometry,T.MeshStandardMaterial>;halo:T.Sprite}[]>();
@@ -426,11 +428,14 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       const ms=Math.min(50,Math.max(0,now-lastMotion));
       lastMotion=now;
       for(const [key,motor] of servos) {
-        if(!groups[key].visible || motor.angle===motor.target) continue;
-        motor.angle=stepServo(motor.angle,motor.target,ms);
+        if(!groups[key].visible || !motor.speed || motor.angle===motor.target) continue;
+        const previous=motor.angle;
+        motor.angle=stepServo(previous,motor.target,ms*motor.speed);
+        if(ms>0&&previous!==motor.angle)onServoMove?.(key,Math.abs(motor.angle-previous)*1000/ms);
         motor.horn.rotation.y=T.MathUtils.degToRad(90-motor.angle);
         if(motor.angle!==motor.target) draw();
       }
+      if(arm?.root.visible && arm.update(armKeys.map(k=>servos.get(k)?.angle??90),current,ms))draw();
       camera.updateMatrixWorld();
       const pitch=2.54*camera.zoom;
       for (const label of Array.from(canvas.parentElement!.querySelectorAll<HTMLElement>('[data-socket]'))) {
@@ -488,15 +493,22 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       }
       for(const p of wire.bends??[]) bounds.expandByPoint(new T.Vector3(p.x,(wire.flat??current.flat)?12:32+i*2.5,p.z));
     });
+    if(current.arm){
+      // Frame the whole half-turn, including the rearward swing when the
+      // shoulder leans back. Keep the camera stationary while servos move.
+      const reach=35+104+86;
+      bounds.expandByPoint(new T.Vector3(pedestal.x-reach,0,pedestal.z-reach));
+      bounds.expandByPoint(new T.Vector3(pedestal.x+61,217,pedestal.z+reach));
+    }
     if(bounds.isEmpty()) bounds.setFromCenterAndSize(new T.Vector3(),new T.Vector3(128,30,78));
     bounds.getCenter(controls.target);
     const upright=Object.keys(current.parts).some(key=>kindOf(key)==='sonar' && !current.parts[key].hidden);
     camera.position.copy(controls.target).add(top?new T.Vector3(0,400,.5):
-      upright?new T.Vector3(-105,186,340):new T.Vector3(-75,330,193));
+      current.arm?new T.Vector3(-112,214,390):upright?new T.Vector3(-105,186,340):new T.Vector3(-75,330,193));
     controls.update();
     camera.updateMatrixWorld();
     const size=bounds.applyMatrix4(camera.matrixWorldInverse).getSize(new T.Vector3());
-    camera.zoom=Math.min(canvas.clientWidth/(size.x+12),canvas.clientHeight/(size.y+12));
+    camera.zoom=Math.min(canvas.clientWidth/(size.x+12),canvas.clientHeight/(size.y+(current.arm?26:12)));
     controls.minZoom=camera.zoom*.45;
     controls.maxZoom=Math.max(32,camera.zoom*4);
     camera.updateProjectionMatrix();
@@ -556,6 +568,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     for(const group of Object.values(groups)) group.visible=false;
     for(const [key,p] of Object.entries(next.parts)) {
       const part=kindOf(key);
+      if(part==='nodeWifi')continue;
       if(!groups[key]) {
         groups[key]=groups[part].clone(true);
         // A duplicated converter owns a separate live texture.
@@ -566,6 +579,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       prints.get(key)?.(p);
       if(part==='resistor') resistorPaint.get(key)?.(p.resistance??defaultOhms);
       group.visible=!p.hidden;
+      if(part==='servo'&&!armKeys.includes(key)) group.children[0].children.forEach(n=>n.visible=true);
       const flip=(part==='lcd'||isCarrier(part)) && p.flipped;
       group.position.set(p.x,isCarrier(part)?espHeight(p,wired.has(key),part==='nano'):flip?lcdFlipHeight:0,p.z);
       group.rotation.set(0,-(p.turn??0)*Math.PI/2,flip?Math.PI:0,'YXZ');
@@ -592,6 +606,21 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       if(part==='led'||part==='resistor') {
         group.children.forEach((node,i)=>node.visible=i===0||!p.holes);
         group.children[0].position.y=part==='led'?(p.holes?13:12):(p.holes?11:10);
+      }
+    }
+    if(next.arm&&!arm){
+      arm=makeArm(groups.servo.children[0]);
+      arm.root.position.set(pedestal.x,0,pedestal.z);
+      scene.add(arm.root);
+    }
+    if(arm){
+      arm.root.visible=!!next.arm;
+      for(const key of armKeys){
+        const group=groups[key];
+        if(!group)continue;
+        for(const child of group.children[0].children){
+          child.visible=!next.arm||child.name.startsWith('Female');
+        }
       }
     }
     while(lines.length>wires.length) {
@@ -645,6 +674,19 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       const line=lines[i];
       line.material.color.set(wire.color);
       line.geometry.dispose();
+      if(flat && next.arm && !wire.bends?.length && /^SERVO[234]? /.test(wire.b) && !preview){
+        // Four parallel signal lanes and short paired jumpers to the supply strip.
+        const signal=wire.b.endsWith(' SIG');
+        const lane=finish.z-7-2.7*armKeys.indexOf(byId.get(wire.b)!.part);
+        const h=Math.max(start.y,finish.y)+3;
+        const via=signal?[new T.Vector3(start.x,h,lane+3),new T.Vector3(start.x+3,h,lane),
+          new T.Vector3(finish.x-3,h,lane),new T.Vector3(finish.x,h,lane+3)]:
+          [new T.Vector3(start.x,start.y+4,start.z-4),new T.Vector3(finish.x,finish.y+3,finish.z+5)];
+        const path=new T.CatmullRomCurve3([start,...via,finish]);
+        line.geometry=new T.TubeGeometry(path,48,.735,9,false);
+        line.geometry.userData.knots=[];
+        return;
+      }
       if(flat && route) {
         const {points,knots}=route(wire,start,wire.b?finish:b);
         points.unshift(...left.elbow);
@@ -777,7 +819,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       if(kindOf(key)==='servo') {
         const horn=group.getObjectByName('ServoHorn')!;
         horn.rotation.y=0;
-        servos.set(key,{horn,angle:90,target:90});
+        servos.set(key,{horn,angle:90,target:90,speed:1});
       }
       if(kindOf(key)==='lcd') surfaces.set(key,lcdSurface(group));
       if(kindOf(key)==='resistor') resistorPaint.set(key,resistorStripes(group.children[0]));
@@ -957,7 +999,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
   function pick(e:PointerEvent) {
     pointer(e);
     const body=ray.intersectObjects(Object.values(groups).filter(g=>g.visible),true)
-      .find(hit=>hit.object.visible);
+      .find(hit=>hit.object.visible && hit.object.parent?.visible);
     const part=body && Object.keys(groups).find(key=>groups[key].getObjectById(body.object.id));
     // Prefer the plunger when a raised wire crosses it in the camera projection.
     if(part && isCarrier(kindOf(part)) && !current.parts[part].flipped) {
@@ -1031,14 +1073,16 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
         cap.position.y=pressed.has(key)?(key.includes(':')?-.00043:-.00068):0;
       draw();
     },
-    espLamps(readings:EspReading[],powered:boolean,avrKey?:string,tx=false,rx=false) {
+    espLamps(readings:EspReading[],powered:boolean,avrKey?:string,tx=false,rx=false,drives?:import('./boardSignals.ts').BoardDrive[]) {
       for(const r of readings) groups[r.key]?.traverse(node=>{
         if(!(node instanceof T.Mesh)) return;
         const m=node.material;
         if(m.name==='Power lamp') {m.emissive.setHex(r.kind==='nano'?0x53ff36:0xff1604);m.emissiveIntensity=powered&&r.power?2.5:0;}
         if(m.name==='TX lamp'||m.name==='RX lamp') {
           m.emissive.setHex(0xff9615);
-          m.emissiveIntensity=powered && r.enabled && r.key===avrKey && (m.name==='TX lamp'?tx:rx)?3:0;
+          const board=drives?.find(b=>b.key===r.key);
+          const flash=board?(m.name==='TX lamp'?board.tx:board.rx):r.key===avrKey&&(m.name==='TX lamp'?tx:rx);
+          m.emissiveIntensity=powered && r.enabled && flash?3:0;
         }
         if(m.name==='D0 lamp') {m.emissive.setHex(0x1672ff);m.emissiveIntensity=powered&&r.aux?3:0;}
         if(m.name==='D13 lamp') {m.emissive.setHex(0xff9412);m.emissiveIntensity=powered&&r.aux?3:0;}
@@ -1089,14 +1133,17 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       }
       draw();
     },
+    resetBoxes(){arm?.reset();draw();},
     servoAngle(key:string) {
       return Math.round(servos.get(key)?.angle??90);
     },
-    driveServos(targets:Map<string,number>) {
+    driveServos(targets:Map<string,number>,speeds?:Map<string,number>) {
       for(const [key,motor] of servos) {
         // Hold the last shaft position if power or the signal disappears.
         const target=targets.get(key)??motor.angle;
-        if(target===motor.target) continue;
+        const speed=speeds?.get(key)??1;
+        if(target===motor.target&&speed===motor.speed) continue;
+        motor.speed=speed;
         motor.target=target;
         draw();
       }
@@ -1106,7 +1153,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
         if(paint(enabled && !!bus[key],frames[key])) draw();
       }
     },
-    illuminate(board:boolean,external:Map<string,number>,failed:Set<string>) {
+    illuminate(board:boolean,external:Map<string,number>,failed:Set<string>,litBoards?:Set<string>) {
       for(const [key,{halo,spill,core}] of glows) {
         if(rgbMaterials.has(key)) continue;
         const power=failed.has(key)?0:external.get(key)??0;
@@ -1123,7 +1170,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
           lamp.material.color.setHex(failed.has(lamp.key)?0x251e20:profile.tint);
           lamp.material.emissive.setHex(profile.light);
         }
-        const level=lamp.board?Number(board):failed.has(lamp.key)?0:external.get(lamp.key)??0;
+        const level=lamp.board?Number(litBoards?litBoards.has(lamp.key):board):failed.has(lamp.key)?0:external.get(lamp.key)??0;
         lamp.material.emissiveIntensity=lamp.power*level;
       }
       draw();

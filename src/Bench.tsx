@@ -1,19 +1,23 @@
-import {withDrive,type EspDrive} from './espSketch.ts';
+import {channelName,channelStride,signals,type BoardDrive} from './boardSignals.ts';
+import {armKeys,jointNames} from './robotArm.ts';
+import {boardFor} from './sketchTabs.ts';
+import {withDrive,type EspDrive} from './espDrive.ts';
 import {isCarrier,headerBoards} from './espPins';
 import {EspMonitor} from './EspMonitor';
 import { useMemo, useEffect, useRef, useState } from 'react';
-import { ArrowUp, BookOpen, Box, ChevronDown, Maximize, Minus, Plus, RotateCw, Trash2, Undo2, X } from 'lucide-react';
+import { CodeXml, ArrowUp, BookOpen, Box, ChevronDown, Maximize, Minus, Plus, RotateCw, Trash2, Undo2, X } from 'lucide-react';
 import { PowerMonitor } from './PowerMonitor';
 import { stepSeconds, type Charge } from './powerParts';
 import { boundsOf,isHolder,isBuzzer,colors, setWireHeight, nudgePart, rotatePart, place, snapMount, removePart, available, net, byId, parts, initial, powerExample, kindOf, nextId, getSockets, isBoard, isMountable, rgbChannels, type Layout, type Part, type Point } from './bench';
-import {sonarRange,type DigitalWiring} from './digital.ts';
-import type {LcdBus,LcdFrames} from './lcd.ts';
+import {sonarRange} from './digital.ts';
+import type {LcdFrames} from './lcd.ts';
 import { solveDC } from './dc';
 import { servoTarget } from './servo.ts';
 import { defaultOhms,ledLimits,ledProfile } from './componentValues.ts';
 import { LedColorField,ResistorValueField,WireColors } from './PartSettings.tsx';
 import { buzzerStates,type Tones } from './buzzer';
 import { useBuzzerAudio } from './useBuzzerAudio';
+import {useServoAudio} from './useServoAudio';
 import { createBench } from './benchScene';
 import './bench.css';
 import { LibrarySearch } from './Library';
@@ -21,7 +25,6 @@ import { LibrarySearch } from './Library';
 const catalog = [
   ['uno','Arduino Uno',new URL('../PinFlow-3D/arduino-uno-r3-dip.png',import.meta.url).href],
   ['nano',headerBoards.nano.name,new URL('../PinFlow-3D/arduino-nano.png',import.meta.url).href],
-  ['nodeWifi',headerBoards.nodeWifi.name,new URL('../PinFlow-3D/nodemcu-esp8266-v2.png',import.meta.url).href],
   ['espDev',headerBoards.espDev.name,new URL('../PinFlow-3D/esp32-devkit-v1.png',import.meta.url).href],
   ['nodeMcu',headerBoards.nodeMcu.name,new URL('../PinFlow-3D/nodemcu-32s.png',import.meta.url).href],
   ['breadboard','Mini · 170','/breadboard.svg'],
@@ -56,18 +59,20 @@ type Drag = {x:number;y:number;id:number} & (
   {index:number; height:number; slot:number; replace:boolean; result?:Layout}
 );
 
-export default function Bench({layout,setLayout,avrKey,pullups,tx,rx,esp,buttons,tones,pwm,setWiring,servoPulseUs,frames,setBus,loadExample,outputs,driven,running,dc,power,reportDigital,reportIssue,library,inspector}:{
+export default function Bench({openSketch,feedback,layout,setLayout,avrKey,pullups,tx,rx,esp,buttons,tones,pwm,drives,servoPulseUs,frames,loadExample,outputs,driven,running,dc,power,reportDigital,reportIssue,library,inspector}:{
+  openSketch:(key:string)=>void;
+  feedback:{current:import('./espFirmware.ts').BenchFeedback|undefined};
   layout:Layout;avrKey?:string;tx?:boolean;rx?:boolean;pullups?:number;esp?:EspDrive;buttons:{current:ReadonlySet<string>};setLayout:(next:Layout)=>void;
   tones?:Tones;
-  pwm?:Record<number,number>;setWiring:(wiring:DigitalWiring)=>void;
-  servoPulseUs?:Record<number,number>;frames?:LcdFrames;setBus:(bus:LcdBus)=>void;loadExample:(example:'lcd'|'espDev'|'nodeMcu'|'espLcd'|'nodeLcd'|'nano'|'nodeWifi'|'nanoLcd'|'wifiLcd')=>boolean;
+  pwm?:Record<number,number>;drives?:BoardDrive[];
+  servoPulseUs?:Record<number,number>;frames?:LcdFrames;loadExample:(example:'arm'|'lcd'|'espDev'|'nodeMcu'|'espLcd'|'nodeLcd'|'nano'|'nanoLcd')=>boolean;
   outputs:number;running:boolean;library:boolean;inspector:boolean;driven:number;dc:boolean;power:()=>void;reportDigital:(used:boolean)=>void;reportIssue:(message:string)=>void;
 }) {
   const [query,search]=useState('');
   const [adding,add]=useState<Item>();
   const [ghost,setGhost]=useState<Point>();
   const keywords:Partial<Record<Item,string>>={
-    nano:'arduino nano atmega328p classic mini usb',nodeWifi:'esp8266 nodemcu v2 node mcu esp-12e amica wifi',
+    nano:'arduino nano atmega328p classic mini usb',
     espDev:'esp-32 doit esp32 devkit v1 30 pin',nodeMcu:'node mcu esp32 wroom esp32s 38 pin',
     diode:'schottky rectifier 1n5820 1n5821 1n5817 1n5818 1n5819 1n4001 1n4004 1n4007 silicon',capacitor:'electrolytic 160v polarized 1uf',ldr:'photoresistor light sensor',
     buck:'step down voltage regulator dc dc converter',relay:'songle switch srd spdt hong wei jqc3f 12v'
@@ -153,58 +158,86 @@ export default function Bench({layout,setLayout,avrKey,pullups,tx,rx,esp,buttons
   useEffect(()=>{
     reportDigital(Object.keys(layout.parts).some(k=>['nano','lcd','servo','sonar','button','trimmer'].includes(kindOf(k))&&!layout.parts[k].hidden) || layout.wires.some(w=>[w.a,w.b].some(id=>/^(U\d+ )?(?:D\d+|A[0-5])$/.test(id))));
   },[layout,reportDigital]);
-  const [charge,setCharge]=useState<Charge>({});
+  const [storedCharge,setCharge]=useState<Charge>({});
+  // Start relays on NC. Advance contacts only after one accepted solver step.
+  const charge=useMemo(()=>{
+    const state={...storedCharge};
+    for(const [id,p] of Object.entries(layout.parts))
+      if(!p.hidden&&kindOf(id)==='relay')state[id+':contact']??=0;
+    return state;
+  },[layout,storedCharge]);
   useEffect(()=>{
     buttons.current=pressed;
     return ()=>{buttons.current=new Set();};
   },[buttons,pressed]);
   const avr=useMemo(()=>avrKey?{key:avrKey,firmware:running&&!dc,pullups}:undefined,[avrKey,running,dc,pullups]);
-  const result=useMemo(()=>solveDC(withDrive(layout,esp),test&&!running?0x3fff:outputs,test&&!running?0x3fff:driven,failed,frames,pressed,distances,charge,undefined,esp,avr),
-    [layout,esp,avr,test,running,outputs,driven,failed,frames,pressed,distances,charge]);
+  const result=useMemo(()=>solveDC(withDrive(layout,esp),test&&!running?0x3fff:outputs,test&&!running?0x3fff:driven,failed,frames,pressed,distances,charge,undefined,esp,avr,drives),
+    [layout,esp,avr,drives,test,running,outputs,driven,failed,frames,pressed,distances,charge]);
   // Mounted boards expose their GPIO names at the free holes of each strip.
   const stripNames=useMemo(()=>{
     const names=new Map<string,string>();
     for(const r of result.esp) for(const pin of r.contacts) if(pin.hole) names.set(net(pin.hole),pin.id);
     return names;
   },[result.esp]);
-  const nextCharge=useRef<Charge>({});
-  const capacitors=Object.keys(result.charges).length>0;
-  useEffect(()=>{nextCharge.current=result.charges},[result.charges]);
   useEffect(()=>{
-    if(!powered || !capacitors) {
+    feedback.current={distances,charge,failed};
+    return ()=>{feedback.current=undefined;};
+  },[distances,charge,failed,feedback]);
+  const nextCharge=useRef<Charge>({});
+  const dynamic=Object.keys(result.charges).length>0||result.servos.length>0||result.devices.some(r=>r.kind==='relay');
+  const motion=useRef(new Map<string,number>());
+
+  useEffect(()=>{
+    if(!powered || !dynamic) {
       setCharge(old=>Object.keys(old).length?{}:old);
       return;
     }
     const timer=setInterval(()=>setCharge(old=>{
-      const next=nextCharge.current;
+      const next={...nextCharge.current};
+      for(const [id,target] of motion.current)next[id+':moving']=Number(scene.current?.servoAngle(id)!==target);
       if(Object.keys(old).length===Object.keys(next).length &&
-        Object.keys(next).every(k=>Math.abs(old[k]-next[k])<1e-6)) return old;
+        Object.keys(next).every(k=>Math.abs(old[k]-next[k])<(k.endsWith(':mah')?1e-10:1e-6))) return old;
       return next;
     }),stepSeconds*1000);
     return ()=>clearInterval(timer);
-  },[powered,capacitors]);
-  const buzzers=useMemo(()=>buzzerStates(result,running,dc?{}:tones??{},(pin,high)=>
-    solveDC(esp?withDrive(layout,{...esp,gpio:{...esp.gpio,[pin]:high?'high':'low'}}):layout,high?outputs|(1<<pin):outputs&~(1<<pin),driven,failed,frames,pressed,distances,charge,undefined,esp,avr)),
+  },[powered,dynamic]);
+  const buzzers=useMemo(()=>buzzerStates(result,running,dc?{}:tones??{},(pin,high)=>{
+    if(drives){
+      const n=pin%channelStride;
+      const next=drives.map((b,i):BoardDrive=>i!==Math.floor(pin/channelStride)?b:b.esp
+        ?{...b,esp:{...b.esp,gpio:{...b.esp.gpio,[n]:high?'high':'low'}}}
+        :{...b,outputs:high?b.outputs|(1<<n):b.outputs&~(1<<n)});
+      return solveDC(layout,outputs,driven,failed,frames,pressed,distances,charge,undefined,esp,avr,next);
+    }
+    const fromEsp=esp && pin<64;
+    const mask=1<<(pin%64);
+    const state=fromEsp?withDrive(layout,{...esp,gpio:{...esp.gpio,[pin]:high?'high':'low'}}):withDrive(layout,esp);
+    return solveDC(state,fromEsp?outputs:high?outputs|mask:outputs&~mask,driven,failed,frames,pressed,distances,charge,undefined,esp,avr);
+  }),
     [result,running,dc,tones,esp,avr,layout,outputs,driven,failed,frames,pressed,distances,charge]);
   const sound=useBuzzerAudio(buzzers);
-  useEffect(()=>setWiring(result.digital),[setWiring,result.digital]);
+
   const rgbParts=Object.keys(layout.parts).filter(key=>kindOf(key)==='rgb'&&!layout.parts[key].hidden);
   const buttonParts=Object.keys(layout.parts).filter(key=>kindOf(key)==='button'&&!layout.parts[key].hidden);
   const lampReadings=useMemo(()=>{
     const readings=result.readings;
     const pwmPins=Object.keys(pwm??{});
     if(!pwmPins.length || !readings.length) return readings;
-    const highMask=pwmPins.reduce((mask,pin)=>mask|(1<<Number(pin)),outputs);
-    const peak=esp?result:solveDC(layout,highMask,driven,failed,frames,pressed,distances,charge,undefined,esp,avr);
+    const highMask=pwmPins.reduce((mask,pin)=>esp&&Number(pin)<64?mask:mask|(1<<(Number(pin)%64)),outputs);
+    const peakDrives=drives?.map((b,i)=>b.esp?b:{...b,outputs:pwmPins.reduce((mask,id)=>
+      Math.floor(Number(id)/channelStride)===i?mask|(1<<(Number(id)%channelStride)):mask,b.outputs)});
+    const contacts=drives?.flatMap((b,i)=>signals(b,i).contacts);
+    const peak=peakDrives?solveDC(layout,outputs,driven,failed,frames,pressed,distances,charge,undefined,esp,avr,peakDrives):esp&&!avr?result:solveDC(withDrive(layout,esp),highMask,driven,failed,frames,pressed,distances,charge,undefined,esp,avr);
     if(peak.fault) return readings;
     return peak.readings.map((reading,i)=>{
       const pin=/^(?:NANO\d* )?D(\d+)$/.exec(reading.source??'');
       const gpio=esp?result.esp.find(r=>r.key===esp.key)?.contacts.find(c=>c.id===reading.source)?.gpio:undefined;
-      const duty=gpio!==undefined?pwm?.[gpio]:pin?pwm?.[Number(pin[1])]:undefined;
+      const channel=contacts?.find(c=>c.id===reading.source)?.channel;
+      const duty=channel!==undefined?pwm?.[channel]:drives?undefined:gpio!==undefined?pwm?.[gpio]:pin?pwm?.[(esp?64:0)+Number(pin[1])]:undefined;
       return duty===undefined?readings[i]:{...reading,ma:reading.ma*duty};
     });
   },[result,layout,outputs,driven,failed,frames,pressed,distances,charge,pwm,avr,esp]);
-  useEffect(()=>setBus(result.bus),[setBus,result.bus]);
+
   const rgbReadings=useMemo(()=>lampReadings.filter(reading=>reading.channel),[lampReadings]);
   const lights=useMemo(()=>lampReadings.filter(reading=>!reading.channel),[lampReadings]);
   const wasPowered=useRef(false);
@@ -218,20 +251,29 @@ export default function Bench({layout,setLayout,avrKey,pullups,tx,rx,esp,buttons
     const commands=new Map<string,number>();
     if(!running || dc || !servoPulseUs) return commands;
     for(const servo of result.servos) {
-      const width=servo.pin===undefined?undefined:servoPulseUs[servo.pin];
-      if(width!==undefined) commands.set(servo.key,servoTarget(width));
+      if(servo.pin===undefined)continue;
+      const width=servoPulseUs[servo.pin];
+      if(width!==undefined) commands.set(servo.key,servoTarget(width,esp?.servoRanges?.[servo.pin]));
     }
     return commands;
-  },[result.servos,servoPulseUs,running,dc]);
+  },[result.servos,servoPulseUs,running,dc,esp]);
   useEffect(()=>{
     const targets=powered?servoCommands:new Map(result.servos.map(({key})=>[key,previewAngles[key]??90]));
-    scene.current?.driveServos(targets);
-  },[result.servos,servoCommands,previewAngles,powered,status]);
+    scene.current?.driveServos(targets,powered?new Map(result.servos.map(s=>[s.key,s.speed])):undefined);
+    motion.current=servoCommands;
+    const state={...result.charges};
+    for(const s of result.servos){
+      state[s.key+':signal']=Number(servoCommands.has(s.key));
+      state[s.key+':supply']=s.volts;
+    }
+    nextCharge.current=state;
+  },[result,servoCommands,previewAngles,powered,status]);
+  const servoSound=useServoAudio(result.servos.length>0,running&&!dc&&!result.fault);
   const unusedServoPins=running && !dc && servoPulseUs
-    ? Object.keys(servoPulseUs).filter(pin=>!result.servos.some(servo=>servo.pin===Number(pin))).map(pin=>'D'+pin)
+    ? Object.keys(servoPulseUs).filter(pin=>!result.servos.some(servo=>servo.pin===Number(pin))).map(pin=>channelName(Number(pin),drives))
     : [];
   const espIssue=powered?result.esp.find(r=>r.issue)?.issue:'';
-  useEffect(()=>scene.current?.espLamps(result.esp,powered,avrKey,tx,rx),[result.esp,powered,avrKey,tx,rx,status]);
+  useEffect(()=>scene.current?.espLamps(result.esp,powered,avrKey,tx,rx,drives),[result.esp,powered,avrKey,tx,rx,status]);
   const fault=powered?result.fault:'';
   useEffect(()=>{
     reportIssue(fault || espIssue || (failed.size?'LED burned out':''));
@@ -254,13 +296,15 @@ export default function Bench({layout,setLayout,avrKey,pullups,tx,rx,esp,buttons
   useEffect(()=>{
     const fail=()=>setStatus('3D unavailable. Check WebGL and reload the app.');
     try {
-      scene.current=createBench(canvas.current!,layout,()=>setStatus(''),fail);
+      scene.current=createBench(canvas.current!,layout,()=>setStatus(''),fail,(key,speed)=>{
+        if(motion.current.has(key))servoSound.move(key,speed);
+      });
       scene.current.controls.addEventListener('change',()=>highlight(''));
     }
     catch { fail(); }
     return ()=>scene.current?.dispose();
   },[]);
-  useEffect(()=>{ scene.current?.illuminate(!!boardLit,lit,failed); },[boardLit,lit,failed,status,layout]);
+  useEffect(()=>{ scene.current?.illuminate(!!boardLit,lit,failed,drives&&!fault?new Set(drives.filter(d=>d.outputs&8192).map(d=>d.key)):undefined); },[boardLit,lit,failed,status,layout,drives,fault]);
   useEffect(()=>{
     const levels=new Map<string,number[]>();
     if(powered && !fault) for(const reading of rgbReadings) {
@@ -740,7 +784,15 @@ export default function Bench({layout,setLayout,avrKey,pullups,tx,rx,esp,buttons
         {selectedLED && <strong>{powered?selectedLED.volts.toFixed(2)+' V · '+selectedLED.ma.toFixed(1)+' mA':'Vf '+(ledProfile(selectedProperties.ledColor).knee+ledLimits.dynamicOhms*.02).toFixed(2)+' V at 20 mA'}</strong>}
         {selectedPart ? (selectedKind && isCarrier(selectedKind)?headerBoards[selectedKind].name:selectedPart.toUpperCase())+(mounted?' + mounted parts':'')+' · '+(notice || 'Arrows to move · Backspace to delete')
           : selectedWire ? selectedWire.a+' → '+selectedWire.b+' · Backspace to delete'
-          : notice || (pending?pending+' → choose a socket':'Drag a part or connect two sockets')}
+          : notice || (pending?pending+' → choose a socket':layout.arm && running && !dc ?
+            armKeys.map((key,i)=>{
+              const servo=result.servos.find(s=>s.key===key);
+              const target=servoCommands.get(key);
+              return <span key={key} title="Servo signal target">{jointNames[i]} {servo?.issue ||
+                (servo?.pin===undefined?'Disconnected':channelName(servo.pin,drives)+' · '+
+                  (target===undefined?'No pulse':target+'°'))}</span>;
+            }) : 'Drag a part or connect two sockets')}
+        {selectedPart && boardFor(selectedPart) && <button className="board-code" onClick={()=>openSketch(selectedPart)}><CodeXml/>Code</button>}
         {selectedWire && <WireColors editing color={selectedWire.color} change={value=>{
           if(value===selectedWire.color) return;
           const wires=[...layout.wires];
@@ -767,7 +819,7 @@ export default function Bench({layout,setLayout,avrKey,pullups,tx,rx,esp,buttons
     </div>
     {inspector && <aside className="bench-list" ref={monitorList}>
       {result.esp.map(r=><EspMonitor key={r.key} reading={r} point={layout.parts[r.key]} powered={powered}
-        program={esp?.key===r.key || (avr?.key===r.key&&avr.firmware)} change={patch=>adjustDevice(r.key,patch)} flip={()=>flipBoard(r.key)}/>)}
+        program={!!drives?.some(b=>b.key===r.key) || esp?.key===r.key || (avr?.key===r.key&&avr.firmware)} change={patch=>adjustDevice(r.key,patch)} flip={()=>flipBoard(r.key)}/>)}
       {result.devices.map(r=><PowerMonitor key={r.key} reading={r} powered={powered}
         point={layout.parts[r.key]} change={(patch,remember)=>adjustDevice(r.key,patch,remember)}/>)}
       {result.trimmers.map(({key,percent,volts,inputs})=><section key={key} className="lcd-monitor servo-monitor">
@@ -785,8 +837,17 @@ export default function Bench({layout,setLayout,avrKey,pullups,tx,rx,esp,buttons
         <strong>{!powered?'Power off':result.fault?'Circuit fault':volts===undefined?'Floating wiper':(inputs.join(', ')||'W')+' · '+volts.toFixed(2)+' V'}</strong>
         <p>Drag knob to adjust · Drag case to move</p>
         <p>{layout.parts[key].holes?.map((id,i)=>['1','W','3'][i]+' = '+id).join(' · ')??'1 (black) · W (yellow) · 3 (red)'}</p>
-        <p>Example: 1 → GND · W → A0 · 3 → 5V</p>
+        <p>{esp?'1 → GND · W → ADC · 3 → 3V3':'1 → GND · W → A0 · 3 → 5V'}</p>
       </section>)}
+      {result.servos.length>0 && <section className="lcd-monitor servo-monitor">
+        <h2>Servo sound
+          <button onClick={servoSound.toggle} aria-label={servoSound.muted?'Unmute servos':'Mute servos'}>{servoSound.muted?'Unmute':'Mute'}</button>
+        </h2>
+        {servoSound.blocked&&<button onClick={servoSound.enable}>Enable servo audio</button>}
+        <label>Volume <output>{Math.round(servoSound.volume*100)}%</output>
+          <input aria-label="Servo sound volume" type="range" min="0" max="1" step=".05"
+          value={servoSound.volume} onChange={e=>servoSound.setVolume(e.target.valueAsNumber)}/></label>
+      </section>}
       {buzzers.length>0 && <section className="lcd-monitor">
         <h2>Buzzers</h2>
         <button onClick={sound.toggle} aria-pressed={sound.muted}>{sound.muted?'Unmute':sound.blocked?'Enable audio':'Mute'}</button>
@@ -829,13 +890,25 @@ export default function Bench({layout,setLayout,avrKey,pullups,tx,rx,esp,buttons
         </div>)}</dl>
         <p>Use a separate series resistor for each colour.</p>
       </section>)}
+      {layout.arm&&<section className="lcd-monitor">
+        <h2>4-DOF Robot Arm</h2>
+        <p>Base · Shoulder · Elbow · Gripper</p>
+        <p>Box positions · 66°, 90°, 114°</p>
+        <p>Try <code>90,90,0,0</code> then close the claw to 90° and raise the elbow. Open to 0° to drop.</p>
+        <button onClick={()=>scene.current?.resetBoxes()}>Reset boxes</button>
+      </section>}
       {result.servos.map(s=>{
         const command=servoCommands.get(s.key);
         return <section key={s.key} className="lcd-monitor servo-monitor">
-          <h2>{s.key.toUpperCase()} <small>SG90 · 180°</small></h2>
-          <strong>{s.issue || (!powered?'Wired · Power off':command===undefined?'Waiting for pulses on D'+s.pin:'D'+s.pin+' · Target '+command+'°')}</strong>
+          <h2>{layout.arm&&jointNames[armKeys.indexOf(s.key)]||s.key.toUpperCase()} <small>SG90 · 180°</small></h2>
+          <strong>{s.issue || (!powered?'Wired · Power off':command===undefined?'Waiting for pulses on '+channelName(s.pin!,drives):channelName(s.pin!,drives)+' · Target '+command+'°')}</strong>
+          <label>Mechanical load <output>{layout.parts[s.key].loadPercent??0}%</output>
+            <input type="range" min={0} max={100} value={layout.parts[s.key].loadPercent??0} onPointerDown={()=>sliding.current=false}
+              onChange={e=>{adjustDevice(s.key,{loadPercent:e.target.valueAsNumber},!sliding.current);sliding.current=e.target.matches(':active')}}/>
+          </label>
+          {powered&&<p>{s.ma.toFixed(1)} mA est.{command!==undefined&&s.stalled?' · Stalled':''}</p>}
           {powered && command===undefined && <p>Shaft angle unavailable</p>}
-          <p>{powered?s.volts.toFixed(2):'0.00'} V · Brown GND · Red VCC<br/>Orange SIG → {s.pin===undefined?'Controller pin':'D'+s.pin}</p>
+          <p>{powered?s.volts.toFixed(2):'0.00'} V · Brown GND · Red VCC<br/>Orange SIG → {s.pin===undefined?'Controller pin':channelName(s.pin,drives)}</p>
           {!powered && <label>Preview angle <output>{previewAngles[s.key]??90}°</output>
             <input type="range" min="0" max="180" aria-label={s.key+' preview angle'}
               value={previewAngles[s.key]??90} onChange={e=>previewServo({...previewAngles,[s.key]:Number(e.target.value)})}/>
@@ -845,19 +918,26 @@ export default function Bench({layout,setLayout,avrKey,pullups,tx,rx,esp,buttons
       {result.displays.map(d=>{
         const f=frames?.[d.key];
         const carrier=result.esp.find(r=>r.key===(esp?.key??avrKey))??(!avrKey?result.esp[0]:undefined);
-        const wifi=carrier?.kind==='nodeWifi';
         return <section key={d.key} className="lcd-monitor">
-          <h2>{d.key.toUpperCase()} 16×2 <small>0x27</small></h2>
+          <h2>{d.key.toUpperCase()} 16×2 <small>I²C</small></h2>
+          <label>Address <select aria-label={d.key+' I2C address'} value={layout.parts[d.key].lcdAddress??39} onChange={e=>adjustDevice(d.key,{lcdAddress:Number(e.target.value)})}>
+            <option value={39}>0x27</option><option value={63}>0x3F</option>
+          </select></label>
           <strong>{d.issue || (!powered?'Wired · Power off':dc||test?(result.esp.length&&layout.parts.uno?.hidden?'Select the matching board to run code':'DC only · No data'):f?.initialized?'I²C active':'Waiting for LCD commands')}</strong>
           <p>{powered?d.volts.toFixed(2):'0.00'} V · {powered?d.ma.toFixed(1):'0.0'} mA est.<br/>Backlight {powered&&d.power&&f?.backlight!==false?'on':'off'}</p>
           <button onClick={()=>flipBoard(d.key)}>{layout.parts[d.key].flipped?'Show display':'Show backpack'}</button>
           {carrier && carrier.kind!=='nano' ? <>
-            <p>VCC → {carrier.kind==='nodeMcu'?'5V':'VIN'} · GND → GND<br/>SDA → GPIO{esp?.sda??(wifi?4:21)} · SCL → GPIO{esp?.scl??(wifi?5:22)}</p>
+            <p>VCC → {carrier.kind==='nodeMcu'?'5V':'VIN'} · GND → GND<br/>SDA → GPIO{esp?.sda??21} · SCL → GPIO{esp?.scl??22}</p>
             <p>Simulation assumes 3.3 V I²C levels. Use level shifting with 5 V pull-ups on hardware.</p>
           </> : <p>VCC → 5V · GND → GND<br/>SDA → A4 · SCL → A5</p>}
           <p>Use LCD I²C in Blocks and run the sketch for your selected board. Restart after reconnecting power.</p>
         </section>;
       })}
+      {powered&&result.resistors.filter(r=>r.key===selectedPart||r.watts>.25||r.temperature>=100).map(r=>
+        <section key={r.key} className="lcd-monitor"><h2>{r.key.toUpperCase()} <small>¼ W</small></h2>
+          <p>{r.watts.toFixed(3)} W · {r.temperature.toFixed(1)} °C est.</p>
+          {(r.watts>.25||r.temperature>=100)&&<strong>Resistor overload</strong>}
+        </section>)}
       {lights.length>0 && <><h2>LED circuit</h2>
       <p className="rating">Nominal LED profiles · {ledLimits.maxMA} mA max</p>
       {lights.map(l=><section key={l.key} className="reading" data-state={failed.has(l.key)?'Burned out':powered?l.state:'Off'}>
@@ -886,7 +966,7 @@ export default function Bench({layout,setLayout,avrKey,pullups,tx,rx,esp,buttons
   </div>;
 }
 
-function ExamplesMenu({blink,power,loadExample,lcdDisabled}:{blink:()=>void;power:()=>void;loadExample:(example:'lcd'|'espDev'|'nodeMcu'|'espLcd'|'nodeLcd'|'nano'|'nodeWifi'|'nanoLcd'|'wifiLcd')=>boolean;lcdDisabled:boolean}) {
+function ExamplesMenu({blink,power,loadExample,lcdDisabled}:{blink:()=>void;power:()=>void;loadExample:(example:'arm'|'lcd'|'espDev'|'nodeMcu'|'espLcd'|'nodeLcd'|'nano'|'nanoLcd')=>boolean;lcdDisabled:boolean}) {
   const [open,setOpen]=useState(false);
   const menu=useRef<HTMLDivElement>(null);
   const trigger=useRef<HTMLButtonElement>(null);
@@ -907,16 +987,16 @@ function ExamplesMenu({blink,power,loadExample,lcdDisabled}:{blink:()=>void;powe
       <BookOpen />Examples<ChevronDown className="examples-chevron" />
     </button>
     {open && <div className="examples-dropdown" role="menu" aria-label="Examples">
+      <button type="button" role="menuitem" disabled={lcdDisabled} onClick={()=>{setOpen(false);loadExample('arm');}}>4-DOF Robot Arm</button>
       <button type="button" role="menuitem" onClick={()=>{setOpen(false);blink();}}>Blink example</button>
       <button type="button" role="menuitem" onClick={()=>{setOpen(false);power();}}>5V example</button>
       <button type="button" role="menuitem" disabled={lcdDisabled} title="Load the LCD 1602 wiring and example blocks" onClick={()=>{setOpen(false);loadExample('lcd');}}>Uno LCD</button>
       <button type="button" role="menuitem" disabled={lcdDisabled} onClick={()=>{setOpen(false);loadExample('espLcd');}}>ESP32 DevKit LCD</button>
       <button type="button" role="menuitem" disabled={lcdDisabled} onClick={()=>{setOpen(false);loadExample('nodeLcd');}}>NodeMCU LCD</button>
       <button type="button" role="menuitem" disabled={lcdDisabled} onClick={()=>{setOpen(false);loadExample('nanoLcd');}}>Arduino Nano LCD</button>
-      <button type="button" role="menuitem" disabled={lcdDisabled} onClick={()=>{setOpen(false);loadExample('wifiLcd');}}>ESP8266 V2 LCD</button>
-      {(['espDev','nodeMcu','nano','nodeWifi'] as const).map(kind=>
+      {(['espDev','nodeMcu','nano'] as const).map(kind=>
         <button key={kind} type="button" role="menuitem" disabled={lcdDisabled} onClick={()=>{setOpen(false);loadExample(kind);}}>
-          {kind==='espDev'?'ESP32 DevKit':kind==='nano'?'Arduino Nano':kind==='nodeWifi'?'ESP8266 V2':'NodeMCU'} Blink
+          {kind==='espDev'?'ESP32 DevKit':kind==='nano'?'Arduino Nano':'NodeMCU'} Blink
         </button>)}
     </div>}
   </div>;

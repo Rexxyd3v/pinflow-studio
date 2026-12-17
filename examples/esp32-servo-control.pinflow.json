@@ -1,0 +1,324 @@
+{
+  "formatVersion": 1,
+  "name": "ESP32 Servo Control",
+  "board": "esp32",
+  "boardConfiguration": {
+    "fqbn": "esp32:esp32:esp32"
+  },
+  "workspace": {
+    "blocks": {
+      "languageVersion": 0,
+      "blocks": [
+        {
+          "type": "pf_cpp_sketch",
+          "x": 30,
+          "y": 25,
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "pf_cpp_raw",
+                "fields": {
+                  "CODE": "// PinFlow simulation. Use Firmware (QEMU). Turn the trimmer or hold the button.\n#include <ESP32Servo.h>\n#include <Wire.h>\n#include <LiquidCrystal_I2C.h>\nServo arm;\nLiquidCrystal_I2C lcd(0x27,16,2);\nint previous=-1;\n\n"
+                },
+                "next": {
+                  "block": {
+                    "type": "pf_cpp_function",
+                    "fields": {
+                      "NAME": "setup",
+                      "HEAD": "void setup() {"
+                    },
+                    "inputs": {
+                      "DO": {
+                        "block": {
+                          "type": "pf_cpp_call",
+                          "fields": {
+                            "BEFORE": "\n  ",
+                            "NAME": "Serial.begin",
+                            "SPACE": "",
+                            "ARGS": "115200",
+                            "AFTER": ";"
+                          },
+                          "next": {
+                            "block": {
+                              "type": "pf_cpp_call",
+                              "fields": {
+                                "BEFORE": "\n  ",
+                                "NAME": "pinMode",
+                                "SPACE": "",
+                                "ARGS": "13,INPUT_PULLUP",
+                                "AFTER": ";"
+                              },
+                              "next": {
+                                "block": {
+                                  "type": "pf_cpp_call",
+                                  "fields": {
+                                    "BEFORE": "\n  ",
+                                    "NAME": "arm.attach",
+                                    "SPACE": "",
+                                    "ARGS": "23,544,2400",
+                                    "AFTER": ";"
+                                  },
+                                  "next": {
+                                    "block": {
+                                      "type": "pf_cpp_call",
+                                      "fields": {
+                                        "BEFORE": "\n  ",
+                                        "NAME": "Wire.begin",
+                                        "SPACE": "",
+                                        "ARGS": "21,22",
+                                        "AFTER": ";"
+                                      },
+                                      "next": {
+                                        "block": {
+                                          "type": "pf_cpp_call",
+                                          "fields": {
+                                            "BEFORE": "\n  ",
+                                            "NAME": "lcd.init",
+                                            "SPACE": "",
+                                            "ARGS": "",
+                                            "AFTER": ";"
+                                          },
+                                          "next": {
+                                            "block": {
+                                              "type": "pf_cpp_call",
+                                              "fields": {
+                                                "BEFORE": "\n  ",
+                                                "NAME": "lcd.backlight",
+                                                "SPACE": "",
+                                                "ARGS": "",
+                                                "AFTER": ";"
+                                              },
+                                              "next": {
+                                                "block": {
+                                                  "type": "pf_cpp_call",
+                                                  "fields": {
+                                                    "BEFORE": "\n  ",
+                                                    "NAME": "lcd.setCursor",
+                                                    "SPACE": "",
+                                                    "ARGS": "0,0",
+                                                    "AFTER": ";"
+                                                  },
+                                                  "next": {
+                                                    "block": {
+                                                      "type": "pf_cpp_lcd",
+                                                      "fields": {
+                                                        "BEFORE": "\n  ",
+                                                        "NAME": "lcd.print",
+                                                        "SPACE": "",
+                                                        "ARGS": "\"Servo control\"",
+                                                        "AFTER": ";\n"
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "next": {
+                      "block": {
+                        "type": "pf_cpp_raw",
+                        "fields": {
+                          "CODE": "\n\n"
+                        },
+                        "next": {
+                          "block": {
+                            "type": "pf_cpp_function",
+                            "fields": {
+                              "NAME": "loop",
+                              "HEAD": "void loop() {"
+                            },
+                            "inputs": {
+                              "DO": {
+                                "block": {
+                                  "type": "pf_cpp_raw",
+                                  "fields": {
+                                    "CODE": "\n  int angle = digitalRead(13) == LOW ? 0 : map(analogRead(34),0,4095,0,180);"
+                                  },
+                                  "next": {
+                                    "block": {
+                                      "type": "pf_cpp_raw",
+                                      "fields": {
+                                        "CODE": "\n  if (angle != previous) {\n    arm.write(angle);\n    lcd.setCursor(0,1);\n    lcd.print(\"Angle: \");\n    lcd.print(angle);\n    lcd.print(\" deg   \");\n    Serial.println(angle);\n    previous = angle;\n  }\n  delay(50);\n"
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            "next": {
+                              "block": {
+                                "type": "pf_cpp_raw",
+                                "fields": {
+                                  "CODE": "\n"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "pinConfiguration": {
+    "13": [
+      "input"
+    ],
+    "23": [
+      "output"
+    ],
+    "34": [
+      "input"
+    ]
+  },
+  "requiredLibraries": [
+    "ESP32Servo",
+    "Wire",
+    "LiquidCrystal_I2C"
+  ],
+  "metadata": {
+    "createdAt": "2026-12-16T17:18:23.082Z",
+    "updatedAt": "2026-12-16T17:18:23.082Z"
+  },
+  "view": "circuit",
+  "circuit": {
+    "parts": {
+      "uno": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "breadboard": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "resistor": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "led": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "espDev": {
+        "x": -69,
+        "z": 0
+      },
+      "halfboard": {
+        "x": 0,
+        "z": 17
+      },
+      "lcd": {
+        "x": 4,
+        "z": -38
+      },
+      "servo": {
+        "x": 77,
+        "z": -19
+      },
+      "trimmer": {
+        "x": 70,
+        "z": 28,
+        "wiper": 50
+      },
+      "button": {
+        "x": 95,
+        "z": 28
+      }
+    },
+    "wires": [
+      {
+        "a": "ESP VIN",
+        "b": "BBH A5",
+        "color": "#e43738"
+      },
+      {
+        "a": "ESP GND1",
+        "b": "BBH A7",
+        "color": "#303239"
+      },
+      {
+        "a": "BBH B5",
+        "b": "LCD VCC",
+        "color": "#e43738"
+      },
+      {
+        "a": "BBH B7",
+        "b": "LCD GND",
+        "color": "#303239"
+      },
+      {
+        "a": "BBH C5",
+        "b": "SERVO VCC",
+        "color": "#e43738"
+      },
+      {
+        "a": "BBH C7",
+        "b": "SERVO GND",
+        "color": "#303239"
+      },
+      {
+        "a": "BBH D7",
+        "b": "POT 1",
+        "color": "#303239"
+      },
+      {
+        "a": "BBH E7",
+        "b": "SW B1",
+        "color": "#303239"
+      },
+      {
+        "a": "ESP 3V3",
+        "b": "POT 3",
+        "color": "#e43738"
+      },
+      {
+        "a": "ESP D34",
+        "b": "POT W",
+        "color": "#159569"
+      },
+      {
+        "a": "ESP D13",
+        "b": "SW A1",
+        "color": "#2475dd"
+      },
+      {
+        "a": "ESP D21",
+        "b": "LCD SDA",
+        "color": "#159569"
+      },
+      {
+        "a": "ESP D22",
+        "b": "LCD SCL",
+        "color": "#eaa615"
+      },
+      {
+        "a": "ESP D23",
+        "b": "SERVO SIG",
+        "color": "#eaa615"
+      }
+    ],
+    "flat": true
+  },
+  "code": "// PinFlow simulation. Use Firmware (QEMU). Turn the trimmer or hold the button.\n#include <ESP32Servo.h>\n#include <Wire.h>\n#include <LiquidCrystal_I2C.h>\nServo arm;\nLiquidCrystal_I2C lcd(0x27,16,2);\nint previous=-1;\n\nvoid setup() {\n  Serial.begin(115200);\n  pinMode(13,INPUT_PULLUP);\n  arm.attach(23,544,2400);\n  Wire.begin(21,22);\n  lcd.init();\n  lcd.backlight();\n  lcd.setCursor(0,0);\n  lcd.print(\"Servo control\");\n}\n\nvoid loop() {\n  int angle = digitalRead(13) == LOW ? 0 : map(analogRead(34),0,4095,0,180);\n  if (angle != previous) {\n    arm.write(angle);\n    lcd.setCursor(0,1);\n    lcd.print(\"Angle: \");\n    lcd.print(angle);\n    lcd.print(\" deg   \");\n    Serial.println(angle);\n    previous = angle;\n  }\n  delay(50);\n}\n"
+}

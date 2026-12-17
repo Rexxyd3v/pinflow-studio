@@ -1,0 +1,203 @@
+{
+  "formatVersion": 1,
+  "name": "Wire exchange avr",
+  "board": "uno",
+  "boardConfiguration": {
+    "fqbn": "arduino:avr:uno"
+  },
+  "workspace": {
+    "blocks": {
+      "languageVersion": 0,
+      "blocks": [
+        {
+          "type": "pf_cpp_sketch",
+          "x": 30,
+          "y": 25,
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "pf_cpp_raw",
+                "fields": {
+                  "CODE": "#include <Wire.h>\n\n"
+                },
+                "next": {
+                  "block": {
+                    "type": "pf_cpp_function",
+                    "fields": {
+                      "NAME": "setup",
+                      "HEAD": "void setup() {"
+                    },
+                    "inputs": {
+                      "DO": {
+                        "block": {
+                          "type": "pf_cpp_call",
+                          "fields": {
+                            "BEFORE": "\n  ",
+                            "NAME": "Serial.begin",
+                            "SPACE": "",
+                            "ARGS": "115200",
+                            "AFTER": ";"
+                          },
+                          "next": {
+                            "block": {
+                              "type": "pf_cpp_call",
+                              "fields": {
+                                "BEFORE": "\n  ",
+                                "NAME": "Wire.begin",
+                                "SPACE": "",
+                                "ARGS": "",
+                                "AFTER": ";\n"
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "next": {
+                      "block": {
+                        "type": "pf_cpp_raw",
+                        "fields": {
+                          "CODE": "\n\n"
+                        },
+                        "next": {
+                          "block": {
+                            "type": "pf_cpp_function",
+                            "fields": {
+                              "NAME": "loop",
+                              "HEAD": "void loop() {"
+                            },
+                            "inputs": {
+                              "DO": {
+                                "block": {
+                                  "type": "pf_cpp_raw",
+                                  "fields": {
+                                    "CODE": "\n  static byte value = 40;"
+                                  },
+                                  "next": {
+                                    "block": {
+                                      "type": "pf_cpp_call",
+                                      "fields": {
+                                        "BEFORE": "\n  ",
+                                        "NAME": "Wire.beginTransmission",
+                                        "SPACE": "",
+                                        "ARGS": "0x12",
+                                        "AFTER": ";"
+                                      },
+                                      "next": {
+                                        "block": {
+                                          "type": "pf_cpp_call",
+                                          "fields": {
+                                            "BEFORE": "\n  ",
+                                            "NAME": "Wire.write",
+                                            "SPACE": "",
+                                            "ARGS": "value",
+                                            "AFTER": ";"
+                                          },
+                                          "next": {
+                                            "block": {
+                                              "type": "pf_cpp_call",
+                                              "fields": {
+                                                "BEFORE": "\n  byte status = ",
+                                                "NAME": "Wire.endTransmission",
+                                                "SPACE": "",
+                                                "ARGS": "false",
+                                                "AFTER": ";"
+                                              },
+                                              "next": {
+                                                "block": {
+                                                  "type": "pf_cpp_raw",
+                                                  "fields": {
+                                                    "CODE": "\n  if (status == 0 && Wire.requestFrom(0x12, 1) == 1) {\n    int reply = Wire.read();\n    Serial.print(\"Sent \");\n    Serial.print(value);\n    Serial.print(\" received \");\n    Serial.println(reply);\n    if (reply == value + 1) value = value == 80 ? 40 : value + 1;\n  } else {\n    Serial.println(\"Waiting for target\");\n  }\n  delay(600);\n"
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            "next": {
+                              "block": {
+                                "type": "pf_cpp_raw",
+                                "fields": {
+                                  "CODE": "\n"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "pinConfiguration": {},
+  "requiredLibraries": [],
+  "metadata": {
+    "createdAt": "2026-12-17T09:36:02.206Z",
+    "updatedAt": "2026-12-17T09:36:02.206Z"
+  },
+  "code": "#include <Wire.h>\n\nvoid setup() {\n  Serial.begin(115200);\n  Wire.begin();\n}\n\nvoid loop() {\n  static byte value = 40;\n  Wire.beginTransmission(0x12);\n  Wire.write(value);\n  byte status = Wire.endTransmission(false);\n  if (status == 0 && Wire.requestFrom(0x12, 1) == 1) {\n    int reply = Wire.read();\n    Serial.print(\"Sent \");\n    Serial.print(value);\n    Serial.print(\" received \");\n    Serial.println(reply);\n    if (reply == value + 1) value = value == 80 ? 40 : value + 1;\n  } else {\n    Serial.println(\"Waiting for target\");\n  }\n  delay(600);\n}\n",
+  "circuit": {
+    "parts": {
+      "uno": {
+        "x": -62,
+        "z": 0
+      },
+      "breadboard": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "resistor": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "led": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "nano": {
+        "x": 49,
+        "z": 0
+      }
+    },
+    "wires": [
+      {
+        "a": "A4",
+        "b": "NANO A4",
+        "color": "#2475dd"
+      },
+      {
+        "a": "A5",
+        "b": "NANO A5",
+        "color": "#f97416"
+      },
+      {
+        "a": "GND",
+        "b": "NANO GND1",
+        "color": "#303239"
+      }
+    ],
+    "flat": true
+  },
+  "view": "circuit",
+  "activePart": "uno",
+  "sketches": {
+    "nano": {
+      "code": "#include <Wire.h>\n\nvolatile byte received = 0;\nvolatile bool updated = false;\n\nvoid receiveBytes(int count) {\n  while (Wire.available()) received = Wire.read();\n  updated = true;\n}\n\nvoid reply() {\n  Wire.write((byte)(received + 1));\n}\n\nvoid setup() {\n  Serial.begin(115200);\n  Wire.onReceive(receiveBytes);\n  Wire.onRequest(reply);\n  Wire.begin((uint8_t)0x12);\n}\n\nvoid loop() {\n  if (updated) {\n    updated = false;\n    Serial.print(\"Target got \");\n    Serial.println(received);\n  }\n  delay(10);\n}\n"
+    }
+  }
+}

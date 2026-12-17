@@ -38,7 +38,9 @@ export function lcdSurface(group:T.Group) {
     const backlight=power && (frame?.backlight??true);
     const rows=power && frame?.initialized ? frame.rows : ['',''];
     const customGlyphs=power && frame?.initialized?frame.glyphs:[];
-    const signature=JSON.stringify([power,backlight,rows,customGlyphs]);
+    const cursor=power?frame?.cursor:undefined;
+    const block=!!frame?.blink&&Math.floor(performance.now()/400)%2===0;
+    const signature=JSON.stringify([power,backlight,rows,customGlyphs,cursor,block,frame?.underline]);
     if(last===signature) return false;
     last=signature;
     const glass=ctx.createLinearGradient(0,0,0,308);
@@ -52,9 +54,10 @@ export function lcdSurface(group:T.Group) {
         const code=Number.isNaN(charCode)?32:charCode;
         const custom=code<16?customGlyphs[code&7]:undefined;
         const glyph=alphabet[code-32]??alphabet[31];
-        const step=custom?15:16;
-        for(let col=0;col<5;col++) for(let y=0;y<(custom?8:7);y++) {
-          const on=custom?custom[y]&(0x10>>col):glyph[col]&(1<<y);
+        const selected=cursor===16*row+i;
+        const step=custom||selected?15:16;
+        for(let col=0;col<5;col++) for(let y=0;y<(custom||selected?8:7);y++) {
+          const on=(selected&&(block||(y===7&&frame?.underline)))||(custom?custom[y]&(0x10>>col):glyph[col]&(1<<y));
           ctx.fillStyle=on?(backlight?'#f5ffff':'#425481'):'rgba(0,9,48,.12)';
           ctx.fillRect(18+80*i+col*13,27+row*143+y*step,12,step-1);
         }

@@ -1,4 +1,5 @@
 use crate::hardware::{verify_port, Hardware};
+use crate::{compiler, esp_sdk};
 use serde::{Deserialize, Serialize};
 use std::{
     env,
@@ -13,7 +14,6 @@ use std::{
 use tauri::{ipc::Channel, AppHandle, Manager};
 use tempfile::TempDir;
 
-const ESP8266_INDEX: &str = "https://arduino.esp8266.com/stable/package_esp8266com_index.json";
 const ESP32_INDEX: &str = "https://espressif.github.io/arduino-esp32/package_esp32_index.json";
 const INSTALL_CLI: &str =
     "Arduino CLI was not found. Install Arduino CLI or set PINFLOW_ARDUINO_CLI to its full executable path and restart PinFlow.";
@@ -24,7 +24,6 @@ static BUILD_ID: AtomicU32 = AtomicU32::new(1);
 pub enum Board {
     Uno,
     Nano,
-    Esp8266,
     Esp32,
     Nodemcu,
 }
@@ -34,7 +33,6 @@ impl Board {
         match self {
             Self::Uno => "arduino:avr:uno",
             Self::Nano => "arduino:avr:nano:cpu=atmega328",
-            Self::Esp8266 => "esp8266:esp8266:nodemcuv2",
             Self::Esp32 | Self::Nodemcu => "esp32:esp32:esp32",
         }
     }
@@ -42,7 +40,6 @@ impl Board {
     fn core(self) -> &'static str {
         match self {
             Self::Uno | Self::Nano => "arduino:avr",
-            Self::Esp8266 => "esp8266:esp8266",
             Self::Esp32 | Self::Nodemcu => "esp32:esp32",
         }
     }
@@ -50,15 +47,12 @@ impl Board {
     fn artifact(self) -> &'static str {
         match self {
             Self::Uno | Self::Nano => "PinFlowSketch.ino.hex",
-            Self::Esp8266 | Self::Esp32 | Self::Nodemcu => "PinFlowSketch.ino.bin",
+            Self::Esp32 | Self::Nodemcu => "PinFlowSketch.ino.bin",
         }
     }
 
     fn install(self) -> String {
         match self {
-            Self::Esp8266 => format!(
-                "arduino-cli core update-index --additional-urls {ESP8266_INDEX}\narduino-cli core install esp8266:esp8266 --additional-urls {ESP8266_INDEX}"
-            ),
             Self::Uno | Self::Nano => "arduino-cli core update-index\narduino-cli core install arduino:avr".into(),
             Self::Esp32 | Self::Nodemcu => format!(
                 "arduino-cli core update-index --additional-urls {ESP32_INDEX}\narduino-cli core install esp32:esp32 --additional-urls {ESP32_INDEX}"
@@ -90,7 +84,6 @@ pub struct ToolchainStatus {
     version: String,
     uno: Option<String>,
     esp32: Option<String>,
-    esp8266: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -104,7 +97,7 @@ struct Core {
     installed_version: Option<String>,
 }
 
-fn arduino_cli() -> Result<PathBuf, String> {
+pub(crate) fn arduino_cli() -> Result<PathBuf, String> {
     if let Some(configured) = env::var_os("PINFLOW_ARDUINO_CLI") {
         let path = PathBuf::from(configured);
         if path.is_absolute() && path.is_file()
@@ -139,7 +132,7 @@ fn arduino_cli() -> Result<PathBuf, String> {
     Err(INSTALL_CLI.into())
 }
 
-fn command(cli: &Path) -> Command {
+pub(crate) fn command(cli: &Path) -> Command {
     let mut command = Command::new(cli);
     command.stdin(Stdio::null());
     #[cfg(windows)]
@@ -186,7 +179,6 @@ pub async fn toolchain_status() -> Result<ToolchainStatus, String> {
             version: String::from_utf8_lossy(&version).trim().into(),
             uno: installed(&cores, Board::Uno),
             esp32: installed(&cores, Board::Esp32),
-            esp8266: installed(&cores, Board::Esp8266),
         })
     }).await.map_err(|error| error.to_string())?
 }
@@ -205,7 +197,9 @@ fn stream(reader: impl Read + Send + 'static, output: Channel<String>) -> thread
     })
 }
 
-fn run(cli: &Path, args: &[&OsStr], output: &Channel<String>) -> Result<ExitStatus, String> {
+pub(crate) fn run(cli: &Path, args: &[&OsStr], output: &Channel<String>) -> Result<ExitStatus, String> {
+    let cancellable = args.first().is_some_and(|a| *a == OsStr::new("compile"));
+    let epoch = compiler::epoch();
     let mut child = command(cli)
         .args(args)
         .stdout(Stdio::piped())
@@ -214,10 +208,44 @@ fn run(cli: &Path, args: &[&OsStr], output: &Channel<String>) -> Result<ExitStat
         .map_err(|error| format!("Could not start Arduino CLI. {error}"))?;
     let stdout = stream(child.stdout.take().expect("piped stdout"), output.clone());
     let stderr = stream(child.stderr.take().expect("piped stderr"), output.clone());
-    let result = child.wait();
+    #[cfg(windows)]
+    let mut group = {
+        use std::os::windows::io::AsRawHandle;
+        if cancellable { compiler::idle_group::own(child.as_raw_handle()) } else { None }
+    };
+    let result = loop {
+        match child.try_wait() {
+            Ok(Some(status)) => break Ok(status),
+            Err(e) => break Err(e),
+            Ok(None) => {}
+        }
+        if cancellable && epoch != compiler::epoch() {
+            #[cfg(windows)] { drop(group.take()); }
+            let _ = child.kill();
+            let _ = child.wait();
+            let _ = stdout.join();
+            let _ = stderr.join();
+            return Err("Compilation cancelled.".into());
+        }
+        thread::sleep(std::time::Duration::from_millis(80));
+    };
     let _ = stdout.join();
     let _ = stderr.join();
     result.map_err(|error| format!("Could not wait for Arduino CLI. {error}"))
+}
+
+#[tauri::command]
+pub async fn prepare_esp_sdk(app: AppHandle, board: Board, headers: Option<Vec<String>>) -> Result<String, String> {
+    if !matches!(board,Board::Esp32|Board::Nodemcu) {return Err("Expected ESP32".into());}
+    tauri::async_runtime::spawn_blocking(move || {
+        let Some(_slot)=compiler::background() else {return Ok("busy".to_string())};
+        let cli=arduino_cli()?;
+        let version=installed(&cores(&cli)?,board).ok_or("ESP32 core not installed")?;
+        let base=app.path().app_cache_dir().map_err(|e|e.to_string())?;
+        let workspace=esp_sdk::Workspace::open(&base, board.fqbn(), &version, &cli)
+            .map_err(|e|e.to_string())?;
+        workspace.prepare(&cli,board.fqbn(),headers)
+    }).await.map_err(|e|e.to_string())?
 }
 
 #[tauri::command]
@@ -227,10 +255,16 @@ pub async fn compile_sketch(
     source: String,
     output: Channel<String>,
 ) -> Result<BuildResult, String> {
+    let ticket=compiler::epoch();
     if source.is_empty() || source.len() > 2 * 1024 * 1024 {
         return Err("Generate a valid sketch of at most 2 MB first.".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
+        let started=std::time::Instant::now();
+        let esp=matches!(board,Board::Esp32|Board::Nodemcu);
+        let headers=if esp {esp_sdk::headers(&source)}else{vec![]};
+        let _slot=compiler::requested(esp.then(||headers.clone()),||{let _=output.send("Waiting for the compiler…\n".into());});
+        if ticket!=compiler::epoch(){return Err("Compilation cancelled.".into());}
         let state = app.state::<Hardware>();
         let _operation = state.start()?;
         state.build.lock().map_err(|_| "Firmware state is unavailable.")?.take();
@@ -244,16 +278,41 @@ pub async fn compile_sketch(
         let folder = tempfile::Builder::new().prefix("pinflow-").tempdir().map_err(|error| error.to_string())?;
         let sketch = folder.path().join("PinFlowSketch");
         let firmware = folder.path().join("firmware");
-        let build_path = folder.path().join("build");
         fs::create_dir(&sketch).map_err(|error| format!("Could not create the sketch folder. {error}"))?;
-        fs::write(sketch.join("PinFlowSketch.ino"), source)
+        fs::write(sketch.join("PinFlowSketch.ino"), &source)
             .map_err(|error| format!("Could not write the sketch. {error}"))?;
-        let _ = output.send(format!("Compiling {} (core {version})…\n", board.fqbn()));
-        let status = run(&cli, &[
+        // Keep the upload snapshot private. Only the compiler workspace is shared
+        // across projects, and Arduino CLI always validates the original source.
+        let cache=if esp {
+            app.path().app_cache_dir().ok().and_then(|base|
+                esp_sdk::Workspace::open(&base,board.fqbn(),&version,&cli).ok())
+                .filter(|ws|ws.select(&headers).and_then(|_|ws.stage(source.as_bytes())).is_ok())
+        } else {None};
+        let build_path=cache.as_ref().map_or_else(||folder.path().join("build"),|ws|ws.build.clone());
+        let input=cache.as_ref().map_or(&sketch,|ws| &ws.sketch);
+        let jobs=compiler::jobs(false);
+        let mut args:Vec<&OsStr>=vec![
             "compile".as_ref(), "--fqbn".as_ref(), board.fqbn().as_ref(),
-            "--build-path".as_ref(), build_path.as_os_str(), "--output-dir".as_ref(), firmware.as_os_str(),
-            sketch.as_os_str(),
-        ], &output)?;
+            "--build-path".as_ref(), build_path.as_os_str(), "--output-dir".as_ref(), firmware.as_os_str()
+        ];
+        if esp {
+            args.extend([OsStr::new("--jobs"),OsStr::new(&jobs)]);
+            let state=if let Some(ws)=&cache {
+                if ws.root.join("preparing").exists() {
+                    args.push(OsStr::new("--clean"));
+                    "recovering interrupted build"
+                } else if ws.indexed(&cli,&headers) { "dependencies prepared" }
+                else { "checking dependencies" }
+            } else {"temporary workspace"};
+            let _=output.send(format!("ESP32 · {state} · {jobs} compiler jobs\n"));
+            if let Some(ws)=&cache {
+                ws.mark_build().map_err(|e|e.to_string())?;
+                let _=fs::remove_file(ws.build.join("index.json"));
+            }
+        }
+        args.push(input.as_os_str());
+        let _ = output.send(format!("Compiling {} (core {version})…\n", board.fqbn()));
+        let status = run(&cli, &args, &output)?;
         if !status.success() {
             return Err(format!("Arduino CLI compile failed ({status}). Check the compiler output above."));
         }
@@ -261,6 +320,11 @@ pub async fn compile_sketch(
         if !primary.is_file() {
             return Err(format!("Arduino CLI exited successfully, but {} is missing.", board.artifact()));
         }
+        if let Some(ws)=&cache {
+            let _=fs::remove_file(ws.root.join("preparing"));
+            let _=ws.store(&cli,headers);
+        }
+        let _=output.send(format!("Hardware compile finished in {:.1} s\n",started.elapsed().as_secs_f64()));
         let mut artifacts: Vec<_> = fs::read_dir(&firmware).map_err(|error| error.to_string())?
             .filter_map(Result::ok).map(|item| item.path())
             .filter(|path| path.extension().and_then(OsStr::to_str).is_some_and(|ext| matches!(ext, "hex" | "bin")))
@@ -307,9 +371,7 @@ pub async fn upload_sketch(
             "--input-dir".as_ref(), firmware.as_os_str(), sketch.as_os_str(),
         ], &output)?;
         if !status.success() {
-            let hint = if board == Board::Esp8266 {
-                " For manual download mode, hold FLASH, tap RST, then release FLASH when writing starts."
-            } else if board == Board::Nano {
+            let hint = if board == Board::Nano {
                 " Check the ATmega328P bootloader. Older Nano clones may require the old bootloader profile."
             } else if board != Board::Uno {
                 " If the log says Failed to connect, hold BOOT while connecting. Release BOOT when writing starts. Check the USB data cable and the selected COM port."
@@ -418,6 +480,7 @@ pub async fn install_library(app: AppHandle, name: String, version: String) -> R
         return Err("Select an indexed library and version.".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
+        let _slot=compiler::foreground(||{});
         let state = app.state::<Hardware>();
         let _operation = state.start()?;
         let cli = arduino_cli()?;
@@ -426,3 +489,6 @@ pub async fn install_library(app: AppHandle, name: String, version: String) -> R
         Ok(())
     }).await.map_err(|error| error.to_string())?
 }
+
+#[tauri::command]
+pub fn cancel_compile(){compiler::cancel_compile();}

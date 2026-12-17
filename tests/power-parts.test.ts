@@ -22,8 +22,9 @@ test('1S through 4S holders source only with a complete series string',()=>{
     const l=layout([key,'resistor'],[[a,'R1 A'],[b,'R1 B']]);
     l.parts.resistor.resistance=1000;
     const r=solveDC(l).devices[0];
-    close(r.volts,n*3.7);
-    close(r.ma,n*3.7);
+    const expectedMA=n*3700/(1000+n*.05);
+    close(r.volts,n*3.7-expectedMA*n*.05/1000);
+    close(r.ma,expectedMA);
     l.parts[key].cells=n-1;
     close(solveDC(l).devices[0].volts,0);
     assert.match(solveDC(l).devices[0].issue,/Open/);
@@ -44,8 +45,9 @@ test('step-down powers a real load, honors dropout, polarity, meter mode and sho
   close(r.devices[1].ma,r.readings[0].ma+.05);
   l.parts.buck.showInput=true;
   l.parts.buck.setpoint=14;
-  close(solveDC(l).devices[1].meter!,11.1);
-  close(solveDC(l).devices[1].output!,9.6);
+  const [pack,buck]=solveDC(l).devices;
+  close(buck.meter!,11.1-pack.ma*.15/1000);
+  close(buck.output!,pack.volts-1.5);
   l.wires[2].b='BUCK OUT−';
   l.wires.length=3;
   assert.match(solveDC(l).fault,/Short/);
@@ -217,7 +219,8 @@ test('light relay project runs on four cells, responds to light and round-trips 
     }
     return state.readings[0].state;
   };
-  close(state.devices.find(d=>d.kind==='batteryQuad')!.volts,14.8);
+  const cells=state.devices.find(d=>d.kind==='batteryQuad')!;
+  close(cells.volts,14.8-cells.ma*.2/1000);
   assert.equal(run(),'On');
   circuit.parts.ldr.lux=0;
   assert.equal(run(),'Off');

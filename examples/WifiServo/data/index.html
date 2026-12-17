@@ -1,0 +1,147 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Servo control</title>
+<style>
+  *{box-sizing:border-box}
+  :root{color-scheme:light dark;--paper:#fafbf9;--ink:#17231f;--muted:#53645e;--line:#d1dbd5;--green:#007753}
+  @media(prefers-color-scheme:dark){
+    :root{--paper:#191c1b;--ink:#f2f6f4;--muted:#adbbb4;--line:#3d4844;--green:#66dfaf}
+  }
+  body{margin:0;background:var(--paper);color:var(--ink);font:15px/1.45 system-ui,sans-serif}
+  main{max-width:480px;margin:auto;padding:clamp(16px,5vw,32px)}
+  header,footer,form,nav{display:flex;align-items:center;gap:9px;justify-content:space-between}
+  header{padding-bottom:14px;border-bottom:1px solid var(--line)}
+  h1{font-size:19px;letter-spacing:-.5px;margin:0}
+  small,label,footer{font-size:13px;color:var(--muted)}
+  figure{margin:24px auto 20px;text-align:center}
+  svg{width:min(92%,285px);display:block;margin:auto;overflow:visible}
+  output{font-size:40px;letter-spacing:-1.4px;font-weight:600;font-variant-numeric:tabular-nums}
+  input[type=range]{width:100%;margin:0;height:36px;cursor:pointer;accent-color:var(--green)}
+  button,input[type=number]{background:transparent;border:1px solid var(--line);border-radius:7px;color:inherit;
+    font:inherit;padding:8px;min-width:0}
+  button{cursor:pointer}
+  button:hover,button[aria-pressed=true]{color:var(--green);border-color:currentColor}
+  input[type=number]{width:4.5em}
+  nav{gap:5px;margin:8px 0 22px}
+  nav button{flex:1;padding-inline:0}
+  form label{margin-right:auto}
+  form button{padding-inline:16px}
+  footer{border-top:1px solid var(--line);margin-top:22px;padding-top:14px;flex-wrap:wrap}
+  #state{color:var(--green)}
+  #state.error{color:#cd6039}
+  fieldset{border:none;margin:0;padding:0;min-width:0}
+  @media(max-height:560px){
+    main{padding-block:12px}
+    header{padding-bottom:8px}
+    figure{margin:12px auto 2px}
+    svg{width:clamp(130px,43vh,232px)}
+    output{font-size:32px}
+    nav{margin:2px 0 12px}
+    nav button,input[type=number],form button{padding-block:5px}
+    footer{margin-top:12px;padding-top:10px}
+  }
+</style>
+</head>
+<body>
+<main>
+  <header><h1>Servo control</h1><small>ESP32 · GPIO 18</small></header>
+  <figure>
+    <svg viewBox="0 0 240 124" aria-hidden="true">
+      <path d="M12 116a108 108 0 0 1 216 0" fill="none" stroke="var(--line)" stroke-width="7" stroke-linecap="round"/>
+      <path id="arc" d="M12 116a108 108 0 0 1 216 0" fill="none" stroke="var(--green)" stroke-width="7" stroke-linecap="round" pathLength="180"/>
+      <g stroke="var(--muted)" stroke-width="1.5">
+        <path d="M24 116h7 M52 48l5 5 M120 20v7 M188 48l-5 5 M216 116h-7"/>
+      </g>
+      <g id="horn" fill="var(--ink)">
+        <path d="M120 108L42 112a4 4 0 0 0 0 8l78 4z"/>
+        <circle cx="120" cy="116" r="8"/><circle cx="120" cy="116" r="3" fill="var(--paper)"/>
+      </g>
+    </svg>
+    <output id="degrees" for="angle">–</output>
+  </figure>
+  <fieldset disabled>
+    <input id="angle" aria-label="Servo angle" type="range" min="0" max="180" value="90">
+    <nav aria-label="Presets">
+      <button>0°</button><button>45°</button><button>90°</button><button>135°</button><button>180°</button>
+    </nav>
+    <form>
+      <label for="exact">Set exact angle</label>
+      <input id="exact" type="number" min="0" max="180" required value="90">
+      <button>Set</button>
+    </form>
+  </fieldset>
+  <footer><span id="state" role="status">Connecting…</span><span id="ack"></span><button hidden id="retry">Retry</button></footer>
+</main>
+<script>
+  const $ = selector => document.querySelector(selector);
+  const slider = $('#angle'), exact = $('#exact'), state = $('#state');
+  const buttons = document.querySelectorAll('nav button');
+  let pending, sending = false;
+
+  function paint(value) {
+    slider.value = exact.value = value;
+    $('#degrees').value = value + '°';
+    $('#horn').setAttribute('transform','rotate(' + value + ' 120 116)');
+    $('#arc').setAttribute('stroke-dasharray', value + ' 180');
+    for (const button of buttons) button.setAttribute('aria-pressed', parseInt(button.textContent) === value);
+  }
+
+  async function exchange(path) {
+    const response = await fetch(path, {cache:'no-store',signal:AbortSignal.timeout(8000)});
+    if (!response.ok) throw Error('HTTP ' + response.status);
+    const result = await response.json();
+    if (!Number.isInteger(result.angle) || result.angle < 0 || result.angle > 180) throw Error('Unexpected reply');
+    $('#ack').textContent = 'Board setpoint ' + result.angle + '°';
+    return result.angle;
+  }
+
+  function offline(error) {
+    pending = undefined;
+    $('fieldset').disabled = true;
+    state.textContent = error.message;
+    state.className = 'error';
+    $('#retry').hidden = false;
+    $('#ack').textContent = '';
+  }
+
+  async function connect() {
+    state.className = '';
+    state.textContent = 'Connecting…';
+    $('#retry').hidden = true;
+    try {
+      paint(await exchange('/status'));
+      $('fieldset').disabled = false;
+      state.textContent = 'Connected';
+    } catch (error) { offline(error); }
+  }
+
+  // Keep one request in flight. Dragging replaces the pending angle.
+  async function move(value) {
+    paint(value);
+    pending = value;
+    if (sending) return;
+    sending = true;
+    state.textContent = 'Sending…';
+    try {
+      while (pending !== undefined) {
+        const next = pending;
+        pending = undefined;
+        const confirmed = await exchange('/servo?angle=' + next);
+        if (pending === undefined) paint(confirmed);
+      }
+      state.textContent = 'Connected';
+    } catch (error) { offline(error); }
+    finally { sending = false; }
+  }
+
+  slider.oninput = () => move(slider.valueAsNumber);
+  for (const button of buttons) button.onclick = () => move(parseInt(button.textContent));
+  $('form').onsubmit = event => { event.preventDefault(); move(exact.valueAsNumber); };
+  $('#retry').onclick = connect;
+  connect();
+</script>
+</body>
+</html>

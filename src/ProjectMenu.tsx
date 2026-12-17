@@ -1,13 +1,13 @@
 import { useEffect, useRef, useState } from 'react';
-import { ChevronDown, FilePlus, FolderOpen, Lightbulb, Save, SaveAll } from 'lucide-react';
+import { ChevronDown, FilePlus, FolderOpen, Link2, Lightbulb, Save, SaveAll } from 'lucide-react';
 import { desktop } from './desktop.ts';
 
 interface Props {
   name: string; rename: (value: string) => void; dirty: boolean; locked: boolean;
-  create: () => void; open: () => void; example: () => void; save: (as: boolean) => void;
+  create: () => void; open: () => void; example: () => void; hybridExample: () => void; wireExample: () => void; spiExample: () => void; wirelessExample: () => void; save: (as: boolean) => void;
 }
 
-export function ProjectMenu({ name, rename, dirty, locked, create, open, example, save }: Props) {
+export function ProjectMenu({ name, rename, dirty, locked, create, open, example, hybridExample, wireExample, spiExample, wirelessExample, save }: Props) {
   const [shown, toggle] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -34,6 +34,10 @@ export function ProjectMenu({ name, rename, dirty, locked, create, open, example
     { name: desktop ? 'Save' : 'Export project', icon: Save, action: () => save(false) },
     ...(desktop ? [{ name: 'Save as…', icon: SaveAll, action: () => save(true) }] : []),
     { name: 'Blink example', icon: Lightbulb, action: example },
+    { name: 'Hybrid UART example', icon: Link2, action: hybridExample },
+    { name: 'Hybrid I²C example', icon: Link2, action: wireExample },
+    { name: 'Hybrid SPI example', icon: Link2, action: spiExample },
+    { name: 'Wireless servo example', icon: Link2, action: wirelessExample },
   ];
   return <div className="project" ref={menu} onBlur={e=>{if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) toggle(false);}}>
     <button className="quiet file-name" ref={trigger} aria-label="Project menu" title={name+' · Project menu'} aria-expanded={shown} onClick={()=>toggle(!shown)}>

@@ -3,10 +3,20 @@ import {installedCells,holderSlots,isHolder,kindOf,net,pin,terminals,type Layout
 
 export type Charge=Readonly<Record<string,number>>;
 export type Controls=Record<string,number>;
-export type Element={key:string;a:string;b:string;kind:'resistor'|'diode'|'capacitor'|'load';ohms:number;knee:number};
+export type Element={key:string;a:string;b:string;kind:'resistor'|'diode'|'capacitor'|'cell'|'load';ohms:number;knee:number};
 export type PowerReading={key:string;kind:PowerPart;volts:number;ma:number;issue:string;
-  ohms?:number;output?:number;enabled?:boolean;power?:boolean;signal?:number;meter?:number};
+  remainingMah?:number;ohms?:number;output?:number;enabled?:boolean;power?:boolean;signal?:number;meter?:number};
 export const stepSeconds=.02;
+// Educational lumped parameters. Charge holds the previous accepted time step.
+export const capacitorEsr=.35;
+export const capacityOf=(p:{capacityMah?:number})=>p.capacityMah??2500;
+export function motorModel(volts:number,percent:number,moving:boolean){
+  const load=Math.min(1,Math.max(0,percent/100));
+  const speed=Math.max(0,Math.min(1.2,volts/5)-load);
+  const stalled=load>0&&speed===0;
+  const current=stalled?700:(moving?160:10)+(moving?540:690)*load;
+  return {speed,stalled,ohms:5000/current};
+}
 
 // A nominal GL5528 curve. Individual sensors have a wide sensitivity spread.
 export function lightOhms(lux:number) {
@@ -20,7 +30,11 @@ export function stampPart(key:string,kind:PowerPart,layout:Layout,controls:Contr
   const load=(a:string,b:string,ohms:number,suffix='')=>add({key:key+suffix,a,b,kind:'load',ohms,knee:0});
   if(isHolder(kind)) {
     const count=holderSlots[kind];
-    if(installedCells(kind,p)===count) supply(a,b,3.7*count);
+    // Nominal series cells with 50 milliohms per cell including contacts.
+    const remaining=charge[key+':mah']??capacityOf(p);
+    const fraction=Math.min(1,remaining/capacityOf(p));
+    if(installedCells(kind,p)===count&&remaining>0)
+      add({key,a,b,kind:'cell',ohms:.05*count,knee:(3+.7*fraction)*count});
   } else if(kind==='ldr') {
     add({key,a,b,kind:'resistor',ohms:lightOhms(p.lux??100),knee:0});
   } else if(kind==='diode') {
@@ -28,7 +42,8 @@ export function stampPart(key:string,kind:PowerPart,layout:Layout,controls:Contr
     add({key,a,b,kind,ohms,knee});
   } else if(kind==='capacitor') {
     // Backward Euler companion model: i = C (Vnew - Vold) / dt.
-    add({key,a,b,kind,ohms:dt/((p.uf??1)*1e-6),knee:charge[key]??0});
+    add({key,a,b,kind,ohms:capacitorEsr+dt/((p.uf??1)*1e-6),knee:charge[key]??0});
+    load(a,b,1e8,':leakage');
   } else if(kind==='buck') {
     connect(b,d);
     // Reflect the previous pass's load back to the supply at an assumed 85% efficiency.
@@ -40,7 +55,8 @@ export function stampPart(key:string,kind:PowerPart,layout:Layout,controls:Contr
     const coil=p.coil??5;
     load(c,b,controls[key]?(coil===5?70:400):coil*500);
     load(a,p.activeLow?c:b,10000,':bias');
-    connect(common,controls[key]?no:d);
+    const contact=charge[key+':contact']??controls[key];
+    connect(common,contact?no:d);
   }
 }
 
@@ -56,7 +72,10 @@ export function readPart(key:string,kind:PowerPart,layout:Layout,fault:string,
   if(isHolder(kind)) {
     const slots=holderSlots[kind];
     reading.enabled=installedCells(kind,p)===slots;
-    if(reading.enabled) reading.ma=delivered(a);
+    if(reading.enabled) {
+      reading.ma=-ma;
+      if(ma>1)reading.issue='Reverse current into battery';
+    }
     else reading.issue='Open circuit · missing cells';
   } else if(kind==='ldr') reading.ohms=lightOhms(p.lux??100);
   else if(kind==='diode') {
@@ -70,14 +89,19 @@ export function readPart(key:string,kind:PowerPart,layout:Layout,fault:string,
     const output=diff(c,d);
     const set=p.setpoint??5;
     const limit=Math.max(0,v-1.5);
-    next[key]=on?Math.round(Math.min(set,limit)*1e5)/1e5:0;
+    // Estimate the load from the previous voltage pass. Clamp the regulated
+    // output under overload instead of delivering unlimited current.
+    const target=Math.min(set,limit);
+    const demand=output>0?delivered(c)*target/output:0;
+    const limited=demand>3000;
+    next[key]=on?Math.round(target*(limited?3000/demand:1)*1e5)/1e5:0;
     reading.enabled=on;
     reading.output=output;
     reading.ma=on?delivered(c):0;
     next[key+':load']=on?Math.round(Math.max(0,output*reading.ma/(850*v*v))*1e6)/1e6:0;
     if(on) reading.meter=p.showInput?v:output;
     reading.issue=v<-.1?'Reversed input':v>40?'Input over 40 V':!on?'Needs at least 4.5 V':
-      reading.ma>3000?'Over 3 A output rating':set>limit?'Limited by input voltage':'';
+      limited?'Current limited · 3 A':set>limit?'Limited by input voltage':'';
   } else {
     const supply=diff(c,b);
     const coil=p.coil??5;

@@ -5,3 +5,5 @@ src-tauri/gen/
 .verification/
 /releases/
 /scripts/__pycache__/
+
+/src-tauri/resources/esp-sdk/

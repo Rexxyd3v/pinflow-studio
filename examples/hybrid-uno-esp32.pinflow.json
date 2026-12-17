@@ -1,0 +1,271 @@
+{
+  "formatVersion": 1,
+  "name": "Hybrid UART · Uno and ESP32",
+  "board": "esp32",
+  "boardConfiguration": {
+    "fqbn": "esp32:esp32:esp32"
+  },
+  "workspace": {
+    "blocks": {
+      "languageVersion": 0,
+      "blocks": [
+        {
+          "type": "pf_cpp_sketch",
+          "x": 30,
+          "y": 25,
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "pf_cpp_function",
+                "fields": {
+                  "NAME": "setup",
+                  "HEAD": "void setup() {"
+                },
+                "inputs": {
+                  "DO": {
+                    "block": {
+                      "type": "pf_cpp_call",
+                      "fields": {
+                        "BEFORE": "\n ",
+                        "NAME": "Serial.begin",
+                        "SPACE": "",
+                        "ARGS": "115200",
+                        "AFTER": ";"
+                      },
+                      "next": {
+                        "block": {
+                          "type": "pf_cpp_call",
+                          "fields": {
+                            "BEFORE": "\n ",
+                            "NAME": "pinMode",
+                            "SPACE": "",
+                            "ARGS": "23, OUTPUT",
+                            "AFTER": ";"
+                          },
+                          "next": {
+                            "block": {
+                              "type": "pf_cpp_raw",
+                              "fields": {
+                                "CODE": "\n String ready = \"PINFLOW\";"
+                              },
+                              "next": {
+                                "block": {
+                                  "type": "pf_cpp_call",
+                                  "fields": {
+                                    "BEFORE": "\n ",
+                                    "NAME": "Serial.println",
+                                    "SPACE": "",
+                                    "ARGS": "ready + \"_QEMU_READY\"",
+                                    "AFTER": ";\n"
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                },
+                "next": {
+                  "block": {
+                    "type": "pf_cpp_raw",
+                    "fields": {
+                      "CODE": "\n"
+                    },
+                    "next": {
+                      "block": {
+                        "type": "pf_cpp_function",
+                        "fields": {
+                          "NAME": "loop",
+                          "HEAD": "void loop() {"
+                        },
+                        "inputs": {
+                          "DO": {
+                            "block": {
+                              "type": "pf_cpp_raw",
+                              "fields": {
+                                "CODE": "\n if (Serial.available()) {\n   String command = Serial.readStringUntil('\\n');\n   command.trim();\n   Serial.println(\"ECHO:\" + command);\n   digitalWrite(23, HIGH);\n }\n delay(10);\n"
+                              }
+                            }
+                          }
+                        },
+                        "next": {
+                          "block": {
+                            "type": "pf_cpp_raw",
+                            "fields": {
+                              "CODE": "\n"
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "pinConfiguration": {
+    "23": [
+      "output"
+    ]
+  },
+  "requiredLibraries": [],
+  "metadata": {
+    "createdAt": "2026-12-16T16:42:24.215Z",
+    "updatedAt": "2026-12-16T16:42:24.215Z"
+  },
+  "view": "circuit",
+  "circuit": {
+    "parts": {
+      "uno": {
+        "x": -87,
+        "z": 0
+      },
+      "breadboard": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "resistor": {
+        "x": 22.86,
+        "z": 5.08,
+        "turn": 0,
+        "holes": [
+          "BBH F22",
+          "BBH F27"
+        ],
+        "resistance": 220
+      },
+      "led": {
+        "x": 30.48,
+        "z": 10.16,
+        "turn": 0,
+        "holes": [
+          "BBH H27",
+          "BBH H28"
+        ],
+        "ledColor": "red"
+      },
+      "halfboard": {
+        "x": 0,
+        "z": 0
+      },
+      "espDev": {
+        "x": -11.43,
+        "z": 0,
+        "turn": 1,
+        "holes": [
+          "BBH B18",
+          "BBH B17",
+          "BBH B16",
+          "BBH B15",
+          "BBH B14",
+          "BBH B13",
+          "BBH B12",
+          "BBH B11",
+          "BBH B10",
+          "BBH B9",
+          "BBH B8",
+          "BBH B7",
+          "BBH B6",
+          "BBH B5",
+          "BBH B4",
+          "BBH I18",
+          "BBH I17",
+          "BBH I16",
+          "BBH I15",
+          "BBH I14",
+          "BBH I13",
+          "BBH I12",
+          "BBH I11",
+          "BBH I10",
+          "BBH I9",
+          "BBH I8",
+          "BBH I7",
+          "BBH I6",
+          "BBH I5",
+          "BBH I4"
+        ]
+      },
+      "resistor2": {
+        "x": 17.78,
+        "z": -7.62,
+        "turn": 0,
+        "holes": [
+          "BBH D20",
+          "BBH D25"
+        ],
+        "resistance": 1000
+      },
+      "resistor3": {
+        "x": 30.48,
+        "z": -12.7,
+        "turn": 0,
+        "holes": [
+          "BBH B25",
+          "BBH B30"
+        ],
+        "resistance": 2000
+      }
+    },
+    "wires": [
+      {
+        "a": "BBH J18",
+        "b": "BBH J22",
+        "color": "#e43738"
+      },
+      {
+        "a": "BBH J5",
+        "b": "BBH J28",
+        "color": "#303239",
+        "bends": [
+          {
+            "x": -3,
+            "z": 24
+          },
+          {
+            "x": 29,
+            "z": 24
+          }
+        ]
+      },
+      {
+        "a": "GND",
+        "b": "BBH A5",
+        "color": "#303239"
+      },
+      {
+        "a": "GND 1",
+        "b": "BBH A30",
+        "color": "#303239"
+      },
+      {
+        "a": "D1",
+        "b": "BBH A20",
+        "color": "#2475dd"
+      },
+      {
+        "a": "BBH A25",
+        "b": "BBH J15",
+        "color": "#2475dd"
+      },
+      {
+        "a": "D0",
+        "b": "BBH J16",
+        "color": "#eaa615"
+      }
+    ],
+    "flat": true
+  },
+  "code": "void setup() {\n Serial.begin(115200);\n pinMode(23, OUTPUT);\n String ready = \"PINFLOW\";\n Serial.println(ready + \"_QEMU_READY\");\n}\nvoid loop() {\n if (Serial.available()) {\n   String command = Serial.readStringUntil('\\n');\n   command.trim();\n   Serial.println(\"ECHO:\" + command);\n   digitalWrite(23, HIGH);\n }\n delay(10);\n}\n",
+  "hybrid": {
+    "enabled": true,
+    "board": "uno",
+    "code": "void setup() {\n  Serial.begin(115200);\n  pinMode(LED_BUILTIN, OUTPUT);\n  Serial.setTimeout(250);\n}\nvoid loop() {\n  Serial.println(\"PING\");\n  unsigned long start = millis();\n  while (millis() - start < 1500) {\n    if (Serial.available()) {\n      String reply = Serial.readStringUntil('\\n');\n      reply.trim();\n      if (reply == \"ECHO:PING\") {\n        digitalWrite(LED_BUILTIN, HIGH);\n        delay(250);\n        digitalWrite(LED_BUILTIN, LOW);\n        Serial.println(\"ACK\");\n      }\n    }\n  }\n}\n"
+  }
+}

@@ -211,6 +211,21 @@ main { display: flex; flex-direction: column; height: 100dvh; min-height: 440px;
 }
 .topbar .action-group button { min-height: 28px; padding: 3px 9px; border-radius: 6px; border-color: transparent; background: transparent; font-size: 13px; gap: 6px; }
 .topbar .action-group button .lucide { width: 15px; height: 15px; }
+.topbar .actions select {
+  height: 34px;
+  background: var(--low);
+  border: 1px solid var(--line);
+  border-radius: 7px;
+  font-size: 12px;
+  padding-inline: 6px;
+}
+.topbar:has(.actions select) { grid-template-columns: minmax(0,1fr) auto max-content; }
+@media (max-width: 1420px) {
+  .actions:has(select) .action-group span { display: none; }
+}
+@media (max-width: 1140px) {
+  .actions:has(select) .primary span { display: none; }
+}
 .topbar .actions .primary {
   min-height: 34px;
   padding-inline: 14px;
@@ -447,7 +462,12 @@ button.text-button { color: inherit; text-decoration: underline; background: non
 .source { background: var(--low); display: flex; height: 100%; flex-direction: column; }
 .source-bar,.source-foot { display: flex; align-items: center; gap: 10px; padding: 10px 18px; }
 .source-bar { background: var(--panel); border-bottom: 1px solid var(--line); }
-.source-bar button:first-of-type { margin-left: auto; }
+.source-bar { padding:0 12px 0 0; min-height:48px; min-width:0; gap:6px }
+.sketch-tabs {display:flex;align-self:stretch;flex:1;min-width:0;overflow-x:auto;scrollbar-width:thin}
+.sketch-tabs button {color:var(--muted);padding:0 14px;border:0;border-right:1px solid var(--line);border-radius:0;white-space:nowrap}
+.sketch-tabs button[aria-selected=true] {color:var(--hi);background:var(--canvas);box-shadow:inset 0 -2px var(--mint)}
+.sketch-tabs button[aria-selected=true] svg,.source-bar .run-tab svg {color:var(--focus)}
+.source-bar .run-tab {margin-left:4px}
 .source-bar button { flex: none; }
 .source-bar small { white-space: nowrap; padding-left: 12px; border-left: 1px solid var(--edge); }
 .source-code,.source-blank { flex: 1; min-height: 0; padding: 20px 0; overflow: auto; font: 15px/2 var(--mono); }
@@ -590,3 +610,32 @@ footer button { padding: 5px 7px; font-size: 13px; min-height: 29px; }
 .cpp-field-editor label {display:grid;gap:8px}
 .cpp-field-editor textarea {min-height:150px;resize:vertical;padding:10px;font:13px/1.6 var(--mono)}
 .cpp-field-editor form>div {display:flex;justify-content:flex-end;gap:8px;margin-top:10px}
+
+.pair-dialog {width:min(560px,92vw);max-height:90vh;overflow:auto;padding:20px;background:var(--panel);color:var(--text);border:1px solid var(--line);border-radius:10px}
+.pair-dialog::backdrop {background:#08090c88}
+.pair-dialog h2,.pair-options {display:flex;align-items:center;justify-content:space-between;gap:10px}
+.pair-dialog p {line-height:1.5;color:var(--muted)}
+.pair-dialog textarea,.pair-dialog pre {display:block;width:100%;margin:8px 0 14px;padding:10px;font:13px/1.5 Consolas,monospace;color:inherit;background:#8881;border:1px solid var(--line);border-radius:5px}
+.pair-dialog textarea {height:200px;resize:vertical;tab-size:2}
+.pair-dialog pre {max-height:110px;overflow:auto}
+.pair-dialog .primary {float:right}
+
+.board-run {display:flex;align-items:center;gap:6px;padding:12px 0;border-bottom:1px solid var(--line)}
+.board-run>div {flex:1;min-width:0}
+.board-run small {display:block;font-size:12px;color:var(--muted);margin-top:3px}
+.board-run button {gap:5px;padding:5px 9px}
+.pair-options strong {flex:1}
+.pair-dialog details {margin-top:16px}
+.pair-dialog summary {cursor:pointer;margin-bottom:12px}
+
+.serial-streams {display:flex;flex:1;min-height:128px;overflow-x:auto;overflow-y:hidden}
+.serial-stream:not([hidden]) {display:flex;flex-direction:column;flex:1 0 min(330px,100%);min-width:0;overflow:auto;border-top:1px solid var(--line)}
+.serial-stream + .serial-stream {border-left:1px solid var(--line)}
+.serial-stream .serial-toolbar {padding:4px 9px;font-size:12px}
+.serial-stream .serial-toolbar span {flex:1;min-width:64px}
+.serial-stream .serial-toolbar button {padding:3px 6px;min-height:25px}
+.serial-stream .console-body {margin:0;padding:4px 10px;background:var(--well)}
+.usb-bar [role=dialog]>div {flex-wrap:wrap}
+.usb-bar {max-height:160px;overflow:auto}
+
+.compile-progress{display:flex;align-items:center;gap:12px;padding:8px 18px;font-size:12px}.compile-progress progress{accent-color:var(--accent,#10a579);width:180px;height:5px}

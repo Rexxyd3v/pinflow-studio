@@ -2,9 +2,9 @@ import {headerBoards,headerPins,espFlipHeight,isCarrier,validSettings,type EspSe
 import {capacitorRatings,diodeProfiles,type Diode,ledProfiles,resistanceBands,type LedColor} from './componentValues.ts';
 
 export type Part = HeaderKind | 'capacitor' | 'diode' | 'ldr' | 'battery' | 'batteryPair' | 'batteryTriple' | 'batteryQuad' | 'buck' | 'relay' | 'trimmer' | 'activeBuzzer' | 'passiveBuzzer' | 'button' | 'rgb' | 'sonar' | 'servo' | 'lcd' | 'halfboard' | 'fullboard' | 'breadboard' | 'uno' | 'led' | 'resistor';
-export type Point = EspSettings & { x: number; z: number; hidden?: boolean; ledColor?:LedColor; resistance?:number; wiper?:number; uf?:number; rating?:number; diode?:Diode; coil?:5|12; lux?:number; cells?:number; setpoint?:number; showInput?:boolean; activeLow?:boolean; turn?: number; flipped?:boolean; holes?: string[] };
+export type Point = EspSettings & { x: number; z: number; hidden?: boolean; ledColor?:LedColor; resistance?:number; wiper?:number; lcdAddress?:number; loadPercent?:number; capacityMah?:number; uf?:number; rating?:number; diode?:Diode; coil?:5|12; lux?:number; cells?:number; setpoint?:number; showInput?:boolean; activeLow?:boolean; turn?: number; flipped?:boolean; holes?: string[] };
 export type Wire = { a: string; b: string; color: string; bends?: Pick<Point,"x"|"z">[]; flat?:boolean };
-export type Layout = { parts: Record<string, Point>; wires: Wire[]; flat?:boolean };
+export type Layout = { arm?:boolean; parts: Record<string, Point>; wires: Wire[]; flat?:boolean };
 
 export function setWireHeight(layout:Layout,flat:boolean,index?:number):Layout {
   if(index!==undefined) return {...layout,wires:layout.wires.map((w,i)=>i===index?{...w,flat}:w)};
@@ -380,6 +380,9 @@ function componentValues(part:Point|undefined) {
   return {
     ...(part?.usb!==undefined?{usb:part.usb}:{}),
     ...(part?.gpio?{gpio:part.gpio}:{}),
+    ...(part?.lcdAddress!==undefined?{lcdAddress:part.lcdAddress}:{}),
+    ...(part?.loadPercent!==undefined?{loadPercent:part.loadPercent}:{}),
+    ...(part?.capacityMah!==undefined?{capacityMah:part.capacityMah}:{}),
     ...(part?.uf!==undefined?{uf:part.uf}:{}),
     ...(part?.rating!==undefined?{rating:part.rating}:{}),
     ...(part?.diode!==undefined?{diode:part.diode}:{}),
@@ -498,7 +501,9 @@ export function removePart(layout:Layout,key:string):Layout {
     else delete next[id];
   }
   const wires=layout.wires.filter(w=>[w.a,w.b].every(id=>!removed.has(byId.get(id)!.part)));
-  return {...layout,parts:next,wires};
+  const result={...layout,parts:next,wires};
+  if(layout.arm && /^servo[234]?$/.test(key))delete result.arm;
+  return result;
 }
 
 export function emptyBench():Layout {
@@ -520,6 +525,9 @@ export function parseBench(value:unknown):Layout {
       if(p.uf!==undefined && (kind!=='capacitor'||!Number.isFinite(p.uf)||p.uf<.1||p.uf>100000)) return invalid();
       if(p.rating!==undefined && (kind!=='capacitor'||!capacitorRatings.includes(p.rating))) return invalid();
       if(p.diode!==undefined && (kind!=='diode'||typeof p.diode!=='string'||!Object.hasOwn(diodeProfiles,p.diode))) return invalid();
+      if(p.lcdAddress!==undefined && (kind!=='lcd'||![0x27,0x3f].includes(p.lcdAddress)))return invalid();
+      if(p.loadPercent!==undefined && (kind!=='servo'||!Number.isInteger(p.loadPercent)||p.loadPercent<0||p.loadPercent>100))return invalid();
+      if(p.capacityMah!==undefined && (!isHolder(kind)||!Number.isInteger(p.capacityMah)||p.capacityMah<100||p.capacityMah>5000))return invalid();
       if(p.coil!==undefined && (kind!=='relay'||![5,12].includes(p.coil))) return invalid();
       if(p.lux!==undefined && (kind!=='ldr'||!Number.isFinite(p.lux)||p.lux<0||p.lux>100000)) return invalid();
       if(p.cells!==undefined && (!isHolder(kind)||!Number.isInteger(p.cells)||p.cells<0||p.cells>holderSlots[kind])) return invalid();
@@ -550,6 +558,7 @@ export function parseBench(value:unknown):Layout {
     }
     const ends=saved.wires.flatMap(w=>[w.a,w.b]);
     if(new Set(ends).size!==ends.length) return invalid();
+    if(saved.arm!==undefined && (typeof saved.arm!=='boolean'||(saved.arm&&['servo','servo2','servo3','servo4'].some(k=>!saved.parts[k]||saved.parts[k].hidden))))return invalid();
     if(saved.wires.every(w=>/^#[a-f0-9]{6}$/i.test(w.color) && (w.bends===undefined || (Array.isArray(w.bends) && w.bends.every(p=>Number.isFinite(p.x)&&Number.isFinite(p.z)))) && [w.a,w.b].every(id=>valid.has(id)&&available(saved,byId.get(id)!)))) return saved;
   } catch {
     return invalid();
@@ -564,10 +573,20 @@ export function partCount(layout:Layout) {
   return Object.values(layout.parts).filter(p=>!p.hidden).length;
 }
 
+// Older saves can include hidden placeholders even when no ESP8266 is installed.
+export function hasLegacyEsp(layout?:Layout){
+  return !!layout && Object.entries(layout.parts).some(([id,p])=>kindOf(id)==='nodeWifi'&&!p.hidden);
+}
+
 function storedBench(key:string) {
   try {
     const json=localStorage.getItem(key);
-    return json?parseBench(JSON.parse(json)):undefined;
+    const layout=json?parseBench(JSON.parse(json)):undefined;
+    if(hasLegacyEsp(layout)){
+      if(json&&!localStorage.getItem(key+'.esp8266'))localStorage.setItem(key+'.esp8266',json);
+      return undefined;
+    }
+    return layout;
   } catch { return undefined; }
 }
 

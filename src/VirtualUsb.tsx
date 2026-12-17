@@ -1,15 +1,13 @@
 import {useEffect,useRef,useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {listen} from '@tauri-apps/api/event';
+import {tabLabel} from './sketchTabs.ts';
 import type {Simulation} from './useSimulation';
 
 type Props={url:string;sim:Simulation;board:string};
-type Reply={id:string;request:boolean;granted:boolean;open:boolean;baud:number;bytes:number[]};
-function valid(r:Reply){
-  return r && typeof r.id==='string' && /^[a-f0-9-]{36}$/.test(r.id) &&
-    Array.isArray(r.bytes) && r.bytes.length<=4096 &&
-    r.bytes.every(n=>Number.isInteger(n)&&n>=0&&n<=255);
-}
+type Grant={key:string;rate:number;out:number[];channel:NonNullable<ReturnType<Simulation['claim']>>};
+type Reply={id:string;seq:number;request:boolean;ports:{token:string;open:boolean;baud:number;bytes:number[]}[]};
+let sequence=0;
 
 export function VirtualUsb({url,sim,board}:Props){
   const live=useRef(sim);
@@ -17,79 +15,101 @@ export function VirtualUsb({url,sim,board}:Props){
   const [asking,ask]=useState(false);
   const [physical,physicalMode]=useState(false);
   const [notice,show]=useState('');
-  const answer=useRef('');
+  const answer=useRef<{key:string;id?:number}|null>(null);
+  const disconnect=useRef<(key:string)=>void>(()=>{});
   const origin=new URL(url).origin;
-  const available=sim.running && sim.activeKey && sim.latest?.listening && !!sim.latest.baud;
-  const hint=!sim.activeKey?'Place '+board+' in Circuit':!sim.running?'Run simulation on '+board:
-    sim.latest?.loader?'Exit download mode':'Waiting for Serial.begin()';
+  const owned=sim.keys.filter(key=>sim.portFor(key).owned);
+  const free=sim.keys.filter(key=>{
+    const p=sim.portFor(key);
+    return p.mounted&&p.baud&&!p.owned;
+  });
   useEffect(()=>{
-    let id='',owner='',disposed=false,busy=false,last=0,out:number[]=[];
-    const release=()=>{
-      owner='';out=[];
-      live.current.serialSink.current=null;
-      live.current.setWebOwnsPort(false);
-    };
-    const receive=(bytes:Uint8Array)=>{
-      if(out.length+bytes.length>16384){answer.current='detach';return}
-      out.push(...bytes);
-    };
-    const rate=()=>{
-      const s=live.current;
-      return s.running && s.activeKey && s.latest?.listening ? s.latest.baud||0 : 0;
+    let id='',disposed=false,busy=0,last=0;
+    const grants=new Map<string,Grant>();
+    function release(token:string){
+      grants.get(token)?.channel.close();
+      grants.delete(token);
+    }
+    function reset(){
+      for(const token of grants.keys())release(token);
+      answer.current=null;
+      ask(false);
+    }
+    disconnect.current=key=>{
+      for(const [token,g] of grants)if(g.key===key)release(token);
     };
     const stop=listen<[string,string]>('usb-result',({payload:[source,json]})=>{
       if(disposed||source!==origin)return;
-      busy=false;
       let r:Reply;
-      try{r=JSON.parse(json)}catch{return}
-      if(!valid(r))return;
-      if(id!==r.id){release();id=r.id;answer.current='';ask(false)}
-      // A poll sent before the user clicked can still report a pending chooser.
-      ask(!physical && r.request===true && !owner && !answer.current);
-      if(!owner)return;
-      if(!r.granted || !rate() || owner!==id){release();return}
-      if(r.open && Number.isInteger(r.baud) && Math.abs(rate()-r.baud)<=r.baud*.04 && r.bytes.length){
-        live.current.writeBytes(Uint8Array.from(r.bytes));
+      try{r=JSON.parse(json)}catch{return;}
+      if(!r||r.seq!==busy||!busy||typeof r.id!=='string'||!/^[a-f0-9-]{36}$/.test(r.id)||!Array.isArray(r.ports))return;
+      busy=0;
+      if(id!==r.id){reset();id=r.id;}
+      ask(!physical&&r.request===true&&!answer.current);
+      const seen=new Set<string>();
+      for(const p of r.ports){
+        const g=grants.get(p?.token);
+        if(!g||seen.has(p.token)||!g.channel.active())continue;
+        if(!Array.isArray(p.bytes)||p.bytes.length>4096||!p.bytes.every(n=>Number.isInteger(n)&&n>=0&&n<=255))continue;
+        seen.add(p.token);
+        if(p.open===true&&Number.isInteger(p.baud)&&p.baud>0&&Math.abs(g.rate-p.baud)<=p.baud*.04&&p.bytes.length)
+          g.channel.send(Uint8Array.from(p.bytes));
       }
+      for(const token of grants.keys())if(!seen.has(token))release(token);
     });
     function poll(){
       const now=performance.now();
-      if(busy && now-last<1500)return;
-      if(busy && owner){release();show('USB connection timed out')}
-      busy=true;last=now;
-      const action=answer.current;
-      answer.current='';
-      const speed=rate();
-      if(action==='allow' && speed && id && !physical){
-        owner=id;
-        live.current.serialSink.current=receive;
-        live.current.setWebOwnsPort(true);
-        show('');
+      if(busy&&now-last<1500)return;
+      if(busy&&grants.size){reset();show('USB connection timed out');}
+      const seq=busy=++sequence;
+      last=now;
+      const choice=answer.current;
+      answer.current=null;
+      let action=choice?'deny':'';
+      if(choice?.key&&id&&!physical){
+        const {key}=choice;
+        const info=live.current.portFor(key);
+        if(info.mounted&&info.baud&&info.id===choice.id){
+          const token=crypto.randomUUID();
+          const out:number[]=[];
+          const channel=live.current.claim(key,info.id!,bytes=>{
+            if(out.length+bytes.length>16384){release(token);show(tabLabel(key)+' buffer full');return;}
+            out.push(...bytes);
+          });
+          if(channel){grants.set(token,{key,rate:info.baud,out,channel});action=token;show('');}
+        }
       }
-      if(owner && (!speed || action==='detach'||live.current.serialSink.current!==receive))release();
-      const packet={origin,id,physical,answer:action,rate:speed,detach:!owner,
-        bytes:out.splice(0,4096),capacity:Math.max(0,4096-(live.current.latest?.queued??0))};
-      void invoke('usb_exchange',{packet}).catch(()=>{busy=false});
+      const ports=[];
+      for(const [token,g] of grants){
+        const info=live.current.portFor(g.key);
+        if(!g.channel.active()||info.baud!==g.rate||!info.mounted){release(token);continue;}
+        ports.push({token,rate:g.rate,bytes:g.out.splice(0,4096),capacity:Math.max(0,4096-info.queued)});
+      }
+      void invoke('usb_exchange',{packet:{origin,id,seq,physical,answer:action,ports}})
+        .catch(()=>{if(!disposed&&busy===seq){busy=0;reset();}});
     }
     const timer=setInterval(poll,physical?300:50);
-    return ()=>{
-      disposed=true;clearInterval(timer);void stop.then(off=>off());
-      release();ask(false);answer.current='';
-    };
-  },[origin,url,physical]);
+    return ()=>{disposed=true;clearInterval(timer);void stop.then(off=>off());reset();};
+  },[origin,physical]);
+
+  const choose=(key:string)=>{answer.current={key,id:sim.portFor(key).id};ask(false);};
+  const hint=!sim.keys.length?'Run simulation on '+board:owned.length===sim.keys.length?'All virtual ports connected':'Waiting for Serial.begin()';
   return <div className="usb-bar">
     {asking?<div role="dialog" aria-label="Select serial port">
       <strong>{origin}</strong> requests serial access
-      <div>{available?<button onClick={()=>{answer.current='allow';ask(false)}}>Connect {board} · Virtual USB</button>
-        :<span>{hint}</span>}
-        <button onClick={()=>{answer.current='deny';ask(false)}}>Cancel</button></div>
+      <div>{free.map(key=><button key={key} onClick={()=>choose(key)}>Connect {tabLabel(key)} · Virtual USB</button>)}
+        {!free.length&&<span>{hint}</span>}
+        <button onClick={()=>choose('')}>Cancel</button></div>
     </div>:<>
-      <select aria-label="USB source" value={physical?'physical':'virtual'} disabled={sim.webOwnsPort}
-        onChange={e=>{physicalMode(e.target.value==='physical');show('')}}>
+      <select aria-label="USB source" value={physical?'physical':'virtual'} disabled={!!owned.length}
+        onChange={e=>{physicalMode(e.target.value==='physical');show('');}}>
         <option value="virtual">Virtual USB</option><option value="physical">Physical USB</option>
       </select>
-      <span>{physical?'Use the browser port picker':notice || (available?board+(sim.webOwnsPort?' · Connected':' · Ready'):hint)}</span>
-      {sim.webOwnsPort&&<button onClick={()=>answer.current='detach'}>Disconnect</button>}
+      {physical?<span>Use the browser port picker</span>:<>
+        {owned.map(key=><button key={key} title={'Disconnect '+tabLabel(key)} onClick={()=>disconnect.current(key)}>
+          {tabLabel(key)} · Disconnect</button>)}
+        {notice?<span>{notice}</span>:free.length?<span>{free.length===1?tabLabel(free[0]):free.length+' ports'} · Ready</span>:!owned.length&&<span>{hint}</span>}
+      </>}
     </>}
-  </div>
+  </div>;
 }

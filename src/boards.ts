@@ -1,5 +1,7 @@
 import {wifiPins} from './espPins.ts';
 export type BoardId = 'uno' | 'nano' | 'esp8266' | 'esp32' | 'nodemcu';
+// Keep the legacy ID decodable so the file picker can explain incompatible projects.
+export const supportedBoards=['uno','nano','esp32','nodemcu'] as const satisfies readonly BoardId[];
 export type PinUse = 'digital' | 'analog' | 'pwm' | 'output' | 'pullup';
 
 interface Board {

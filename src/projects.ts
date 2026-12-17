@@ -1,7 +1,8 @@
 import * as Blockly from 'blockly';
+import {boardFor} from './sketchTabs.ts';
 import { blockTypes } from './blocks.ts';
 import { parseBench, type Layout } from './bench.ts';
-import { boards } from './boards.ts';
+import { boards,isAvr,supportedBoards } from './boards.ts';
 import type { BoardId } from './boards.ts';
 import type { Generation } from './generator.ts';
 
@@ -15,6 +16,9 @@ export interface Project {
   board: BoardId;
   boardConfiguration: { fqbn: string };
   workspace: WorkspaceState;
+  activePart?:string;
+  sketches?:Record<string,{code:string;workspace?:WorkspaceState}>;
+  hybrid?: import('./hybrid.ts').Peer & {enabled:boolean};
   circuit?: Layout;
   code?: string;
   view?: 'circuit' | 'code' | 'blocks';
@@ -123,10 +127,34 @@ export function parseProject(source: string): Project {
       !record(data.metadata) || !timestamp(data.metadata.createdAt) || !timestamp(data.metadata.updatedAt)) {
     throw new Error('This PinFlow project has missing or invalid settings.');
   }
+  if(data.hybrid!==undefined){
+    const h=data.hybrid;
+    if(!record(h)||(h.key!==undefined&&(typeof h.key!=='string'||boardFor(h.key)!==h.board||h.key===data.activePart))||typeof h.code!=='string'||typeof h.enabled!=='boolean'||
+       !supportedBoards.some(id=>id===h.board && (!h.enabled||isAvr(id)!==isAvr(data.board as BoardId))))
+      throw new Error('Invalid hybrid board or sketch.');
+  }
   if(data.circuit!==undefined) parseBench(data.circuit);
   if(data.code!==undefined && typeof data.code!=='string') throw new Error('The project contains invalid Arduino code.');
   if(data.view!==undefined && !['circuit','code','blocks'].some(view=>view===data.view))
     throw new Error('The project contains an invalid workspace view.');
+  if(data.activePart!==undefined && (typeof data.activePart!=='string'||boardFor(data.activePart)!==data.board))
+    throw new Error('Invalid active sketch board.');
+  if(data.sketches!==undefined){
+    if(!record(data.sketches))throw new Error('Invalid sketch tabs.');
+    for(const [key,sketch] of Object.entries(data.sketches)){
+      if(!boardFor(key)||key===data.activePart||!record(sketch)||typeof sketch.code!=='string')
+        throw new Error('Invalid board sketch.');
+      if(sketch.workspace!==undefined){
+        if(!record(sketch.workspace))throw new Error('Invalid board blocks.');
+        checkWorkspace(sketch.workspace);
+        const other=new Blockly.Workspace();
+        try{
+          checkBlockConnections(sketch.workspace,other);
+          Blockly.serialization.workspaces.load(sketch.workspace,other,{recordUndo:false});
+        }finally{other.dispose();}
+      }
+    }
+  }
   checkWorkspace(data.workspace);
 
   // Validate with the same serializers before replacing the user's visible workspace.

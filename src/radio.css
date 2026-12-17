@@ -1,0 +1,32 @@
+.radio-row{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.web-pane .radio-panel button,.web-pane .radio-panel select,.web-pane .radio-panel input,.web-pane .radio-panel textarea{
+  width:auto;max-width:100%;border:1px solid var(--line);padding:4px 8px;border-radius:5px;
+  background:var(--panel);color:inherit;font:inherit;min-height:28px;height:auto
+}
+.web-pane .radio-panel button[aria-pressed=true]{background:#159e7824;box-shadow:inset 0 -2px #159e78}
+.web-pane .radio-panel{flex:1;min-height:0;overflow:auto;overflow-wrap:anywhere;padding:16px;line-height:1.5}
+.web-pane .radio-panel form{padding:8px 0;gap:6px;flex-wrap:wrap;border:none}
+.web-pane .radio-panel input:focus{border-color:#159e78}
+.web-pane .radio-panel textarea{width:100%;resize:vertical}
+.web-pane .radio-panel p{font-size:12px;opacity:.8;margin:4px 0 10px}
+.web-pane .radio-panel .radio-node{border-top:1px solid var(--line);padding:12px 0}
+.radio-row>b{margin-right:auto}
+.web-pane .radio-panel pre{background:#8881;max-height:200px;overflow:auto;white-space:pre-wrap;padding:10px;border-radius:5px}
+.web-pane .radio-panel .endpoint{display:inline-flex;margin:0 4px 4px 0}
+.radio-page{padding:12px;border:1px solid var(--line);border-radius:6px;margin-bottom:8px}
+.radio-page h2{margin:0;font-size:16px}
+.radio-page label{border:none;background:none;padding:0;gap:8px}
+.web-pane .web-content[hidden],.web-pane [hidden].radio-view{display:none}
+.radio-view{display:flex;min-height:0;flex:1}
+
+.wifi-live{display:flex;flex-direction:column;min-width:0;flex:1}
+.wifi-live>div{flex:1;min-height:0}
+.wifi-live p{padding:12px}
+
+.wifi-network{border:1px solid var(--line);border-radius:8px;padding:12px;margin:12px 0}
+.wifi-network .radio-row{gap:10px}
+.wifi-network .radio-row>div>div{font-size:12px;opacity:.75}
+.web-pane .wifi-network form{padding:12px 0 0}
+.wifi-network [role=alert]{width:100%;color:#cc5241}
+.web-pane .wifi-network form button:last-of-type{background:#087956;color:white;border-color:#087956;padding-inline:15px}
+

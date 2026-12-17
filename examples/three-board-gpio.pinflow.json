@@ -1,0 +1,268 @@
+{
+  "formatVersion": 1,
+  "name": "Three-board GPIO",
+  "board": "uno",
+  "boardConfiguration": {
+    "fqbn": "arduino:avr:uno"
+  },
+  "workspace": {
+    "blocks": {
+      "languageVersion": 0,
+      "blocks": [
+        {
+          "type": "pf_cpp_sketch",
+          "x": 30,
+          "y": 25,
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "pf_cpp_raw",
+                "fields": {
+                  "CODE": "// Each ESP32 drives a different input on the Uno.\n"
+                },
+                "next": {
+                  "block": {
+                    "type": "pf_cpp_function",
+                    "fields": {
+                      "NAME": "setup",
+                      "HEAD": "void setup() {"
+                    },
+                    "inputs": {
+                      "DO": {
+                        "block": {
+                          "type": "pf_cpp_call",
+                          "fields": {
+                            "BEFORE": "\n  ",
+                            "NAME": "Serial.begin",
+                            "SPACE": "",
+                            "ARGS": "115200",
+                            "AFTER": ";"
+                          },
+                          "next": {
+                            "block": {
+                              "type": "pf_cpp_call",
+                              "fields": {
+                                "BEFORE": "\n  ",
+                                "NAME": "pinMode",
+                                "SPACE": "",
+                                "ARGS": "4, INPUT",
+                                "AFTER": ";"
+                              },
+                              "next": {
+                                "block": {
+                                  "type": "pf_cpp_call",
+                                  "fields": {
+                                    "BEFORE": "\n  ",
+                                    "NAME": "pinMode",
+                                    "SPACE": "",
+                                    "ARGS": "5, INPUT",
+                                    "AFTER": ";"
+                                  },
+                                  "next": {
+                                    "block": {
+                                      "type": "pf_cpp_call",
+                                      "fields": {
+                                        "BEFORE": "\n  ",
+                                        "NAME": "pinMode",
+                                        "SPACE": "",
+                                        "ARGS": "LED_BUILTIN, OUTPUT",
+                                        "AFTER": ";\n"
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "next": {
+                      "block": {
+                        "type": "pf_cpp_raw",
+                        "fields": {
+                          "CODE": "\n\n"
+                        },
+                        "next": {
+                          "block": {
+                            "type": "pf_cpp_function",
+                            "fields": {
+                              "NAME": "loop",
+                              "HEAD": "void loop() {"
+                            },
+                            "inputs": {
+                              "DO": {
+                                "block": {
+                                  "type": "pf_cpp_call",
+                                  "fields": {
+                                    "BEFORE": "\n  int a = ",
+                                    "NAME": "digitalRead",
+                                    "SPACE": "",
+                                    "ARGS": "4",
+                                    "AFTER": ";"
+                                  },
+                                  "next": {
+                                    "block": {
+                                      "type": "pf_cpp_call",
+                                      "fields": {
+                                        "BEFORE": "\n  int b = ",
+                                        "NAME": "digitalRead",
+                                        "SPACE": "",
+                                        "ARGS": "5",
+                                        "AFTER": ";"
+                                      },
+                                      "next": {
+                                        "block": {
+                                          "type": "pf_cpp_call",
+                                          "fields": {
+                                            "BEFORE": "\n  ",
+                                            "NAME": "digitalWrite",
+                                            "SPACE": "",
+                                            "ARGS": "LED_BUILTIN, a && b",
+                                            "AFTER": ";"
+                                          },
+                                          "next": {
+                                            "block": {
+                                              "type": "pf_cpp_call",
+                                              "fields": {
+                                                "BEFORE": "\n  ",
+                                                "NAME": "Serial.print",
+                                                "SPACE": "",
+                                                "ARGS": "\"UNO \"",
+                                                "AFTER": ";"
+                                              },
+                                              "next": {
+                                                "block": {
+                                                  "type": "pf_cpp_call",
+                                                  "fields": {
+                                                    "BEFORE": "\n  ",
+                                                    "NAME": "Serial.print",
+                                                    "SPACE": "",
+                                                    "ARGS": "a",
+                                                    "AFTER": ";"
+                                                  },
+                                                  "next": {
+                                                    "block": {
+                                                      "type": "pf_cpp_call",
+                                                      "fields": {
+                                                        "BEFORE": "\n  ",
+                                                        "NAME": "Serial.println",
+                                                        "SPACE": "",
+                                                        "ARGS": "b",
+                                                        "AFTER": ";"
+                                                      },
+                                                      "next": {
+                                                        "block": {
+                                                          "type": "pf_cpp_call",
+                                                          "fields": {
+                                                            "BEFORE": "\n  ",
+                                                            "NAME": "delay",
+                                                            "SPACE": "",
+                                                            "ARGS": "200",
+                                                            "AFTER": ";\n"
+                                                          }
+                                                        }
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "pinConfiguration": {},
+  "requiredLibraries": [],
+  "metadata": {
+    "createdAt": "2026-12-17T09:15:27.156Z",
+    "updatedAt": "2026-12-17T09:15:27.156Z"
+  },
+  "code": "// Each ESP32 drives a different input on the Uno.\nvoid setup() {\n  Serial.begin(115200);\n  pinMode(4, INPUT);\n  pinMode(5, INPUT);\n  pinMode(LED_BUILTIN, OUTPUT);\n}\n\nvoid loop() {\n  int a = digitalRead(4);\n  int b = digitalRead(5);\n  digitalWrite(LED_BUILTIN, a && b);\n  Serial.print(\"UNO \");\n  Serial.print(a);\n  Serial.println(b);\n  delay(200);\n}",
+  "circuit": {
+    "parts": {
+      "uno": {
+        "x": -54,
+        "z": 0
+      },
+      "breadboard": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "resistor": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "led": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "espDev": {
+        "x": 20,
+        "z": -31
+      },
+      "espDev2": {
+        "x": 67,
+        "z": 31
+      }
+    },
+    "wires": [
+      {
+        "a": "ESP GND1",
+        "b": "GND",
+        "color": "#303239"
+      },
+      {
+        "a": "ESP GND2",
+        "b": "ESP2 GND1",
+        "color": "#303239"
+      },
+      {
+        "a": "ESP D23",
+        "b": "D4",
+        "color": "#2475dd"
+      },
+      {
+        "a": "ESP2 D23",
+        "b": "D5",
+        "color": "#e43738"
+      },
+      {
+        "a": "ESP2 D18",
+        "b": "ESP2 GND2",
+        "color": "#303239"
+      }
+    ],
+    "flat": true
+  },
+  "view": "circuit",
+  "activePart": "uno",
+  "sketches": {
+    "espDev": {
+      "code": "// Ground GPIO18 to select the slower pulse rate.\nvoid setup() {\n  Serial.begin(115200);\n  pinMode(18, INPUT_PULLUP);\n  pinMode(23, OUTPUT);\n  pinMode(2, OUTPUT);\n}\n\nvoid loop() {\n  bool fast = digitalRead(18);\n  bool high = (millis() / (fast ? 500 : 1200)) % 2;\n  digitalWrite(23, high);\n  digitalWrite(2, high);\n  Serial.print(fast ? \"FAST \" : \"SLOW \");\n  Serial.println(high);\n  delay(100);\n}"
+    },
+    "espDev2": {
+      "code": "// Ground GPIO18 to select the slower pulse rate.\nvoid setup() {\n  Serial.begin(115200);\n  pinMode(18, INPUT_PULLUP);\n  pinMode(23, OUTPUT);\n  pinMode(2, OUTPUT);\n}\n\nvoid loop() {\n  bool fast = digitalRead(18);\n  bool high = (millis() / (fast ? 500 : 1200)) % 2;\n  digitalWrite(23, high);\n  digitalWrite(2, high);\n  Serial.print(fast ? \"FAST \" : \"SLOW \");\n  Serial.println(high);\n  delay(100);\n}"
+    }
+  }
+}

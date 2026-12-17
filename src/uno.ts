@@ -1,5 +1,8 @@
+import {installSpi} from './avrSpi.ts';
+import type {SpiPort} from './spi.ts';
+import {installWire,type AvrWire} from './avrWire.ts';
 import {
-  AVRTWI, twiConfig, AVRIOPort, AVRTimer, AVRUSART, AVRADC, CPU, PinState, avrInstruction,
+  AVRIOPort, AVRTimer, AVRUSART, AVRADC, CPU, PinState, avrInstruction,
   portBConfig, portCConfig, portDConfig, timer0Config, timer1Config, timer2Config, usart0Config, adcConfig,
 } from 'avr8js';
 
@@ -37,7 +40,31 @@ export function decodeUno(hex: string) {
 }
 
 export type UnoSerial = { incoming:number[]; outgoing:number[]; listening:boolean;baud?:number };
-export function createUno(hex: string, pins?:{driven:number;pullups?:number;servoPulseUs?:Record<number,number>;pwm?:Record<number,number>;tones?:Record<number,{hz:number;duty:number}>}, bus?:LcdNetwork, inputs?:{wiring:DigitalWiring;serial?:UnoSerial}) {
+
+// AVR8js 0.21 clears RXC on writes to UCSR0A/B, including the Arduino core's
+// transmit interrupt toggles. A byte received during Serial.print must remain
+// pending until UDR is read or the receiver is disabled.
+export function createUnoUart(cpu:CPU) {
+  const uart=new AVRUSART(cpu,usart0Config,cyclesPerMs*1000);
+  const {UCSRA,UCSRB,rxCompleteInterrupt}=usart0Config;
+  const rx={address:rxCompleteInterrupt,flagRegister:UCSRA,flagMask:0x80,
+    enableRegister:UCSRB,enableMask:0x80,constant:true};
+  for(const address of [UCSRA,UCSRB]){
+    const write=cpu.writeHooks[address];
+    cpu.writeHooks[address]=(...args)=>{
+      const unread=cpu.data[UCSRA]&rx.flagMask;
+      const handled=write(...args);
+      if(unread){
+        if(uart.rxEnable)cpu.setInterruptFlag(rx);
+        else cpu.clearInterrupt(rx);
+      }
+      return handled;
+    };
+  }
+  return uart;
+}
+
+export function createUno(hex: string, pins?:{driven:number;pullups?:number;servoPulseUs?:Record<number,number>;pwm?:Record<number,number>;tones?:Record<number,{hz:number;duty:number}>}, bus?:LcdNetwork, inputs?:{wiring:DigitalWiring;serial?:UnoSerial;wire?:AvrWire;spi?:SpiPort}) {
   const cpu = new CPU(decodeUno(hex));
   const b = new AVRIOPort(cpu, portBConfig);
   const c = new AVRIOPort(cpu, portCConfig);
@@ -45,6 +72,8 @@ export function createUno(hex: string, pins?:{driven:number;pullups?:number;serv
   const pulses=new ServoPulses();
   const gpio=Array.from({length:20},(_,pin)=>({port:pin<8?d:pin<14?b:c,bit:pin<8?pin:pin<14?pin-8:pin-14}));
   const state=(pin:number)=>gpio[pin].port.pinState(gpio[pin].bit);
+  const spiTarget=inputs?.spi&&installSpi(cpu,inputs.spi,()=>
+    gpio.flatMap((_,n)=>state(n)===PinState.Low?[n]:[]));
   const rising=new Float64Array(20).fill(-Infinity);
   const falling=new Float64Array(20).fill(-Infinity);
   const duty=new Float64Array(20);
@@ -114,7 +143,7 @@ export function createUno(hex: string, pins?:{driven:number;pullups?:number;serv
     });
   }
   for (const config of [timer0Config, timer1Config, timer2Config]) new AVRTimer(cpu, config);
-  const uart=new AVRUSART(cpu, usart0Config, cyclesPerMs * 1000);
+  const uart=createUnoUart(cpu);
   const serial=inputs?.serial;
   // Each byte takes one frame at the baud rate set by the sketch. Queue the
   // next frame only after the AVR receives this one, even within a single tick.
@@ -128,18 +157,7 @@ export function createUno(hex: string, pins?:{driven:number;pullups?:number;serv
     uart.onRxComplete=receive;
   }
   const adc=new AVRADC(cpu, adcConfig);
-  if(bus) {
-    const twi=new AVRTWI(cpu,twiConfig,16_000_000);
-    // Nine SCL periods per byte including the acknowledge bit.
-    const transfer=(fn:()=>void)=>cpu.addClockEvent(fn,Math.round(9*16_000_000/twi.sclFrequency));
-    twi.eventHandler={
-      start(){twi.completeStart();},
-      stop(){bus.stop();twi.completeStop();},
-      connectToSlave(address){transfer(()=>twi.completeConnect(bus.connect(address)));},
-      writeByte(value){transfer(()=>twi.completeWrite(bus.write(value)));},
-      readByte(){transfer(()=>twi.completeRead(bus.read()));},
-    };
-  }
+  if(bus)installWire(cpu,bus,inputs?.wire);
   let target = 0;
   return function runFor(ms: number) {
     if(inputs && inputs.wiring!==wiring) {
@@ -163,6 +181,8 @@ export function createUno(hex: string, pins?:{driven:number;pullups?:number;serv
     if(serial) {serial.listening=uart.rxEnable;serial.baud=uart.baudRate;}
     let outputs = 0, driven=0,pullups=0;
     for (const [pin,{port,bit}] of gpio.entries()) {
+      // The SPI adapter shifts MISO independently of the PORT latch.
+      if(pin===12&&spiTarget?.())continue;
       const state=port.pinState(bit);
       if(state===PinState.InputPullUp) pullups|=1<<pin;
       if(state===PinState.High || state===PinState.Low) driven|=1<<pin;

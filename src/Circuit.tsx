@@ -3,7 +3,7 @@ import type { Generation } from './generator.ts';
 import { type Simulation, type Sample } from './useSimulation.ts';
 
 export type Probe = {
-  sim: Simulation;
+  sim: Simulation['probeState'];
   board: BoardId;
   pin: string;
   setPin: (pin: string) => void;
@@ -11,10 +11,6 @@ export type Probe = {
 };
 
 function pinLabel(board: BoardId, pin: string) {
-  if(board==='esp8266') {
-    const i=boards.esp8266.digital.indexOf(pin);
-    return (i<9?'D'+i:i===9?'RX':'TX')+' · GPIO '+pin;
-  }
   return isAvr(board)?'D'+pin:'GPIO '+pin;
 }
 
@@ -25,6 +21,7 @@ function isHigh(sample: Sample | undefined, pin: string) {
 
 function Trace({ probe }: { probe: Probe }) {
   const { pin, sim } = probe;
+  const pwm=sim.qemu&&!isAvr(probe.board)?sim.latest?.tones?.[Number(pin)]:undefined;
   const end = Math.max(4000, sim.latest?.ms ?? 0);
   const start = end - 4000;
   const samples = sim.samples;
@@ -55,15 +52,15 @@ function Trace({ probe }: { probe: Probe }) {
         <text x="5" y="18">H</text><text x="5" y="63">L</text>
       </svg>
     </div>
-    <dl className="readings"><dt>Frequency</dt><dd>{period ? (1000/period).toFixed(2)+' Hz' : '—'}</dd>
-      <dt>Duty cycle</dt><dd>{period && prev !== undefined && fall !== undefined ? Math.round((fall-prev)/period*100)+'%' : '—'}</dd></dl>
+    <dl className="readings"><dt>Frequency</dt><dd>{pwm?pwm.hz+' Hz':period ? (1000/period).toFixed(2)+' Hz' : '—'}</dd>
+      <dt>Duty cycle</dt><dd>{pwm?(pwm.duty*100).toFixed(2)+'%':period && prev !== undefined && fall !== undefined ? Math.round((fall-prev)/period*100)+'%' : '—'}</dd></dl>
   </>;
 }
 
 export function Inspector({ probe }: { probe: Probe }) {
   const { sim, board, pin, setPin, pins } = probe;
   const high = isHigh(sim.latest,pin);
-  const level = sim.running ? high ? 'HIGH' : 'LOW' : 'Idle';
+  const level = sim.qemu && sim.latest?.tones?.[Number(pin)]?'PWM':sim.running ? high ? 'HIGH' : 'LOW' : 'Idle';
   const options = boards[board].digital.filter(p=>!p.startsWith('A') && !boards[board].inputOnly.includes(p));
   return <>
     <section>
@@ -76,10 +73,10 @@ export function Inspector({ probe }: { probe: Probe }) {
         <code className={high?'level high':'level'}>{level}</code>
       </div>
       <Trace probe={probe} />
-      {!isAvr(board) && <p className="preview-note">GPIO preview runs on the first matching board in Circuit. Use digital I/O, analogRead, delay, Serial and I²C LCD.</p>}
+      {!isAvr(board) && <p className="preview-note">QEMU runs compiled ESP32 firmware on the first matching board. The trace shows sampled pin levels.</p>}
     </section>
     <section className="pin-section">
-      <h3>Digital pins <small>{board==='nano'?'Nano':board==='esp8266'?'ESP8266':board === 'uno' ? 'UNO R3' : 'ESP32'}</small></h3>
+      <h3>Digital pins <small>{board==='nano'?'Nano':board === 'uno' ? 'UNO R3' : 'ESP32'}</small></h3>
       <div className="pin-bank" role="group" aria-label="Choose a digital pin">
         {options.map(p => <button key={p} aria-pressed={pin===p} onClick={()=>setPin(p)}
           className={pins[p]?.includes('output')?'assigned':''}

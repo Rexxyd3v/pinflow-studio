@@ -1,0 +1,255 @@
+{
+  "formatVersion": 1,
+  "name": "4-DOF Robot Arm",
+  "board": "uno",
+  "boardConfiguration": {
+    "fqbn": "arduino:avr:uno"
+  },
+  "workspace": {
+    "blocks": {
+      "languageVersion": 0,
+      "blocks": [
+        {
+          "type": "pf_cpp_sketch",
+          "x": 30,
+          "y": 25,
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "pf_cpp_raw",
+                "fields": {
+                  "CODE": "/*\n * Arm Control - 4 DOF arm controller\n * Arduino Uno / classic Nano, Servo library, serial 115200 baud.\n * Joint order: base, shoulder, elbow, claw.\n * Use an external servo supply matched to your servos; share Arduino GND.\n * Calibrate pins, limits, home and claw positions before attaching linkages.\n * The initial 90 degree command can move the arm immediately on power-up.\n *\n * Newline-delimited commands:\n *   90,90,90,90  -> set four targets atomically (clamped to joint limits)\n *   w/s shoulder, a/d base, q/e elbow (2 degree steps)\n *   c toggle claw, u open claw, r home, x hold current commanded position\n *   ? configuration + target angles (also host heartbeat)\n * Replies: CONFIG:min[4]|max[4]|home[4]|open,closed\n *          ANGLES:base,shoulder,elbow,claw (targets, not measured feedback)\n * Direct mode writes each target as soon as a complete command is received.\n * Host silence > 2500 ms holds the last commanded angle, not a measured position.\n * A servo may finish traveling to that angle after hold. No position feedback.\n * Hold maintains servo torque. It is not an electrical emergency stop.\n */\n#include <Servo.h>\n#include <stdlib.h>\n#include <ctype.h>\n#include <string.h>\n\nconst byte JOINT_COUNT = 4;\nconst byte SERVO_PINS[JOINT_COUNT] = {3, 5, 6, 9};\nconst int MIN_ANGLE[JOINT_COUNT] = {0, 0, 0, 0};\nconst int MAX_ANGLE[JOINT_COUNT] = {180, 180, 180, 180};\nconst int HOME_ANGLE[JOINT_COUNT] = {90, 90, 90, 90};\nconst int CLAW_OPEN = 0;\nconst int CLAW_CLOSED = 90;\nconst int KEY_STEP = 2;\nconst unsigned long HOST_TIMEOUT_MS = 2500;\n\nServo servos[JOINT_COUNT];\nint currentAngles[JOINT_COUNT];\nint targets[JOINT_COUNT];\nchar commandBuffer[64];\nbyte commandLength = 0;\nbool overflowed = false;\nbool hostActive = false;\nunsigned long lastHost = 0;\n\nint bounded(int value, byte joint) {\n  return constrain(value, MIN_ANGLE[joint], MAX_ANGLE[joint]);\n}\nvoid printValues(const int values[]) {\n  for (byte i = 0; i < JOINT_COUNT; ++i) {\n    if (i) Serial.print(',');\n    Serial.print(values[i]);\n  }\n}\nvoid reportAngles() {\n  Serial.print(F(\"ANGLES:\")); printValues(targets); Serial.println();\n}\nvoid reportConfig() {\n  Serial.println(F(\"FIRMWARE:ARM_CONTROL_DIRECT_V2\"));\n  Serial.print(F(\"CONFIG:\")); printValues(MIN_ANGLE); Serial.print('|');\n  printValues(MAX_ANGLE); Serial.print('|'); printValues(HOME_ANGLE);\n  Serial.print('|'); Serial.print(bounded(CLAW_OPEN, 3)); Serial.print(',');\n  Serial.println(bounded(CLAW_CLOSED, 3));\n}\nvoid holdPosition() {\n  for (byte i = 0; i < JOINT_COUNT; ++i) targets[i] = currentAngles[i];\n}\nbool parseAngles(const char *text, int parsed[]) {\n  // Parse the entire command before changing any joint. Reject partial/extra data.\n  const char *cursor = text;\n  for (byte i = 0; i < JOINT_COUNT; ++i) {\n    while (isspace(static_cast<unsigned char>(*cursor))) ++cursor;\n    if (!isdigit(static_cast<unsigned char>(*cursor))) return false;\n    char *end;\n    long value = strtol(cursor, &end, 10);\n    if (value < 0 || value > 180) return false;\n    while (isspace(static_cast<unsigned char>(*end))) ++end;\n    if (i < JOINT_COUNT - 1) {\n      if (*end != ',') return false;\n      cursor = end + 1;\n    } else if (*end != '\\0') return false;\n    parsed[i] = bounded(static_cast<int>(value), i);\n  }\n  return true;\n}\nvoid handleCommand(char *command) {\n  bool valid = true;\n  if (strlen(command) == 1) {\n    switch (tolower(static_cast<unsigned char>(command[0]))) {\n      case '?': reportConfig(); break;\n      case 'a': targets[0] = bounded(targets[0] - KEY_STEP, 0); break;\n      case 'd': targets[0] = bounded(targets[0] + KEY_STEP, 0); break;\n      case 'w': targets[1] = bounded(targets[1] + KEY_STEP, 1); break;\n      case 's': targets[1] = bounded(targets[1] - KEY_STEP, 1); break;\n      case 'q': targets[2] = bounded(targets[2] + KEY_STEP, 2); break;\n      case 'e': targets[2] = bounded(targets[2] - KEY_STEP, 2); break;\n      case 'u': targets[3] = bounded(CLAW_OPEN, 3); break;\n      case 'c': targets[3] = bounded(abs(targets[3] - CLAW_OPEN) <= abs(targets[3] - CLAW_CLOSED) ? CLAW_CLOSED : CLAW_OPEN, 3); break;\n      case 'r': for (byte i = 0; i < JOINT_COUNT; ++i) targets[i] = bounded(HOME_ANGLE[i], i); break;\n      case 'x': holdPosition(); break;\n      default: valid = false;\n    }\n  } else {\n    int parsed[JOINT_COUNT];\n    valid = parseAngles(command, parsed);\n    if (valid) for (byte i = 0; i < JOINT_COUNT; ++i) targets[i] = parsed[i];\n  }\n  if (valid) {\n    // No interpolation, movement timer, or delay between command and Servo.write.\n    for (byte i = 0; i < JOINT_COUNT; ++i) {\n      if (currentAngles[i] == targets[i]) continue;\n      currentAngles[i] = targets[i];\n      servos[i].write(currentAngles[i]);\n    }\n    lastHost = millis(); hostActive = true; reportAngles();\n  } else Serial.println(F(\"ERROR:Invalid command\"));\n}\n"
+                },
+                "next": {
+                  "block": {
+                    "type": "pf_cpp_function",
+                    "fields": {
+                      "NAME": "setup",
+                      "HEAD": "void setup() {"
+                    },
+                    "inputs": {
+                      "DO": {
+                        "block": {
+                          "type": "pf_cpp_call",
+                          "fields": {
+                            "BEFORE": "\n  ",
+                            "NAME": "Serial.begin",
+                            "SPACE": "",
+                            "ARGS": "115200",
+                            "AFTER": ";"
+                          },
+                          "next": {
+                            "block": {
+                              "type": "pf_cpp_raw",
+                              "fields": {
+                                "CODE": "\n  for (byte i = 0; i < JOINT_COUNT; ++i) {\n    currentAngles[i] = targets[i] = bounded(HOME_ANGLE[i], i);\n    servos[i].write(currentAngles[i]);\n    servos[i].attach(SERVO_PINS[i]);\n  }\n  Serial.println(F(\"READY:ARM_CONTROL_DIRECT_V2\"));"
+                              },
+                              "next": {
+                                "block": {
+                                  "type": "pf_cpp_call",
+                                  "fields": {
+                                    "BEFORE": "\n  ",
+                                    "NAME": "reportConfig",
+                                    "SPACE": "",
+                                    "ARGS": "",
+                                    "AFTER": ";"
+                                  },
+                                  "next": {
+                                    "block": {
+                                      "type": "pf_cpp_call",
+                                      "fields": {
+                                        "BEFORE": " ",
+                                        "NAME": "reportAngles",
+                                        "SPACE": "",
+                                        "ARGS": "",
+                                        "AFTER": ";\n"
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "next": {
+                      "block": {
+                        "type": "pf_cpp_raw",
+                        "fields": {
+                          "CODE": "\n"
+                        },
+                        "next": {
+                          "block": {
+                            "type": "pf_cpp_function",
+                            "fields": {
+                              "NAME": "loop",
+                              "HEAD": "void loop() {"
+                            },
+                            "inputs": {
+                              "DO": {
+                                "block": {
+                                  "type": "pf_cpp_raw",
+                                  "fields": {
+                                    "CODE": "\n  // Bound serial work per loop so malformed traffic cannot starve motion/watchdog.\n  byte budget = 64;"
+                                  },
+                                  "next": {
+                                    "block": {
+                                      "type": "pf_cpp_raw",
+                                      "fields": {
+                                        "CODE": "\n  while (Serial.available() && budget--) {\n    char incoming = static_cast<char>(Serial.read());\n    if (incoming == '\\r') continue;\n    if (incoming == '\\n') {\n      if (overflowed) Serial.println(F(\"ERROR:Command too long\"));\n      else if (commandLength) { commandBuffer[commandLength] = '\\0'; handleCommand(commandBuffer); }\n      commandLength = 0; overflowed = false;\n    } else if (!overflowed) {\n      if (incoming == '\\0' || commandLength >= sizeof(commandBuffer) - 1) overflowed = true;\n      else commandBuffer[commandLength++] = incoming;\n    }\n  }\n  const unsigned long now = millis();"
+                                      },
+                                      "next": {
+                                        "block": {
+                                          "type": "pf_cpp_raw",
+                                          "fields": {
+                                            "CODE": "\n  if (hostActive && now - lastHost > HOST_TIMEOUT_MS) {\n    holdPosition(); hostActive = false; reportAngles();\n  }\n"
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "pinConfiguration": {},
+  "requiredLibraries": [
+    "Servo"
+  ],
+  "metadata": {
+    "createdAt": "2026-12-17T05:45:23.042Z",
+    "updatedAt": "2026-12-17T05:45:23.043Z"
+  },
+  "code": "/*\n * Arm Control - 4 DOF arm controller\n * Arduino Uno / classic Nano, Servo library, serial 115200 baud.\n * Joint order: base, shoulder, elbow, claw.\n * Use an external servo supply matched to your servos; share Arduino GND.\n * Calibrate pins, limits, home and claw positions before attaching linkages.\n * The initial 90 degree command can move the arm immediately on power-up.\n *\n * Newline-delimited commands:\n *   90,90,90,90  -> set four targets atomically (clamped to joint limits)\n *   w/s shoulder, a/d base, q/e elbow (2 degree steps)\n *   c toggle claw, u open claw, r home, x hold current commanded position\n *   ? configuration + target angles (also host heartbeat)\n * Replies: CONFIG:min[4]|max[4]|home[4]|open,closed\n *          ANGLES:base,shoulder,elbow,claw (targets, not measured feedback)\n * Direct mode writes each target as soon as a complete command is received.\n * Host silence > 2500 ms holds the last commanded angle, not a measured position.\n * A servo may finish traveling to that angle after hold. No position feedback.\n * Hold maintains servo torque. It is not an electrical emergency stop.\n */\n#include <Servo.h>\n#include <stdlib.h>\n#include <ctype.h>\n#include <string.h>\n\nconst byte JOINT_COUNT = 4;\nconst byte SERVO_PINS[JOINT_COUNT] = {3, 5, 6, 9};\nconst int MIN_ANGLE[JOINT_COUNT] = {0, 0, 0, 0};\nconst int MAX_ANGLE[JOINT_COUNT] = {180, 180, 180, 180};\nconst int HOME_ANGLE[JOINT_COUNT] = {90, 90, 90, 90};\nconst int CLAW_OPEN = 0;\nconst int CLAW_CLOSED = 90;\nconst int KEY_STEP = 2;\nconst unsigned long HOST_TIMEOUT_MS = 2500;\n\nServo servos[JOINT_COUNT];\nint currentAngles[JOINT_COUNT];\nint targets[JOINT_COUNT];\nchar commandBuffer[64];\nbyte commandLength = 0;\nbool overflowed = false;\nbool hostActive = false;\nunsigned long lastHost = 0;\n\nint bounded(int value, byte joint) {\n  return constrain(value, MIN_ANGLE[joint], MAX_ANGLE[joint]);\n}\nvoid printValues(const int values[]) {\n  for (byte i = 0; i < JOINT_COUNT; ++i) {\n    if (i) Serial.print(',');\n    Serial.print(values[i]);\n  }\n}\nvoid reportAngles() {\n  Serial.print(F(\"ANGLES:\")); printValues(targets); Serial.println();\n}\nvoid reportConfig() {\n  Serial.println(F(\"FIRMWARE:ARM_CONTROL_DIRECT_V2\"));\n  Serial.print(F(\"CONFIG:\")); printValues(MIN_ANGLE); Serial.print('|');\n  printValues(MAX_ANGLE); Serial.print('|'); printValues(HOME_ANGLE);\n  Serial.print('|'); Serial.print(bounded(CLAW_OPEN, 3)); Serial.print(',');\n  Serial.println(bounded(CLAW_CLOSED, 3));\n}\nvoid holdPosition() {\n  for (byte i = 0; i < JOINT_COUNT; ++i) targets[i] = currentAngles[i];\n}\nbool parseAngles(const char *text, int parsed[]) {\n  // Parse the entire command before changing any joint. Reject partial/extra data.\n  const char *cursor = text;\n  for (byte i = 0; i < JOINT_COUNT; ++i) {\n    while (isspace(static_cast<unsigned char>(*cursor))) ++cursor;\n    if (!isdigit(static_cast<unsigned char>(*cursor))) return false;\n    char *end;\n    long value = strtol(cursor, &end, 10);\n    if (value < 0 || value > 180) return false;\n    while (isspace(static_cast<unsigned char>(*end))) ++end;\n    if (i < JOINT_COUNT - 1) {\n      if (*end != ',') return false;\n      cursor = end + 1;\n    } else if (*end != '\\0') return false;\n    parsed[i] = bounded(static_cast<int>(value), i);\n  }\n  return true;\n}\nvoid handleCommand(char *command) {\n  bool valid = true;\n  if (strlen(command) == 1) {\n    switch (tolower(static_cast<unsigned char>(command[0]))) {\n      case '?': reportConfig(); break;\n      case 'a': targets[0] = bounded(targets[0] - KEY_STEP, 0); break;\n      case 'd': targets[0] = bounded(targets[0] + KEY_STEP, 0); break;\n      case 'w': targets[1] = bounded(targets[1] + KEY_STEP, 1); break;\n      case 's': targets[1] = bounded(targets[1] - KEY_STEP, 1); break;\n      case 'q': targets[2] = bounded(targets[2] + KEY_STEP, 2); break;\n      case 'e': targets[2] = bounded(targets[2] - KEY_STEP, 2); break;\n      case 'u': targets[3] = bounded(CLAW_OPEN, 3); break;\n      case 'c': targets[3] = bounded(abs(targets[3] - CLAW_OPEN) <= abs(targets[3] - CLAW_CLOSED) ? CLAW_CLOSED : CLAW_OPEN, 3); break;\n      case 'r': for (byte i = 0; i < JOINT_COUNT; ++i) targets[i] = bounded(HOME_ANGLE[i], i); break;\n      case 'x': holdPosition(); break;\n      default: valid = false;\n    }\n  } else {\n    int parsed[JOINT_COUNT];\n    valid = parseAngles(command, parsed);\n    if (valid) for (byte i = 0; i < JOINT_COUNT; ++i) targets[i] = parsed[i];\n  }\n  if (valid) {\n    // No interpolation, movement timer, or delay between command and Servo.write.\n    for (byte i = 0; i < JOINT_COUNT; ++i) {\n      if (currentAngles[i] == targets[i]) continue;\n      currentAngles[i] = targets[i];\n      servos[i].write(currentAngles[i]);\n    }\n    lastHost = millis(); hostActive = true; reportAngles();\n  } else Serial.println(F(\"ERROR:Invalid command\"));\n}\nvoid setup() {\n  Serial.begin(115200);\n  for (byte i = 0; i < JOINT_COUNT; ++i) {\n    currentAngles[i] = targets[i] = bounded(HOME_ANGLE[i], i);\n    servos[i].write(currentAngles[i]);\n    servos[i].attach(SERVO_PINS[i]);\n  }\n  Serial.println(F(\"READY:ARM_CONTROL_DIRECT_V2\"));\n  reportConfig(); reportAngles();\n}\nvoid loop() {\n  // Bound serial work per loop so malformed traffic cannot starve motion/watchdog.\n  byte budget = 64;\n  while (Serial.available() && budget--) {\n    char incoming = static_cast<char>(Serial.read());\n    if (incoming == '\\r') continue;\n    if (incoming == '\\n') {\n      if (overflowed) Serial.println(F(\"ERROR:Command too long\"));\n      else if (commandLength) { commandBuffer[commandLength] = '\\0'; handleCommand(commandBuffer); }\n      commandLength = 0; overflowed = false;\n    } else if (!overflowed) {\n      if (incoming == '\\0' || commandLength >= sizeof(commandBuffer) - 1) overflowed = true;\n      else commandBuffer[commandLength++] = incoming;\n    }\n  }\n  const unsigned long now = millis();\n  if (hostActive && now - lastHost > HOST_TIMEOUT_MS) {\n    holdPosition(); hostActive = false; reportAngles();\n  }\n}",
+  "circuit": {
+    "parts": {
+      "uno": {
+        "x": -68,
+        "z": 116
+      },
+      "breadboard": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "resistor": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "led": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "halfboard": {
+        "x": 27,
+        "z": 116
+      },
+      "servo": {
+        "x": 62.67,
+        "z": 52
+      },
+      "servo2": {
+        "x": 44.89,
+        "z": 52
+      },
+      "servo3": {
+        "x": 27.11,
+        "z": 52
+      },
+      "servo4": {
+        "x": 9.329999999999998,
+        "z": 52
+      }
+    },
+    "wires": [
+      {
+        "a": "5V",
+        "b": "BBH T+1",
+        "color": "#e43738"
+      },
+      {
+        "a": "GND 1",
+        "b": "BBH T-1",
+        "color": "#303239"
+      },
+      {
+        "a": "D3",
+        "b": "SERVO SIG",
+        "color": "#f97416"
+      },
+      {
+        "a": "BBH T+22",
+        "b": "SERVO VCC",
+        "color": "#e43738"
+      },
+      {
+        "a": "BBH T-21",
+        "b": "SERVO GND",
+        "color": "#303239"
+      },
+      {
+        "a": "D5",
+        "b": "SERVO2 SIG",
+        "color": "#f97416"
+      },
+      {
+        "a": "BBH T+16",
+        "b": "SERVO2 VCC",
+        "color": "#e43738"
+      },
+      {
+        "a": "BBH T-15",
+        "b": "SERVO2 GND",
+        "color": "#303239"
+      },
+      {
+        "a": "D6",
+        "b": "SERVO3 SIG",
+        "color": "#f97416"
+      },
+      {
+        "a": "BBH T+10",
+        "b": "SERVO3 VCC",
+        "color": "#e43738"
+      },
+      {
+        "a": "BBH T-9",
+        "b": "SERVO3 GND",
+        "color": "#303239"
+      },
+      {
+        "a": "D9",
+        "b": "SERVO4 SIG",
+        "color": "#f97416"
+      },
+      {
+        "a": "BBH T+4",
+        "b": "SERVO4 VCC",
+        "color": "#e43738"
+      },
+      {
+        "a": "BBH T-3",
+        "b": "SERVO4 GND",
+        "color": "#303239"
+      }
+    ],
+    "arm": true,
+    "flat": true
+  },
+  "view": "circuit"
+}

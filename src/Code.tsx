@@ -1,5 +1,6 @@
 import {Fragment,useLayoutEffect,useMemo,useRef,useState} from 'react';
-import { Check, ChevronRight, Copy, Download, FileCode2, Grid2X2 } from 'lucide-react';
+import {tabLabel} from './sketchTabs.ts';
+import { RefreshCw, Square, Play, Check, ChevronRight, Copy, Download, FileCode2, Grid2X2 } from 'lucide-react';
 import {cppHighlight} from './cppHighlight.ts';
 import { LibraryIcon } from './Library.tsx';
 
@@ -36,9 +37,14 @@ export function CodeLibrary({ code, filename }: {
   </>;
 }
 
-export function Source({code,filename,blocks,edit,pending}: {
+export function Source({code,filename,blocks,edit,pending,sketchKeys,current,select,run,reset,disabled,locked,running}: {
+  sketchKeys:string[];current:string;select:(key:string)=>void;run:()=>void;reset:()=>void;disabled:boolean;locked:boolean;running:string[];
   code:string;filename:string;blocks:()=>void;edit:(source:string)=>void;pending:boolean;
 }) {
+  const activeTab=useRef<HTMLButtonElement>(null);
+  useLayoutEffect(()=>{
+    activeTab.current?.scrollIntoView({block:'nearest',inline:'nearest'});
+  },[current]);
   const gutter=useRef<HTMLDivElement>(null);
   const backdrop=useRef<HTMLPreElement>(null);
   const editor=useRef<HTMLTextAreaElement>(null);
@@ -77,8 +83,18 @@ export function Source({code,filename,blocks,edit,pending}: {
     setTimeout(()=>URL.revokeObjectURL(anchor.href),2000);
   }
   return <div className="source">
-    <div className="source-bar"><FileCode2 className="accent" /><strong className="truncate">{filename}</strong>
-      <small>{pending?'Edited C++':'Arduino C++'}</small>
+    <div className="source-bar">
+      <div className="sketch-tabs" role="tablist" aria-label="Board sketches">
+        {sketchKeys.map(key=><button className="quiet" key={key} role="tab"
+          aria-selected={key===current} disabled={locked} onClick={()=>select(key)}
+          ref={key===current?activeTab:undefined}
+          title={tabLabel(key)}><FileCode2/>{sketchKeys.length===1?filename:tabLabel(key)+'.ino'}
+          {running.includes(key)&&<i className="dot lit" aria-label="Running"/>}</button>)}
+      </div>
+      {running.includes(current)?<>
+        <button className="run-tab" title={'Reset '+tabLabel(current)} disabled={disabled} onClick={reset}><RefreshCw/>Reset</button>
+        <button disabled={disabled} onClick={run}><Square/>Stop tab</button>
+      </>:<button className="run-tab" title={'Run '+tabLabel(current)} disabled={disabled} onClick={run}><Play/>Run tab</button>}
       <button onClick={copy} disabled={!code}>{copyState==='Copied'?<Check />:<Copy />}{copyState}</button>
       <button aria-label="Download sketch" title="Download .ino" onClick={download} disabled={!code}><Download /></button>
     </div>

@@ -1,0 +1,263 @@
+{
+  "formatVersion": 1,
+  "name": "Three AVR boards",
+  "board": "uno",
+  "boardConfiguration": {
+    "fqbn": "arduino:avr:uno"
+  },
+  "workspace": {
+    "blocks": {
+      "languageVersion": 0,
+      "blocks": [
+        {
+          "type": "pf_cpp_sketch",
+          "x": 30,
+          "y": 25,
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "pf_cpp_raw",
+                "fields": {
+                  "CODE": "// The other Uno and the Nano drive D4 and D5 on this Uno.\n"
+                },
+                "next": {
+                  "block": {
+                    "type": "pf_cpp_function",
+                    "fields": {
+                      "NAME": "setup",
+                      "HEAD": "void setup() {"
+                    },
+                    "inputs": {
+                      "DO": {
+                        "block": {
+                          "type": "pf_cpp_call",
+                          "fields": {
+                            "BEFORE": "\n  ",
+                            "NAME": "Serial.begin",
+                            "SPACE": "",
+                            "ARGS": "115200",
+                            "AFTER": ";"
+                          },
+                          "next": {
+                            "block": {
+                              "type": "pf_cpp_call",
+                              "fields": {
+                                "BEFORE": "\n  ",
+                                "NAME": "pinMode",
+                                "SPACE": "",
+                                "ARGS": "4, INPUT",
+                                "AFTER": ";"
+                              },
+                              "next": {
+                                "block": {
+                                  "type": "pf_cpp_call",
+                                  "fields": {
+                                    "BEFORE": "\n  ",
+                                    "NAME": "pinMode",
+                                    "SPACE": "",
+                                    "ARGS": "5, INPUT",
+                                    "AFTER": ";"
+                                  },
+                                  "next": {
+                                    "block": {
+                                      "type": "pf_cpp_call",
+                                      "fields": {
+                                        "BEFORE": "\n  ",
+                                        "NAME": "pinMode",
+                                        "SPACE": "",
+                                        "ARGS": "LED_BUILTIN, OUTPUT",
+                                        "AFTER": ";\n"
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "next": {
+                      "block": {
+                        "type": "pf_cpp_raw",
+                        "fields": {
+                          "CODE": "\n\n"
+                        },
+                        "next": {
+                          "block": {
+                            "type": "pf_cpp_function",
+                            "fields": {
+                              "NAME": "loop",
+                              "HEAD": "void loop() {"
+                            },
+                            "inputs": {
+                              "DO": {
+                                "block": {
+                                  "type": "pf_cpp_call",
+                                  "fields": {
+                                    "BEFORE": "\n  int a = ",
+                                    "NAME": "digitalRead",
+                                    "SPACE": "",
+                                    "ARGS": "4",
+                                    "AFTER": ";"
+                                  },
+                                  "next": {
+                                    "block": {
+                                      "type": "pf_cpp_call",
+                                      "fields": {
+                                        "BEFORE": "\n  int b = ",
+                                        "NAME": "digitalRead",
+                                        "SPACE": "",
+                                        "ARGS": "5",
+                                        "AFTER": ";"
+                                      },
+                                      "next": {
+                                        "block": {
+                                          "type": "pf_cpp_call",
+                                          "fields": {
+                                            "BEFORE": "\n  ",
+                                            "NAME": "digitalWrite",
+                                            "SPACE": "",
+                                            "ARGS": "LED_BUILTIN, a && b",
+                                            "AFTER": ";"
+                                          },
+                                          "next": {
+                                            "block": {
+                                              "type": "pf_cpp_call",
+                                              "fields": {
+                                                "BEFORE": "\n  ",
+                                                "NAME": "Serial.print",
+                                                "SPACE": "",
+                                                "ARGS": "\"UNO \"",
+                                                "AFTER": ";"
+                                              },
+                                              "next": {
+                                                "block": {
+                                                  "type": "pf_cpp_call",
+                                                  "fields": {
+                                                    "BEFORE": "\n  ",
+                                                    "NAME": "Serial.print",
+                                                    "SPACE": "",
+                                                    "ARGS": "a",
+                                                    "AFTER": ";"
+                                                  },
+                                                  "next": {
+                                                    "block": {
+                                                      "type": "pf_cpp_call",
+                                                      "fields": {
+                                                        "BEFORE": "\n  ",
+                                                        "NAME": "Serial.println",
+                                                        "SPACE": "",
+                                                        "ARGS": "b",
+                                                        "AFTER": ";"
+                                                      },
+                                                      "next": {
+                                                        "block": {
+                                                          "type": "pf_cpp_call",
+                                                          "fields": {
+                                                            "BEFORE": "\n  ",
+                                                            "NAME": "delay",
+                                                            "SPACE": "",
+                                                            "ARGS": "200",
+                                                            "AFTER": ";\n"
+                                                          }
+                                                        }
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "pinConfiguration": {},
+  "requiredLibraries": [],
+  "metadata": {
+    "createdAt": "2026-12-17T09:15:27.189Z",
+    "updatedAt": "2026-12-17T09:15:27.189Z"
+  },
+  "code": "// The other Uno and the Nano drive D4 and D5 on this Uno.\nvoid setup() {\n  Serial.begin(115200);\n  pinMode(4, INPUT);\n  pinMode(5, INPUT);\n  pinMode(LED_BUILTIN, OUTPUT);\n}\n\nvoid loop() {\n  int a = digitalRead(4);\n  int b = digitalRead(5);\n  digitalWrite(LED_BUILTIN, a && b);\n  Serial.print(\"UNO \");\n  Serial.print(a);\n  Serial.println(b);\n  delay(200);\n}",
+  "circuit": {
+    "parts": {
+      "uno": {
+        "x": -54,
+        "z": 0
+      },
+      "breadboard": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "resistor": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "led": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "uno2": {
+        "x": 47,
+        "z": -36
+      },
+      "nano": {
+        "x": 47,
+        "z": 35
+      }
+    },
+    "wires": [
+      {
+        "a": "GND",
+        "b": "U2 GND",
+        "color": "#303239"
+      },
+      {
+        "a": "GND 1",
+        "b": "NANO GND1",
+        "color": "#303239"
+      },
+      {
+        "a": "D4",
+        "b": "U2 D6",
+        "color": "#2276dc"
+      },
+      {
+        "a": "D5",
+        "b": "NANO D6",
+        "color": "#e13434"
+      }
+    ],
+    "flat": true
+  },
+  "view": "circuit",
+  "activePart": "uno",
+  "sketches": {
+    "uno2": {
+      "code": "void setup() {\n  Serial.begin(115200);\n  pinMode(6, OUTPUT);\n}\n\nvoid loop() {\n  bool on = millis() / 450 % 2;\n  digitalWrite(6, on);\n  Serial.print(\"SECOND \");\n  Serial.println(on);\n  delay(90);\n}\n"
+    },
+    "nano": {
+      "code": "void setup() {\n  Serial.begin(115200);\n  pinMode(6, OUTPUT);\n}\n\nvoid loop() {\n  bool on = millis() / 800 % 2;\n  digitalWrite(6, on);\n  Serial.print(\"NANO \");\n  Serial.println(on);\n  delay(90);\n}\n"
+    }
+  }
+}

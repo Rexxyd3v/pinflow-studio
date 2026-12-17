@@ -1,3 +1,4 @@
+import {tabLabel} from './sketchTabs.ts';
 import { useEffect, useRef, useState } from 'react';
 import type { FormEvent } from 'react';
 import { desktop, message, native } from './desktop.ts';
@@ -23,15 +24,16 @@ export function SerialMonitor({ sim, circuit, hidden, lock, port, connected, set
   const [paused, setPaused] = useState(false);
   const [source, setSource] = useState<'auto'|'uno'|'port'>('auto');
   const virtual=source==='auto' ? (circuit || sim.running || !desktop) && !connected : source==='uno';
-  const [drafts,setDrafts]=useState({uno:'',port:''});
+  const [drafts,setDrafts]=useState<Record<string,string>>({});
   const target=virtual?'uno':'port';
-  const command=drafts[target];
-  const setCommand=(text:string)=>setDrafts(old=>({...old,[target]:text}));
-  const [frozen,freeze]=useState<string>();
-  const display=virtual?frozen??sim.serialOutput:output;
-  const isPaused=virtual?frozen!==undefined:paused;
-  const ready=virtual?!sim.webOwnsPort && !!sim.latest?.listening && (sim.latest.queued??0)<4096:connected&&!lock;
-  useEffect(()=>{if(sim.starting) freeze(undefined);},[sim.starting]);
+  const draftKey=virtual?sim.focus:target;
+  const command=drafts[draftKey]??'';
+  const setCommand=(text:string)=>setDrafts(old=>({...old,[draftKey]:text}));
+  const [all,setAll]=useState(true);
+  const split=virtual&&all&&sim.keys.length>1;
+  const display=output;
+  const isPaused=paused;
+  const ready=connected&&!lock;
   const [newline, setNewline] = useState('\n');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -88,10 +90,6 @@ export function SerialMonitor({ sim, circuit, hidden, lock, port, connected, set
   }
 
   function togglePause() {
-    if(virtual) {
-      freeze(isPaused?undefined:sim.serialOutput);
-      return;
-    }
     if (paused && pending.current) {
       const captured = pending.current;
       pending.current = '';
@@ -104,11 +102,6 @@ export function SerialMonitor({ sim, circuit, hidden, lock, port, connected, set
   async function send(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if(!ready || (!command && !newline)) return;
-    if(virtual) {
-      sim.sendSerial(command+newline);
-      setCommand('');
-      return;
-    }
     setError('');
     try {
       await native.serialWrite(command + newline);
@@ -119,12 +112,17 @@ export function SerialMonitor({ sim, circuit, hidden, lock, port, connected, set
   }
 
   return (
-    <section className="serial-monitor" role="tabpanel" id="panel-serial" aria-labelledby={circuit?'circuit-serial':'tab-serial'} hidden={hidden}>
+    <section className={"serial-monitor"+(split?" multi":"")} role="tabpanel" id="panel-serial" aria-labelledby={circuit?'circuit-serial':'tab-serial'} hidden={hidden}>
       <div className="serial-toolbar">
         <select aria-label="Serial source" value={target} onChange={e=>setSource(e.target.value==='uno'?'uno':'port')}>
           <option value="uno">Simulated board</option>
           <option value="port" disabled={!desktop}>{port || 'Hardware port'}</option>
         </select>
+        {virtual&&sim.keys.length>1&&<select aria-label="Simulated serial board" value={split?'all':sim.focus}
+          onChange={e=>{setAll(e.target.value==='all');if(e.target.value!=='all')sim.selectMonitor(e.target.value);}}>
+          <option value="all">All boards</option>
+          {sim.keys.map(key=><option key={key} value={key}>{tabLabel(key)}</option>)}
+        </select>}
         {!virtual && <><label>Baud <select value={baud} onChange={(e) => setBaud(Number(e.target.value))} disabled={connected || busy}>
           {baudRates.map((rate) => <option key={rate}>{rate}</option>)}
         </select></label>
@@ -132,22 +130,20 @@ export function SerialMonitor({ sim, circuit, hidden, lock, port, connected, set
           {busy ? 'Working…' : connected ? 'Disconnect' : 'Connect'}
         </button>
         </>}
-        <button onClick={togglePause} disabled={!(virtual?sim.running:connected) && !isPaused}>{isPaused ? 'Resume' : 'Pause'}</button>
-        <button onClick={() => {
-          if(virtual) {sim.clearSerial(); if(isPaused) freeze('');}
-          else {pending.current = ''; setOutput('');}
-        }} disabled={!display && !isPaused}>Clear</button>
-        <span className="muted">
-          {virtual ? (sim.starting?'Starting…':!sim.running?'Run a sketch with Serial.begin()':
-            sim.webOwnsPort?'Virtual USB · Read only':!sim.latest?.listening?'Waiting for Serial.begin()':!ready?'Sending…':'Listening · Auto baud') :
-            connected ? `${port} connected` : 'Disconnected'}
-          {isPaused && ' · Display paused'}
-        </span>
+        {!virtual&&<>
+          <button onClick={togglePause} disabled={!connected&&!paused}>{paused?'Resume':'Pause'}</button>
+          <button onClick={()=>{pending.current='';setOutput('');}} disabled={!display&&!isPaused}>Clear</button>
+          <span className="muted">{connected?port+' connected':'Disconnected'}{paused&&' · Display paused'}</span>
+        </>}
       </div>
+      {virtual?<div className="serial-streams">
+        {(sim.keys.length?sim.keys:[sim.focus]).map(key=>
+          <BoardMonitor key={key+':'+sim.portFor(key).id} board={key} sim={sim} hidden={hidden} visible={split||key===sim.focus}/>)}
+      </div>:<>
       {!virtual && error && <div className="inline-error" role="alert">{error}</div>}
       <pre className="console-body" ref={screen} tabIndex={0} aria-label="Serial output">{display || (ready ? 'Waiting for serial output…' : '')}</pre>
       <form className="serial-toolbar" onSubmit={send}>
-        <input aria-label="Serial message" placeholder={virtual?'Send a command to the simulated board':'Text to send'} value={command} maxLength={1000}
+        <input aria-label="Serial message" placeholder="Text to send" value={command} maxLength={1000}
           disabled={!ready} onChange={(event) => setCommand(event.target.value)} />
         <select aria-label="Line ending" value={newline} onChange={(event) => setNewline(event.target.value)}>
           <option value="">No ending</option>
@@ -157,6 +153,45 @@ export function SerialMonitor({ sim, circuit, hidden, lock, port, connected, set
         </select>
         <button type="submit" disabled={!ready || (!command && !newline)}>Send</button>
       </form>
+      </>}
     </section>
   );
+}
+
+function BoardMonitor({sim,board,hidden,visible}:{sim:Simulation;board:string;hidden:boolean;visible:boolean}){
+  const port=sim.portFor(board);
+  const [draft,setDraft]=useState('');
+  const [ending,setEnding]=useState('\n');
+  const [paused,freeze]=useState<string>();
+  const screen=useRef<HTMLPreElement>(null);
+  const output=paused??sim.outputFor(board);
+  const ready=port.listening&&!port.owned&&port.queued<4096;
+  const label=tabLabel(board);
+  useEffect(()=>{
+    if(!hidden&&visible&&screen.current)screen.current.scrollTop=screen.current.scrollHeight;
+  },[output,hidden,visible]);
+  return <section aria-label={label+' serial monitor'} hidden={!visible} className="serial-stream">
+    <div className="serial-toolbar">
+      <strong>{label}</strong>
+      <span className="muted">{port.owned?'Web Preview · Read only':!port.id?'Run simulation':
+        !port.listening?'Waiting for Serial.begin()':!ready?'Sending…':'Listening'}</span>
+      <button onClick={()=>freeze(paused===undefined?output:undefined)}>{paused===undefined?'Pause':'Resume'}</button>
+      <button disabled={!output&&paused===undefined} onClick={()=>{sim.clearSerial(board);if(paused!==undefined)freeze('');}}>Clear</button>
+    </div>
+    <pre ref={screen} className="console-body" tabIndex={0} aria-label="Serial output">{output||'Waiting for serial output…'}</pre>
+    <form className="serial-toolbar" onSubmit={e=>{
+      e.preventDefault();
+      if(!ready||(!draft&&!ending))return;
+      sim.sendSerial(draft+ending,board);
+      setDraft('');
+    }}>
+      <input aria-label="Serial message" placeholder={'Send to '+label} value={draft} maxLength={1000}
+        disabled={!ready} onChange={e=>setDraft(e.target.value)}/>
+      <select aria-label="Line ending" value={ending} onChange={e=>setEnding(e.target.value)}>
+        <option value="">No ending</option><option value={'\n'}>New line</option>
+        <option value={'\r'}>Carriage return</option><option value={'\r\n'}>CR + LF</option>
+      </select>
+      <button type="submit" disabled={!ready||(!draft&&!ending)}>Send</button>
+    </form>
+  </section>;
 }

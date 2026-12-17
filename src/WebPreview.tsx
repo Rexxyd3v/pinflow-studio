@@ -1,11 +1,15 @@
-import {useEffect,useLayoutEffect,useRef,useState} from 'react';
+import {VirtualDesktop,DesktopSettings,DesktopDevices,useDesktop} from './VirtualDesktop';
+import {wifiPage,type WifiPage} from './wifiPage';
+import {WifiView,type WifiNavigation} from './WifiView';
+import type {RadioNetwork} from './radio';
+import {NetworkRow,chooseHtml,WifiPanel,BluetoothPanel} from './RadioPanel';
+import {useEffect,useMemo,useLayoutEffect,useRef,useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {listen} from '@tauri-apps/api/event';
-import {ArrowLeft,ArrowRight,Globe,Maximize2,Minimize2,Minus,RotateCw,X} from 'lucide-react';
+import {Monitor,Smartphone,Wifi,ArrowLeft,ArrowRight,Globe,Maximize2,Minimize2,Minus,RotateCw,X} from 'lucide-react';
 import {desktop} from './desktop';
 import {browserAddress} from './webProject';
 import './web.css';
-import type {BoardId} from './boards';
 import {VirtualUsb} from './VirtualUsb';
 import type {Simulation} from './useSimulation';
 
@@ -17,7 +21,44 @@ function command(action:string, bounds?:number[], address?:string) {
   return result;
 }
 
-export function WebPreview({hidden,minimize,close,board,sim,example}:{hidden:boolean;minimize:()=>void;close:()=>void;board:string;sim:Simulation;example:(board:BoardId)=>void}) {
+type Visit={url:string;page?:WifiPage};
+
+function VirtualSite({air,visit,location,navigation}:{
+  air:RadioNetwork;visit:Visit;location:(url:string)=>void;navigation:{current:WifiNavigation|null}
+}){
+  const {hostname,port}=new URL(visit.url);
+  const network=air.wifiNetworkFor(hostname);
+  const [,refresh]=useState(0);
+  const device=[...air.devices.values()].find(d=>d.addresses.includes(hostname));
+  const serving=device?.ports.has(Number(port||80));
+  const connected=network?.connected;
+  const page=useMemo(()=>{
+    if(!connected||!serving||!device)return;
+    return visit.page??wifiPage(air,visit.url);
+  },[visit,air,connected,serving,device]);
+  if(page)return <WifiView page={page} navigation={navigation} location={location}/>;
+  return <div className="radio-panel browser-join">
+    {!air.wifiEnabled?<button className="enable-radio" onClick={()=>{air.setWifiEnabled(true);refresh(n=>n+1)}}>Turn on Wi-Fi</button>:!network?<p>Virtual board offline. Start its simulation to reconnect.</p>:
+      connected?<p>Waiting for the web server on port {port||80}…</p>:<>
+        <strong>Connect to Wi-Fi</strong>
+        <p>Join the virtual network to open {hostname}.</p>
+        <NetworkRow key={network.name} air={air} network={network} changed={()=>refresh(n=>n+1)}/>
+      </>}
+  </div>;
+}
+
+export function WebPreview({hidden,minimize,close,board,sim}:{hidden:boolean;minimize:()=>void;close:()=>void;board:string;sim:Simulation}) {
+  const workspace=useDesktop();
+  const {tab,openApp}=workspace;
+  const [phone,setPhone]=useState(false);
+  const [theme,setTheme]=useState(0);
+  const [,refresh]=useState(0);
+  const changed=()=>refresh(n=>n+1);
+  const [local,setLocal]=useState<Visit>();
+  const [localAddress,setLocalAddress]=useState('');
+  const virtual=useRef(false);
+  virtual.current=!!local;
+  const browsing=tab==='Browser';
   const [draft,setDraft]=useState('');
   const [url,setUrl]=useState('');
   const [error,report]=useState('');
@@ -26,7 +67,7 @@ export function WebPreview({hidden,minimize,close,board,sim,example}:{hidden:boo
   const [space,setSpace]=useState(window.innerWidth);
   const maximum=Math.max(330,space-330);
   const clamp=(n:number)=>Math.min(maximum,Math.max(330,Math.round(n)));
-  const size=clamp(width??Math.max(350,space*.4));
+  const size=clamp(width??Math.max(440,space*.44));
   const drag=useRef({x:0,width:0,pointer:-1});
   const pane=useRef<HTMLElement>(null);
   useLayoutEffect(()=>{
@@ -50,13 +91,13 @@ export function WebPreview({hidden,minimize,close,board,sim,example}:{hidden:boo
     if(!desktop)return;
     const stop=listen<string>('browser-location',({payload})=>{
       setUrl(payload);
-      if(document.activeElement!==input.current)setDraft(payload);
+      if(!virtual.current&&document.activeElement!==input.current)setDraft(payload);
     });
     return ()=>{void stop.then(off=>off());void command('close')};
   },[]);
   useLayoutEffect(()=>{
     if(!desktop||!url)return;
-    if(hidden){void command('hide');return;}
+    if(hidden||!browsing||local){void command('hide');return;}
     let last='',frame=0;
     function sync(){
       const rect=bounds();
@@ -69,12 +110,44 @@ export function WebPreview({hidden,minimize,close,board,sim,example}:{hidden:boo
     sync();
     void command('show');
     return ()=>cancelAnimationFrame(frame);
-  },[url,hidden]);
+  },[url,hidden,browsing,local]);
+  const navigation=useRef<WifiNavigation|null>(null);
+  const knownHosts=useRef(new Set<string>());
+  for(const d of sim.air.devices.values())for(const address of d.addresses)knownHosts.current.add(address);
+  const address=local?localAddress:url;
+  const network=local?sim.air.wifiNetworkFor(new URL(local.url).hostname):undefined;
+  function updateLocal(next:string){
+    setLocalAddress(next);
+    if(document.activeElement!==input.current)setDraft(next);
+  }
+  function openVirtual(next:string,page?:WifiPage){
+    const target=new URL(next);
+    if(target.protocol!=='http:'){report('Virtual servers use HTTP.');return;}
+    openApp('Browser');
+    report('');input.current?.blur();
+    updateLocal(next);
+    if(local&&!page&&navigation.current&&target.origin===new URL(local.url).origin){
+      navigation.current('navigate',target.pathname+target.search+target.hash);
+    }else setLocal({url:next,page});
+  }
+  function closeWindow(){
+    if(tab==='Browser'){
+      if(desktop)void command('close');
+      setUrl('');setDraft('');setLocal(undefined);setLocalAddress('');
+      report('');select(-1);indexHistory([]);
+    }
+    workspace.closeApp();
+  }
   function go() {
     try{
       const address=browserAddress(draft);
-      report(''); setDraft(address); setUrl(address); input.current?.blur();
-      if(desktop) void command('go',bounds(),address).catch(e=>report(String(e)));
+      if(desktop&&knownHosts.current.has(new URL(address).hostname)){
+        openVirtual(address);return;
+      }
+      report('');setLocal(undefined);setDraft(address);setUrl(address);input.current?.blur();
+      if(desktop) requestAnimationFrame(()=>{
+        if(host.current)void command('go',bounds(),address).catch(e=>report(String(e)));
+      });
       else {
         indexHistory([...history.slice(0,index+1),address]);select(index+1);
         reload(v=>v+1);
@@ -83,6 +156,15 @@ export function WebPreview({hidden,minimize,close,board,sim,example}:{hidden:boo
   }
   function navigate(action:'back'|'forward'|'reload'){
     report('');
+    if(local){
+      if(action==='back'&&(!navigation.current||localAddress===local.url)){
+        setLocal(undefined);setDraft(url);return;
+      }
+      if(action==='reload'&&(!navigation.current||local.page&&!local.page.active())){
+        setLocal({url:localAddress});return;
+      }
+      navigation.current?.(action);return;
+    }
     if(desktop)void command(action).catch(e=>report(String(e)));
     else {
       const next=index+(action==='back'?-1:action==='forward'?1:0);
@@ -112,28 +194,52 @@ export function WebPreview({hidden,minimize,close,board,sim,example}:{hidden:boo
         else if(e.key==='End')setWidth(maximum);
         else setWidth(clamp(size+(e.key==='ArrowLeft'?24:-24)));
       }}/>}
-    <form onSubmit={e=>{e.preventDefault();go()}}>
-      <button type="button" title="Back" disabled={!url||(!desktop&&index<=0)} onClick={()=>navigate('back')}><ArrowLeft/></button>
-      <button type="button" title="Forward" disabled={!url||(!desktop&&index>=history.length-1)} onClick={()=>navigate('forward')}><ArrowRight/></button>
-      <button type="button" title="Reload" disabled={!url} onClick={()=>navigate('reload')}><RotateCw/></button>
-      <label><Globe/><input ref={input} aria-label="Web address" autoFocus autoComplete="off" spellCheck={false}
-        placeholder="Search or enter URL" value={draft} onFocus={e=>e.target.select()}
-        onKeyDown={e=>{if(e.key==='Escape'){setDraft(url);report('');e.currentTarget.blur()}}}
-        onChange={e=>{setDraft(e.target.value);report('')}}/>
-        <button title="Go" disabled={!draft.trim()}><ArrowRight/></button></label>
+    <div className="preview-head">
+      <nav className="preview-switch" aria-label="Preview device">
+        <button aria-pressed={!phone} onClick={()=>setPhone(false)}><Monitor/>Desktop</button>
+        <button aria-pressed={phone} onClick={()=>setPhone(true)}><Smartphone/>Phone</button>
+      </nav>
       <button type="button" title="Minimize Web Preview" aria-label="Minimize Web Preview" onClick={minimize}><Minus/></button>
       <button type="button" title={expanded?'Restore':'Expand'} onClick={()=>expand(!expanded)}>{expanded?<Minimize2/>:<Maximize2/>}</button>
       <button type="button" title="Close Web Preview" onClick={close}><X/></button>
-    </form>
-    {desktop&&url&&<VirtualUsb url={url} sim={sim} board={board}/>}
-    {error&&<small role="alert">{error}</small>}
-    {!desktop&&url&&<small>Some sites block embedded pages. <a href={url} target="_blank" rel="noopener noreferrer">Open in a new tab</a></small>}
-    <div ref={host} className="web-content">
-      {!url?<div><Globe/><strong>Web Preview</strong><span>Search the web or enter a website or localhost URL.</span>{desktop&&<><strong>Robot arm example</strong><div className="usb-bar"><button onClick={()=>example('uno')}>Uno</button><button onClick={()=>example('nano')}>Nano</button>
-        <button onClick={()=>example('esp32')}>ESP32 DevKit</button>
-        <button onClick={()=>example('nodemcu')}>ESP-32S</button>
-        <button onClick={()=>example('esp8266')}>ESP8266</button></div></>}</div>
-        :!desktop&&<iframe title="Website" key={revision} src={url} sandbox="allow-scripts allow-forms" referrerPolicy="no-referrer"/>}
     </div>
+    <VirtualDesktop phone={phone} back={()=>navigate('back')} state={workspace} air={sim.air} theme={theme} close={closeWindow}
+      subtitle={local?.page?.title|| (address?new URL(address).host:'New tab')}>
+        {tab==='Settings'&&<DesktopSettings air={sim.air} open={openApp} theme={theme} setTheme={setTheme} changed={changed}/>}
+        {tab==='Devices'&&<DesktopDevices air={sim.air} open={openApp} changed={changed}/>}
+        {desktop&&<div hidden={tab!=='Wi-Fi'} className="radio-view"><WifiPanel air={sim.air} open={openVirtual}/></div>}
+        <div hidden={tab!=='Bluetooth'} className="radio-view"><BluetoothPanel air={sim.air} ble={false}/></div>
+        <div hidden={tab!=='BLE'} className="radio-view"><BluetoothPanel air={sim.air} ble/></div>
+        <div style={{display:browsing?'contents':'none'}}>
+          <form className="browser-toolbar" onSubmit={e=>{e.preventDefault();go()}}>
+            <button type="button" title="Back" disabled={!address||(!desktop&&index<=0)} onClick={()=>navigate('back')}><ArrowLeft/></button>
+            <button type="button" title="Forward" disabled={!address||(!desktop&&index>=history.length-1)} onClick={()=>navigate('forward')}><ArrowRight/></button>
+            <button type="button" title="Reload" disabled={!address} onClick={()=>navigate('reload')}><RotateCw/></button>
+            <label><Globe/><input ref={input} aria-label="Web address" autoFocus autoComplete="off" spellCheck={false}
+              placeholder="Search or enter URL" value={draft} onFocus={e=>e.target.select()}
+              onKeyDown={e=>{if(e.key==='Escape'){setDraft(address);report('');e.currentTarget.blur()}}}
+              onChange={e=>{setDraft(e.target.value);report('')}}/>
+              <button title="Go" disabled={!draft.trim()}><ArrowRight/></button></label>
+          </form>
+          {local&&network?.connected&&<div className="desk-server">
+            <Wifi/><span>{network.name}</span>
+            <button onClick={()=>chooseHtml(sim.air,local.url,page=>openVirtual(page.origin+page.path,page),report)}>Open HTML</button>
+          </div>}
+          <div style={{display:local?'none':'contents'}}>
+            {desktop&&url&&<VirtualUsb url={url} sim={sim} board={board}/>}
+          </div>
+          {error&&<small role="alert">{error}</small>}
+          {!desktop&&url&&<small>Some sites block embedded pages. <a href={url} target="_blank" rel="noopener noreferrer">Open in a new tab</a></small>}
+          {local&&<VirtualSite air={sim.air} visit={local} navigation={navigation} location={updateLocal}/>}
+          <div ref={host} className="web-content" hidden={!!local}>
+            {!url?<div><i className="desk-chrome"/><strong>New tab</strong><span>Search or enter a website or virtual board address above.</span>
+              {desktop&&[...sim.air.devices.values()].flatMap(d=>d.addresses.flatMap(ip=>[...d.ports].map(port=>{
+                const target='http://'+ip+(port===80?'':':'+port)+'/';
+                return <div className="usb-bar" key={target}><button onClick={()=>openVirtual(target)}>{d.label} · {ip}{port===80?'':':'+port}</button></div>;
+              })))}
+            </div>:!desktop&&<iframe title="Website" key={revision} src={url} sandbox="allow-scripts allow-forms" referrerPolicy="no-referrer"/>}
+          </div>
+        </div>
+    </VirtualDesktop>
   </section>
 }

@@ -29,8 +29,8 @@ export class ServoPulses {
 }
 
 // The simulated servo uses the default endpoints of Arduino's Servo library.
-export function servoTarget(pulseUs:number) {
-  return Math.round(Math.max(0, Math.min(180, (pulseUs-544)*180/(2400-544))));
+export function servoTarget(pulseUs:number,[lo,hi]:[number,number]=[544,2400]) {
+  return Math.round(Math.max(0, Math.min(180, (pulseUs-lo)*180/(hi-lo))));
 }
 
 export function stepServo(angle:number,target:number,ms:number) {

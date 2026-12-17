@@ -1,0 +1,104 @@
+{
+  "formatVersion": 1,
+  "name": "SPI exchange esp",
+  "board": "esp32",
+  "boardConfiguration": {
+    "fqbn": "esp32:esp32:esp32"
+  },
+  "workspace": {
+    "blocks": {
+      "languageVersion": 0,
+      "blocks": [
+        {
+          "type": "pf_cpp_sketch",
+          "x": 30,
+          "y": 25,
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "pf_cpp_raw",
+                "fields": {
+                  "CODE": "#include <SPI.h>\n\n#ifdef ARDUINO_ARCH_ESP32\nconst byte selectPin = 5;\n#else\nconst byte selectPin = 10;\n#endif\n\nvoid setup() {\n  Serial.begin(115200);\n  pinMode(selectPin, OUTPUT);\n  digitalWrite(selectPin, HIGH);\n  SPI.begin();\n}\n\nvoid loop() {\n  static byte next = 40;\n  SPI.beginTransaction(SPISettings(500000, MSBFIRST, SPI_MODE0));\n  digitalWrite(selectPin, LOW);\n  SPI.transfer(next);\n  delayMicroseconds(50);\n  byte reply = SPI.transfer(0);\n  digitalWrite(selectPin, HIGH);\n  SPI.endTransaction();\n\n  Serial.print(\"Sent \");\n  Serial.print(next);\n  Serial.print(\" received \");\n  Serial.println(reply);\n  if (reply == next + 1) next = next == 80 ? 40 : next + 1;\n  delay(500);\n}\n"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "pinConfiguration": {},
+  "requiredLibraries": [],
+  "metadata": {
+    "createdAt": "2026-12-17T09:56:49.534Z",
+    "updatedAt": "2026-12-17T09:56:49.534Z"
+  },
+  "code": "#include <SPI.h>\n\n#ifdef ARDUINO_ARCH_ESP32\nconst byte selectPin = 5;\n#else\nconst byte selectPin = 10;\n#endif\n\nvoid setup() {\n  Serial.begin(115200);\n  pinMode(selectPin, OUTPUT);\n  digitalWrite(selectPin, HIGH);\n  SPI.begin();\n}\n\nvoid loop() {\n  static byte next = 40;\n  SPI.beginTransaction(SPISettings(500000, MSBFIRST, SPI_MODE0));\n  digitalWrite(selectPin, LOW);\n  SPI.transfer(next);\n  delayMicroseconds(50);\n  byte reply = SPI.transfer(0);\n  digitalWrite(selectPin, HIGH);\n  SPI.endTransaction();\n\n  Serial.print(\"Sent \");\n  Serial.print(next);\n  Serial.print(\" received \");\n  Serial.println(reply);\n  if (reply == next + 1) next = next == 80 ? 40 : next + 1;\n  delay(500);\n}\n",
+  "circuit": {
+    "parts": {
+      "uno": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "breadboard": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "resistor": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "led": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "espDev": {
+        "x": -45,
+        "z": 0
+      },
+      "espDev2": {
+        "x": 42,
+        "z": 0
+      }
+    },
+    "wires": [
+      {
+        "a": "ESP GND1",
+        "b": "ESP2 GND1",
+        "color": "#303239"
+      },
+      {
+        "a": "ESP D18",
+        "b": "ESP2 D18",
+        "color": "#f97416"
+      },
+      {
+        "a": "ESP D19",
+        "b": "ESP2 D19",
+        "color": "#159569"
+      },
+      {
+        "a": "ESP D23",
+        "b": "ESP2 D23",
+        "color": "#2475dd"
+      },
+      {
+        "a": "ESP D5",
+        "b": "ESP2 D5",
+        "color": "#e43738"
+      }
+    ],
+    "flat": true
+  },
+  "view": "circuit",
+  "activePart": "espDev",
+  "sketches": {
+    "espDev2": {
+      "code": "#include <driver/spi_slave.h>\n\nvoid setup() {\n  Serial.begin(115200);\n  spi_bus_config_t bus = {};\n  bus.mosi_io_num = 23;\n  bus.miso_io_num = 19;\n  bus.sclk_io_num = 18;\n  bus.quadwp_io_num = -1;\n  bus.quadhd_io_num = -1;\n  spi_slave_interface_config_t config = {};\n  config.spics_io_num = 5;\n  config.mode = 0;\n  config.queue_size = 1;\n  if (spi_slave_initialize(SPI3_HOST, &bus, &config, SPI_DMA_DISABLED) != ESP_OK)\n    Serial.println(\"SPI init failed\");\n}\n\nvoid loop() {\n  static byte reply = 0;\n  byte value = 0;\n  spi_slave_transaction_t t = {};\n  t.length = 8;\n  t.tx_buffer = &reply;\n  t.rx_buffer = &value;\n  if (spi_slave_transmit(SPI3_HOST, &t, portMAX_DELAY) == ESP_OK) {\n    reply = value + 1;\n    if (value) {\n      Serial.print(\"Target got \");\n      Serial.println(value);\n    }\n  }\n}\n"
+    }
+  }
+}

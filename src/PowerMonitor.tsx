@@ -3,7 +3,7 @@ import {diodeProfiles,capacitorRatings,type Diode} from './componentValues';
 import {installedCells,holderSlots,isHolder,terminals,type Point} from './bench';
 import type {PowerReading} from './powerParts';
 
-type Options=Pick<Point,'uf'|'rating'|'coil'|'diode'|'lux'|'cells'|'setpoint'|'showInput'|'activeLow'>;
+type Options=Pick<Point,'capacityMah'|'uf'|'rating'|'coil'|'diode'|'lux'|'cells'|'setpoint'|'showInput'|'activeLow'>;
 const volts=(v:number)=>v.toFixed(2)+' V';
 export function PowerMonitor({reading:r,point:p,powered,change}:{
   reading:PowerReading;point:Point;powered:boolean;change:(patch:Options,remember?:boolean)=>void;
@@ -35,7 +35,8 @@ export function PowerMonitor({reading:r,point:p,powered,change}:{
     <h2>{title} <small>{terminals[kind][0].split(' ')[0]}{key.match(/\d+$/)?.[0]??''}</small></h2>
     {slots>0 && <>
       {slider('Cells',cells+' / '+slots,cells,0,slots,1,cells=>({cells}))}
-      <p>{slots}S holder · 3.7 V per cell</p>
+      {slider('Capacity',(p.capacityMah??2500)+' mAh',p.capacityMah??2500,100,5000,100,capacityMah=>({capacityMah}))}
+      <p>{slots}S · 3.7 V nominal per cell{powered?' · '+(r.remainingMah??0).toFixed(2)+' mAh left':''}</p>
     </>}
     {kind==='ldr' && <>
       {slider('Light',lux.toLocaleString()+' lx',Math.log10(1+lux),0,5,.01,x=>({lux:Math.round(10**x-1)}))}

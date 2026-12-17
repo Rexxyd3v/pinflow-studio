@@ -1,0 +1,63 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Two serial ports</title>
+<style>
+body{font:15px/1.5 system-ui;margin:24px auto;max-width:600px;padding:0 18px;color:#202323}
+h1{font-size:21px}section{border-top:1px solid #ccc;padding:18px 0}
+button,input{font:inherit;padding:6px 9px;border-radius:5px;border:1px solid #aaa}
+button{background:#096349;color:white;border-color:transparent}
+button:disabled{background:#ddd;color:#555}
+form{display:flex;gap:8px;margin-top:10px}input{flex:1;min-width:0}
+pre{background:#f1f4f3;padding:10px;height:84px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere}
+</style>
+<h1>Two serial ports</h1>
+<p>Run both sketches in the Dual serial project. Connect each board separately and send a message to see its reply.</p>
+<main></main>
+<script>
+for(const [name,baudRate] of [['Uno',9600],['Nano',115200]]){
+  const pane=document.createElement('section');
+  pane.innerHTML='<button>Connect '+name+'</button> · '+baudRate+' baud<pre></pre><form><input aria-label="Message for '+name+'" required maxlength="48"><button disabled>Send</button></form>';
+  document.querySelector('main').append(pane);
+  const [connect,send]=pane.querySelectorAll('button');
+  const input=pane.querySelector('input'),output=pane.querySelector('pre');
+  let port,reader,writer;
+  function show(text){
+    output.textContent=(output.textContent+text).slice(-4096);
+    output.scrollTop=output.scrollHeight;
+  }
+  connect.onclick=async()=>{
+    if(port){await reader?.cancel();return;}
+    connect.disabled=true;
+    try{
+      port=await navigator.serial.requestPort();
+      await port.open({baudRate});
+      reader=port.readable.getReader();
+      writer=port.writable.getWriter();
+      const decoder=new TextDecoder();
+      connect.textContent='Disconnect '+name;
+      send.disabled=connect.disabled=false;
+      while(true){
+        const {done,value}=await reader.read();
+        if(done)break;
+        show(decoder.decode(value,{stream:true}));
+      }
+    }catch(error){show(error.message+'\n');}
+    finally{
+      reader?.releaseLock();writer?.releaseLock();
+      await port?.close().catch(()=>{});
+      port=reader=writer=null;
+      connect.textContent='Connect '+name;
+      connect.disabled=false;send.disabled=true;
+    }
+  };
+  pane.querySelector('form').onsubmit=async event=>{
+    event.preventDefault();
+    if(!writer)return;
+    try{await writer.write(new TextEncoder().encode(input.value+'\n'));input.value='';}
+    catch(error){show(error.message+'\n');}
+  };
+}
+</script>
+</html>

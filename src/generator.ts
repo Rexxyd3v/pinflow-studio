@@ -328,7 +328,7 @@ export function generate(workspace: Blockly.Workspace, boardId: BoardId): Genera
     const setup:string[]=[];
     if(usesLcd) setup.push('  pfLcdBegin();');
     for(const id of servoPins) {
-      setup.push(useServoLibrary?`  ${servoName(id)}.attach(${id});`:`  ledcAttach(${id}, 50, 16);`);
+      setup.push(useServoLibrary?`  ${servoName(id)}.attach(${id}${boardId==='esp8266'?', 544, 2400':''});`:`  ledcAttach(${id}, 50, 16);`);
     }
     return setup;
   }
@@ -406,7 +406,7 @@ export function generate(workspace: Blockly.Workspace, boardId: BoardId): Genera
   lines.push('void setup() {');
   if(usesLcd) lines.push('  pfLcdBegin();');
   for (const id of servoPins) {
-    lines.push(useServoLibrary ? `  ${servoName(id)}.attach(${id});` : `  ledcAttach(${id}, 50, 16);`);
+    lines.push(useServoLibrary ? `  ${servoName(id)}.attach(${id}${boardId==='esp8266'?', 544, 2400':''});` : `  ledcAttach(${id}, 50, 16);`);
   }
   lines.push(...emitBody(entries.pf_setup ?? [], 1), '}', '', 'void loop() {', ...emitBody(entries.pf_loop ?? [], 1), '}', '');
   return { code: lines.join('\n'), diagnostics, pins, libraries };

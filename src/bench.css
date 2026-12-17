@@ -283,3 +283,5 @@
 .esp-monitor > div {display:flex;gap:6px;margin:10px 0}
 .esp-monitor h2 {flex-wrap:wrap}
 .esp-monitor select {max-width:142px}
+
+.bench-feedback .board-code {padding:3px 9px;gap:5px;background:var(--well);color:var(--hi)}

@@ -1,0 +1,127 @@
+{
+  "formatVersion": 1,
+  "name": "SPI exchange hybrid",
+  "board": "esp32",
+  "boardConfiguration": {
+    "fqbn": "esp32:esp32:esp32"
+  },
+  "workspace": {
+    "blocks": {
+      "languageVersion": 0,
+      "blocks": [
+        {
+          "type": "pf_cpp_sketch",
+          "x": 30,
+          "y": 25,
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "pf_cpp_raw",
+                "fields": {
+                  "CODE": "#include <SPI.h>\n\n#ifdef ARDUINO_ARCH_ESP32\nconst byte selectPin = 5;\n#else\nconst byte selectPin = 10;\n#endif\n\nvoid setup() {\n  Serial.begin(115200);\n  pinMode(selectPin, OUTPUT);\n  digitalWrite(selectPin, HIGH);\n  SPI.begin();\n}\n\nvoid loop() {\n  static byte next = 40;\n  SPI.beginTransaction(SPISettings(500000, MSBFIRST, SPI_MODE0));\n  digitalWrite(selectPin, LOW);\n  SPI.transfer(next);\n  delayMicroseconds(50);\n  byte reply = SPI.transfer(0);\n  digitalWrite(selectPin, HIGH);\n  SPI.endTransaction();\n\n  Serial.print(\"Sent \");\n  Serial.print(next);\n  Serial.print(\" received \");\n  Serial.println(reply);\n  if (reply == next + 1) next = next == 80 ? 40 : next + 1;\n  delay(500);\n}\n"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "pinConfiguration": {},
+  "requiredLibraries": [],
+  "metadata": {
+    "createdAt": "2026-12-17T09:56:49.528Z",
+    "updatedAt": "2026-12-17T09:56:49.528Z"
+  },
+  "code": "#include <SPI.h>\n\n#ifdef ARDUINO_ARCH_ESP32\nconst byte selectPin = 5;\n#else\nconst byte selectPin = 10;\n#endif\n\nvoid setup() {\n  Serial.begin(115200);\n  pinMode(selectPin, OUTPUT);\n  digitalWrite(selectPin, HIGH);\n  SPI.begin();\n}\n\nvoid loop() {\n  static byte next = 40;\n  SPI.beginTransaction(SPISettings(500000, MSBFIRST, SPI_MODE0));\n  digitalWrite(selectPin, LOW);\n  SPI.transfer(next);\n  delayMicroseconds(50);\n  byte reply = SPI.transfer(0);\n  digitalWrite(selectPin, HIGH);\n  SPI.endTransaction();\n\n  Serial.print(\"Sent \");\n  Serial.print(next);\n  Serial.print(\" received \");\n  Serial.println(reply);\n  if (reply == next + 1) next = next == 80 ? 40 : next + 1;\n  delay(500);\n}\n",
+  "circuit": {
+    "parts": {
+      "uno": {
+        "x": 78,
+        "z": 0
+      },
+      "breadboard": {
+        "x": 0,
+        "z": 0
+      },
+      "resistor": {
+        "x": 6.35,
+        "z": -7.62,
+        "holes": [
+          "BB D9",
+          "BB D14"
+        ],
+        "resistance": 1000
+      },
+      "led": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "espDev": {
+        "x": -51,
+        "z": 0
+      },
+      "resistor2": {
+        "x": -6.35,
+        "z": -12.7,
+        "holes": [
+          "BB B4",
+          "BB B9"
+        ],
+        "resistance": 2000
+      }
+    },
+    "wires": [
+      {
+        "a": "ESP GND1",
+        "b": "GND",
+        "color": "#303239"
+      },
+      {
+        "a": "ESP GND2",
+        "b": "BB A4",
+        "color": "#303239"
+      },
+      {
+        "a": "D12",
+        "b": "BB E14",
+        "color": "#159569"
+      },
+      {
+        "a": "ESP D19",
+        "b": "BB A9",
+        "color": "#159569"
+      },
+      {
+        "a": "ESP D18",
+        "b": "D13",
+        "color": "#f97416"
+      },
+      {
+        "a": "ESP D23",
+        "b": "D11",
+        "color": "#2475dd"
+      },
+      {
+        "a": "ESP D5",
+        "b": "D10",
+        "color": "#e43738"
+      }
+    ],
+    "flat": true
+  },
+  "view": "circuit",
+  "activePart": "espDev",
+  "sketches": {
+    "uno": {
+      "code": "#include <SPI.h>\n\nvolatile byte received = 0;\nvolatile bool updated = false;\n\nISR(SPI_STC_vect) {\n  byte value = SPDR;\n  SPDR = value + 1;  // Shift this reply out on the next byte.\n  if (value != 0) {\n    received = value;\n    updated = true;\n  }\n}\n\nvoid setup() {\n  Serial.begin(115200);\n  pinMode(SS, INPUT_PULLUP);\n  pinMode(MISO, OUTPUT);\n  SPCR = _BV(SPE) | _BV(SPIE);\n  SPDR = 0;\n}\n\nvoid loop() {\n  if (updated) {\n    updated = false;\n    Serial.print(\"Target got \");\n    Serial.println(received);\n  }\n}\n"
+    }
+  },
+  "hybrid": {
+    "enabled": true,
+    "key": "uno",
+    "board": "uno",
+    "code": "#include <SPI.h>\n\nvolatile byte received = 0;\nvolatile bool updated = false;\n\nISR(SPI_STC_vect) {\n  byte value = SPDR;\n  SPDR = value + 1;  // Shift this reply out on the next byte.\n  if (value != 0) {\n    received = value;\n    updated = true;\n  }\n}\n\nvoid setup() {\n  Serial.begin(115200);\n  pinMode(SS, INPUT_PULLUP);\n  pinMode(MISO, OUTPUT);\n  SPCR = _BV(SPE) | _BV(SPIE);\n  SPDR = 0;\n}\n\nvoid loop() {\n  if (updated) {\n    updated = false;\n    Serial.print(\"Target got \");\n    Serial.println(received);\n  }\n}\n"
+  }
+}
