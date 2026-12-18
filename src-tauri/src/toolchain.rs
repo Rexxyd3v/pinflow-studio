@@ -18,6 +18,14 @@ const ESP32_INDEX: &str = "https://espressif.github.io/arduino-esp32/package_esp
 const INSTALL_CLI: &str =
     "Arduino CLI was not found. Install Arduino CLI or set PINFLOW_ARDUINO_CLI to its full executable path and restart PinFlow.";
 static BUILD_ID: AtomicU32 = AtomicU32::new(1);
+fn cache_directory(app:&AppHandle)->Result<PathBuf,String>{
+    if let Some(path)=env::var_os("PINFLOW_CACHE_DIR"){
+        let path=PathBuf::from(path);
+        if !path.is_absolute(){return Err("PINFLOW_CACHE_DIR must be an absolute directory.".into())}
+        return Ok(path);
+    }
+    app.path().app_cache_dir().map_err(|e|e.to_string())
+}
 
 #[derive(Clone, Copy, PartialEq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -91,7 +99,7 @@ struct CoreList {
     platforms: Option<Vec<Core>>,
 }
 
-#[derive(Deserialize)]
+#[derive(Clone,Deserialize)]
 struct Core {
     id: String,
     installed_version: Option<String>,
@@ -155,10 +163,47 @@ fn checked_output(cli: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
 }
 
 fn cores(cli: &Path) -> Result<Vec<Core>, String> {
+    // Installed versions only. Watch configuration and installed package trees
+    // so opening the editor and then compiling don't launch duplicate scanners.
+    use std::{hash::{Hash,Hasher},sync::Mutex};
+    static CACHE:Mutex<Option<(u64,Vec<Core>)>>=Mutex::new(None);
+    fn stamp(path:&Path,depth:u8,h:&mut impl Hasher){
+        path.hash(h);
+        if let Ok(meta)=fs::metadata(path){
+            meta.len().hash(h);meta.modified().ok().hash(h);
+            if depth>0&&meta.is_dir(){
+                if let Ok(entries)=fs::read_dir(path){
+                    let mut entries=entries.flatten().map(|e|e.path()).collect::<Vec<_>>();
+                    entries.sort();
+                    for path in entries{if path.is_dir(){stamp(&path,depth-1,h);}}
+                }
+            }
+        }
+    }
+    let mut hash=std::collections::hash_map::DefaultHasher::new();
+    stamp(cli,0,&mut hash);
+    let data=env::var_os("ARDUINO_DIRECTORIES_DATA").map(PathBuf::from).unwrap_or_else(||
+        PathBuf::from(env::var_os("LOCALAPPDATA").unwrap_or_default()).join("Arduino15"));
+    let packages=data.join("packages");
+    stamp(&packages,0,&mut hash);
+    if let Ok(vendors)=fs::read_dir(&packages){
+        let mut paths=vendors.flatten().map(|v|v.path().join("hardware")).collect::<Vec<_>>();
+        paths.sort();
+        for path in paths{stamp(&path,3,&mut hash);}
+    }
+    for config in [data.join("arduino-cli.yaml"),PathBuf::from(env::var_os("USERPROFILE").unwrap_or_default()).join(".arduinoIDE/arduino-cli.yaml"),
+        env::current_dir().unwrap_or_default().join("arduino-cli.yaml")] {stamp(&config,0,&mut hash);}
+    let key=hash.finish();
+    let mut cache=CACHE.lock().map_err(|_|"Core discovery unavailable")?;
+    if crate::native_cache::default_layout(cli){
+        if let Some((old,value))=&*cache{if *old==key{return Ok(value.clone())}}
+    }
     let data = checked_output(cli, &["core", "list", "--json"])?;
     let value: CoreList = serde_json::from_slice(&data)
         .map_err(|error| format!("Could not read the Arduino CLI core list. {error}"))?;
-    Ok(value.platforms.unwrap_or_default())
+    let value=value.platforms.unwrap_or_default();
+    *cache=Some((key,value.clone()));
+    Ok(value)
 }
 
 fn installed(cores: &[Core], board: Board) -> Option<String> {
@@ -200,8 +245,16 @@ fn stream(reader: impl Read + Send + 'static, output: Channel<String>) -> thread
 pub(crate) fn run(cli: &Path, args: &[&OsStr], output: &Channel<String>) -> Result<ExitStatus, String> {
     let cancellable = args.first().is_some_and(|a| *a == OsStr::new("compile"));
     let epoch = compiler::epoch();
-    let mut child = command(cli)
-        .args(args)
+    let mut launch=command(cli);
+    let mut arguments=Vec::new();
+    let mut i=0;
+    while i<args.len(){
+        if args[i]==OsStr::new("--build-cache-path")&&i+1<args.len(){
+            launch.env("ARDUINO_BUILD_CACHE_PATH",args[i+1]);i+=2;
+        }else{arguments.push(args[i]);i+=1;}
+    }
+    let mut child = launch
+        .args(arguments)
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -238,10 +291,10 @@ pub(crate) fn run(cli: &Path, args: &[&OsStr], output: &Channel<String>) -> Resu
 pub async fn prepare_esp_sdk(app: AppHandle, board: Board, headers: Option<Vec<String>>) -> Result<String, String> {
     if !matches!(board,Board::Esp32|Board::Nodemcu) {return Err("Expected ESP32".into());}
     tauri::async_runtime::spawn_blocking(move || {
-        let Some(_slot)=compiler::background() else {return Ok("busy".to_string())};
         let cli=arduino_cli()?;
         let version=installed(&cores(&cli)?,board).ok_or("ESP32 core not installed")?;
-        let base=app.path().app_cache_dir().map_err(|e|e.to_string())?;
+        let Some(_slot)=compiler::background() else {return Ok("busy".to_string())};
+        let base=cache_directory(&app)?;
         let workspace=esp_sdk::Workspace::open(&base, board.fqbn(), &version, &cli)
             .map_err(|e|e.to_string())?;
         workspace.prepare(&cli,board.fqbn(),headers)
@@ -284,18 +337,31 @@ pub async fn compile_sketch(
         // Keep the upload snapshot private. Only the compiler workspace is shared
         // across projects, and Arduino CLI always validates the original source.
         let cache=if esp {
-            app.path().app_cache_dir().ok().and_then(|base|
+            cache_directory(&app).ok().and_then(|base|
                 esp_sdk::Workspace::open(&base,board.fqbn(),&version,&cli).ok())
-                .filter(|ws|ws.select(&headers).and_then(|_|ws.stage(source.as_bytes())).is_ok())
+                .filter(|ws|{
+                    ws.seed_core(&cli,&headers,board.fqbn());
+                    ws.select(&headers).and_then(|_|ws.stage(source.as_bytes())).is_ok()
+                })
         } else {None};
         let build_path=cache.as_ref().map_or_else(||folder.path().join("build"),|ws|ws.build.clone());
         let input=cache.as_ref().map_or(&sketch,|ws| &ws.sketch);
         let jobs=compiler::jobs(false);
+        let native_files=if crate::native_cache::default_layout(&cli){
+            cache.as_ref().and_then(|ws|crate::sdk_bundle::prepare_files(ws,&version).ok().flatten()).unwrap_or_default()
+        }else{vec![]};
+        if !native_files.is_empty(){let _=output.send("ESP32 · native SDK preparation\n".into());}
+        let cache_dir=cache.as_ref().map(|ws|ws.root.join("cli-cache"));
         let mut args:Vec<&OsStr>=vec![
             "compile".as_ref(), "--fqbn".as_ref(), board.fqbn().as_ref(),
-            "--build-path".as_ref(), build_path.as_os_str(), "--output-dir".as_ref(), firmware.as_os_str()
         ];
+        if esp{args.push(OsStr::new("--export-binaries=false"));}
+        else{args.extend([OsStr::new("--output-dir"),firmware.as_os_str()]);}
+        if cache.as_ref().is_some_and(|ws|ws.native_cache()){
+            args.extend([OsStr::new("--build-cache-path"),cache_dir.as_ref().unwrap().as_os_str()]);
+        }else{args.extend([OsStr::new("--build-path"),build_path.as_os_str()]);}
         if esp {
+            for property in &native_files{args.extend([OsStr::new("--build-property"),OsStr::new(property)]);}
             args.extend([OsStr::new("--jobs"),OsStr::new(&jobs)]);
             let state=if let Some(ws)=&cache {
                 if ws.root.join("preparing").exists() {
@@ -306,6 +372,7 @@ pub async fn compile_sketch(
             } else {"temporary workspace"};
             let _=output.send(format!("ESP32 · {state} · {jobs} compiler jobs\n"));
             if let Some(ws)=&cache {
+                ws.seed_core(&cli,&headers,board.fqbn());
                 ws.mark_build().map_err(|e|e.to_string())?;
                 let _=fs::remove_file(ws.build.join("index.json"));
             }
@@ -315,6 +382,21 @@ pub async fn compile_sketch(
         let status = run(&cli, &args, &output)?;
         if !status.success() {
             return Err(format!("Arduino CLI compile failed ({status}). Check the compiler output above."));
+        }
+        if esp{
+            fs::create_dir_all(&firmware).map_err(|e|e.to_string())?;
+            for entry in fs::read_dir(&build_path).map_err(|e|e.to_string())?{
+                let entry=entry.map_err(|e|e.to_string())?;
+                if entry.file_type().map_err(|e|e.to_string())?.is_file(){
+                    let path=entry.path();
+                    let name=entry.file_name();
+                    if (name.to_string_lossy().starts_with("PinFlowSketch.ino.") &&
+                        path.extension().and_then(OsStr::to_str).is_some_and(|ext|matches!(ext,"bin"|"elf"|"map"|"hex")))
+                        || ["flash_args","boot_app0.bin","build.options.json"].contains(&name.to_string_lossy().as_ref()) {
+                        fs::copy(&path,firmware.join(name)).map_err(|e|e.to_string())?;
+                    }
+                }
+            }
         }
         let primary = firmware.join(board.artifact());
         if !primary.is_file() {

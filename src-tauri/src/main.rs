@@ -3,10 +3,14 @@
 mod browser;
 mod wifi;
 mod emulator;
+#[cfg(windows)]
+mod qemu_bridge;
 mod esp_cache;
 mod compiler;
 mod esp_sdk;
 mod sdk_bundle;
+mod native_cache;
+mod radio_net;
 mod hardware;
 mod projects;
 mod toolchain;
@@ -20,6 +24,8 @@ fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 
             emulator::esp_boot,
             emulator::esp_exchange,
             emulator::esp_stop,
+            radio_net::radio_http,
+            radio_net::radio_socket,
             wifi::wifi_view,
             wifi::wifi_reply,
             browser::browser_action,
@@ -44,6 +50,11 @@ fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 
 
 fn main() {
     let args=std::env::args().collect::<Vec<_>>();
+    #[cfg(windows)]
+    if args.get(1).is_some_and(|a|a=="--pinflow-qemu") {
+        if let Err(e)=qemu_bridge::run(){eprintln!("QEMU: {e}");std::process::exit(1)}
+        return;
+    }
     if args.get(1).is_some_and(|a|a=="--export-esp-sdk") {
         if args.len()!=5 {std::process::exit(2);}
         let result=sdk_bundle::export(std::path::Path::new(&args[2]),std::path::Path::new(&args[3]),&args[4]);
@@ -58,6 +69,7 @@ fn main() {
         .manage(Hardware::default())
         .manage(emulator::Emulator::default())
         .manage(Projects::default())
+        .manage(radio_net::Sockets::default())
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
                 if window.state::<Hardware>().operation.try_lock().is_err() {

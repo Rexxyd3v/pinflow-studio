@@ -144,6 +144,7 @@
 .bench-examples-menu .examples-chevron {width:14px;height:14px;color:var(--muted)}
 .bench-examples-menu > button[aria-expanded=true] {background:var(--well);color:var(--hi)}
 .examples-dropdown {
+    max-height:calc(100vh - 200px);overflow-y:auto;
   position:absolute;top:calc(100% + 6px);right:0;z-index:12;
   min-width:168px;padding:6px;display:flex;flex-direction:column;gap:2px;
   background:var(--panel);color:var(--text);

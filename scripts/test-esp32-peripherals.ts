@@ -1,3 +1,4 @@
+import {resolve} from 'node:path';
 // Usage: node scripts/test-esp32-peripherals.ts <merged.bin> <PICSimLab folder>
 import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
@@ -14,8 +15,9 @@ for(const key of ['espDev','nodeMcu'] as const){
   const layout=boardFixture(key);
   if(process.argv[4]==='0x3F')layout.parts.lcd.lcdAddress=0x3f;
   const cpu=espFirmware(key);
-  const child=spawn(process.env.PINFLOW_PYTHON??process.env.LOCALAPPDATA+'/Programs/Python/Python311/python.exe',
-    ['-I','-u','scripts/picsimlab-esp32.py',runtime,image],{stdio:['pipe','pipe','inherit']});
+  const runner=process.env.PINFLOW_QEMU_TEST;
+  const child=spawn(runner??(process.env.PINFLOW_PYTHON??process.env.LOCALAPPDATA+'/Programs/Python/Python311/python.exe'),
+      runner?['--pinflow-qemu',resolve(runtime),resolve(image)]:['-I','-u','scripts/picsimlab-esp32.py',runtime,image],{stdio:['pipe','pipe','inherit']});
   const lines:string[]=[];
   createInterface({input:child.stdout}).on('line',line=>lines.push(line));
   const buttons=new Set<string>();

@@ -1,0 +1,73 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {carExample,driveSpeed,fitDrivetrain} from '../src/car.ts';
+import {emptyBench,place,rotatePart,removePart,parseBench,deckAt,socketPoint,byId,getSockets,kindOf} from '../src/bench.ts';
+import {solveDC} from '../src/dc.ts';
+
+for(const name of ['carTwo','carFour'] as const){
+  const four=name==='carFour';
+  const deck=four?'chassisFour':'chassisTwo';
+  test(name+' mounts real motors, keeps the assembly together and restores its wiring',()=>{
+    const l=carExample(name).circuit;
+    const saved=parseBench(JSON.parse(JSON.stringify(l)));
+    const count=(part:string)=>Object.keys(l.parts).filter(key=>kindOf(key)===part).length;
+    for(const part of ['ttMotor','wheel','encoderDisc'])assert.equal(count(part),four?4:2);
+    assert.equal(count('motorBracket'),four?8:4);
+    assert.equal(count('caster'),four?0:1);
+    assert.equal(count('spacer'),four?8:0);
+    const rotated=rotatePart(saved,deck)!;
+    assert.ok(rotated);
+    assert.equal(rotated.parts.uno.x,-saved.parts.uno.z);
+    assert.equal(rotated.parts.uno.z,saved.parts.uno.x);
+    const shifted=place(rotated,deck,{x:20,z:10})!;
+    assert.equal(shifted.parts.wheel.x,rotated.parts.wheel.x+20);
+    assert.equal(parseBench(shifted).wires.length,l.wires.length);
+    assert.equal(removePart(shifted,deck).parts.uno.deck,undefined);
+  });
+  test(name+' follows actual supply and GPIO direction on both sides',()=>{
+    const circuit=carExample(name).circuit;
+    function speed(mask:number,connected=true){
+      const l=connected?circuit:{...circuit,wires:circuit.wires.filter(w=>w.a!=='PAIR +')};
+      let state={};
+      const step=()=>solveDC(l,mask,2040,undefined,undefined,undefined,{},state,.02,undefined,{key:'uno',firmware:true});
+      for(let i=0;i<45;i++)state=step().charges;
+      const r=step();
+      return driveSpeed(l,deck,k=>r.devices.find(d=>d.key===k)?.rpm??0);
+    }
+    assert.ok(speed(616).linear>300);
+    assert.ok(speed(1424).linear< -300);
+    assert.ok(Math.abs(speed(1224).yaw)>1);
+    assert.equal(speed(616,false).linear,0);
+    assert.equal(speed(0).linear,0);
+  });
+}
+test('A clear deck supports independently placed boards, components and raised contacts',()=>{
+  const l=place(emptyBench(),'chassisTwo',{x:0,z:0})!;
+  assert.equal(deckAt(l,{x:-55,z:78}),undefined);
+  const carrier=place(l,'breadboard',{x:10,z:0})!;
+  const mounted=place(carrier,'led',{x:10,z:-10.16})!;
+  assert.equal(mounted.parts.led.deck,'chassisTwo');
+  assert.ok(mounted.parts.led.holes);
+  getSockets(mounted);
+  assert.equal(socketPoint(mounted.parts.breadboard,byId.get('BB A1')!).y,55);
+  const moved=place(mounted,'breadboard',{x:175,z:0})!;
+  assert.equal(moved.parts.led.deck,undefined);
+  assert.equal(moved.parts.breadboard.deck,undefined);
+  const loose=place(moved,'uno',{x:-20,z:10})!;
+  assert.ok(loose);
+  assert.equal(loose.parts.uno.deck,'chassisTwo');
+  assert.equal(place(loose,'driver',{x:-20,z:10}),undefined);
+  assert.equal(rotatePart(loose,'uno')!.parts.uno.deck,'chassisTwo');
+  assert.equal(place(loose,'uno',{x:165,z:68})!.parts.uno.deck,undefined);
+  assert.throws(()=>parseBench({...l,parts:{...l.parts,battery:{x:0,z:0,deck:'fake'}}}));
+});
+
+test('Drivetrain can be mounted after rotating a bare deck and adding electronics',()=>{
+  for(const key of ['chassisTwo','chassisFour']){
+    const rotated=place(emptyBench(),key,{x:8,z:4},1)!;
+    const withBoard=place(rotated,'uno',{x:8,z:4})!;
+    const kit=fitDrivetrain(withBoard,key);
+    assert.equal(kit.motors.length,key==='chassisFour'?4:2);
+    assert.equal(parseBench(kit.layout).parts.uno.deck,key);
+  }
+});

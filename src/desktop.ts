@@ -22,7 +22,7 @@ export const native = {
   cancelCompile:()=>invoke<void>("cancel_compile"),
   prepareEspSdk:(board:BoardId,headers:string[]|null)=>
     invoke<'busy'|'ready'|'interrupted'|'unavailable'>('prepare_esp_sdk',{board,headers}),
-  espBoot:(id:number,board:BoardId,source:string,action:'run'|'prepare'|'standby',log:(s:string)=>void)=>invoke<void>('esp_boot',{id,board,source:simulationSource(source),action,output:outputChannel(log)}),
+  espBoot:(id:number,key:string,board:BoardId,source:string,action:'run'|'prepare'|'standby',log:(s:string)=>void,batch=false)=>invoke<void>('esp_boot',{id,key,batch,board,source:simulationSource(source),action,output:outputChannel(log)}),
   espExchange:(id:number,input:string)=>invoke<string[]>('esp_exchange',{id,input}),
   espStop:(id:number)=>invoke<void>('esp_stop',{id}),
   open: () => invoke<ProjectFile | null>('open_project'),

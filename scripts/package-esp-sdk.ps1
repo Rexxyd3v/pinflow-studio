@@ -6,8 +6,9 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $destination = Join-Path $PSScriptRoot '../src-tauri/resources/esp-sdk'
-& $Executable --export-esp-sdk $Workspace $destination $Version
-if ($LASTEXITCODE) { throw 'SDK export failed. Finish a successful isolated factory build first.' }
+$arguments = @('--export-esp-sdk',('"' + (Resolve-Path $Workspace).Path + '"'),('"' + $destination + '"'),$Version)
+$exporter = Start-Process -FilePath (Resolve-Path $Executable).Path -ArgumentList $arguments -WindowStyle Hidden -PassThru -Wait
+if ($exporter.ExitCode) { throw 'SDK export failed. Finish a successful isolated factory build first.' }
 # Preserve corresponding platform sources and license notices beside the objects.
 Compress-Archive -LiteralPath $Platform -DestinationPath (Join-Path $destination 'corresponding-platform-source.zip') -Force
 @"

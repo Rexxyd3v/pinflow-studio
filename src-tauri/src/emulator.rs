@@ -1,6 +1,5 @@
 use crate::{
-    compiler,
-    esp_cache,
+    compiler, esp_cache,
     toolchain::{arduino_cli, command, run},
 };
 use std::{
@@ -20,6 +19,7 @@ use tauri::{ipc::Channel, AppHandle, Manager};
 struct Machine {
     id: u32,
     standby: bool,
+    key: String,
     token: String,
     child: Child,
     input: SyncSender<Vec<u8>>,
@@ -33,15 +33,18 @@ impl Drop for Machine {
     }
 }
 #[derive(Default)]
-pub struct Emulator(std::sync::Arc<Mutex<HashMap<u32, Machine>>>, Mutex<BuildState>);
+pub struct Emulator(
+    std::sync::Arc<Mutex<HashMap<u32, Machine>>>,
+    Mutex<BuildState>,
+);
 
 #[derive(Default)]
 struct BuildState {
-    last_run: String,
+    slots: HashMap<String, std::sync::Arc<Mutex<String>>>,
     workspace: Option<Workspace>,
 }
 
-// Keep one bounded build directory per app instance. Other processes must
+// Own the board workspaces for the lifetime of this app instance. Other processes must
 // never change an image between validation and handoff to QEMU.
 struct Workspace {
     path: PathBuf,
@@ -92,6 +95,8 @@ pub async fn esp_boot(
     id: u32,
     source: String,
     board: String,
+    key: String,
+    batch: bool,
     action: Action,
     output: Channel<String>,
 ) -> Result<(), String> {
@@ -101,9 +106,11 @@ pub async fn esp_boot(
     if !matches!(board.as_str(), "esp32" | "nodemcu") {
         return Err("Expected ESP32 board".into());
     }
-    tauri::async_runtime::spawn_blocking(move || boot(app, id, source, board, action, output))
-        .await
-        .map_err(|e| e.to_string())?
+    tauri::async_runtime::spawn_blocking(move || {
+        boot(app, id, source, board, key, batch, action, output)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 fn boot(
@@ -111,28 +118,36 @@ fn boot(
     id: u32,
     source: String,
     board: String,
+    key: String,
+    batch: bool,
     action: Action,
     output: Channel<String>,
 ) -> Result<(), String> {
     let state = app.state::<Emulator>();
-    let _slot = if action==Action::Run {
-        compiler::foreground(|| {let _=output.send("Waiting for the compiler…\n".into());})
-    } else {
-        let Some(slot)=compiler::background() else {return Err("Compiler busy".into())};
-        slot
+    // Hold the global state only while looking up the stable tab workspace.
+    // A duplicate Run waits for the active compile of its own tab.
+    let (root, slot) = {
+        let mut build = state.1.lock().map_err(|_| "ESP build worker unavailable")?;
+        if build.workspace.is_none() {
+            build.workspace = Some(Workspace::open(&app)?);
+        }
+        let root = esp_cache::board_path(&build.workspace.as_ref().unwrap().path, &board, &key)?;
+        (root, build.slots.entry(key.clone()).or_default().clone())
     };
-    // A Run waits for any in-flight precompile and then validates its result.
-    // Simulation does not use the serial port or the physical build directory.
-    let mut build = state.1.lock().map_err(|_| "ESP build worker unavailable")?;
+    let mut last_run = if action == Action::Run {
+        slot.lock().map_err(|_| "Board build worker unavailable")?
+    } else {
+        slot.try_lock().map_err(|_| "Compiler busy")?
+    };
     if action != Action::Run
         && state
             .0
             .lock()
             .map_err(|_| "Emulator unavailable")?
             .values()
-            .any(|m| !m.standby)
+            .any(|m| m.key == key && !m.standby)
     {
-        return Ok(());
+        return Err("Board running".into());
     }
     let base = env::current_exe()
         .map_err(|e| e.to_string())?
@@ -151,37 +166,31 @@ fn boot(
             PathBuf::from(env::var_os("LOCALAPPDATA").unwrap_or_default())
                 .join("Programs/Python/Python311/python.exe")
         });
-    if !python.is_absolute() || !python.is_file() {
+    let native = cfg!(windows) && env::var_os("PINFLOW_PYTHON_BRIDGE").is_none();
+    if !native && (!python.is_absolute() || !python.is_file()) {
         return Err("Set PINFLOW_PYTHON to the full path of 64-bit Python 3.11.".into());
     }
-    if build.workspace.is_none() {
-        build.workspace = Some(Workspace::open(&app)?);
-    }
-    let root = build.workspace.as_ref().unwrap().path.clone();
     let cli = arduino_cli()?;
     let token = esp_cache::prepare(
         &root,
         &cli,
         &board,
         &source,
-        |sketch, folder| {
-            let flags = esp_cache::flags();
-            let jobs = compiler::jobs(action != Action::Run);
+        |_, _| {
+            if action == Action::Standby {
+                return Err("No matching firmware".into());
+            }
+            let permit = compiler::simulation(action != Action::Run, batch, || {
+                let _ = output.send("Waiting for the compiler…\n".into());
+            })?;
+            let jobs = permit.jobs;
             let _ = output.send(format!("ESP32 simulation · {jobs} compiler jobs\n"));
+            let args = esp_cache::build_args(&root, &cli, jobs, |line| {
+                let _ = output.send(line.into());
+            })?;
             let status = run(
                 &cli,
-                &[
-                    "compile".as_ref(),
-                    "--jobs".as_ref(),
-                    jobs.as_ref(),
-                    "--fqbn".as_ref(),
-                    esp_cache::FQBN.as_ref(),
-                    "--build-property".as_ref(),
-                    flags.as_ref(),
-                    "--build-path".as_ref(),
-                    folder.as_os_str(),
-                    sketch.as_os_str(),
-                ],
+                &args.iter().map(|s| s.as_os_str()).collect::<Vec<_>>(),
                 &output,
             )?;
             if !status.success() {
@@ -197,13 +206,17 @@ fn boot(
         return Ok(());
     }
     let standby = action == Action::Standby;
-    if standby && (token.is_empty() || build.last_run != token) {
+    if standby && (token.is_empty() || *last_run != token) {
         return Ok(());
     }
     {
         let mut machines = state.0.lock().map_err(|_| "Emulator unavailable")?;
         // A warm process can be claimed once. Never evict a running sibling.
-        if let Some(warm) = machines.values().find(|m| m.standby).map(|m| m.id) {
+        if let Some(warm) = machines
+            .values()
+            .find(|m| m.standby && m.key == key)
+            .map(|m| m.id)
+        {
             if let Some(mut machine) = machines.remove(&warm) {
                 if !standby
                     && !token.is_empty()
@@ -224,19 +237,37 @@ fn boot(
     let dir = tempfile::tempdir().map_err(|e| e.to_string())?;
     let flash = dir.path().join(esp_cache::FLASH);
     for file in [esp_cache::FLASH, esp_cache::MAP] {
+        if native && file == esp_cache::MAP {
+            continue;
+        }
         fs::copy(root.join("build").join(file), dir.path().join(file))
             .map_err(|e| e.to_string())?;
     }
     let _ = output.send("Booting ESP32 firmware…\n".into());
-    let runner = dir.path().join("runner.py");
-    fs::write(&runner, include_bytes!("../../scripts/picsimlab-esp32.py"))
-        .map_err(|e| e.to_string())?;
-    let mut child = command(&python)
-        .args(["-I", "-u"])
-        .arg(runner)
+    let mut launch = if native {
+        let mut cmd = command(&env::current_exe().map_err(|e| e.to_string())?);
+        cmd.arg("--pinflow-qemu");
+        cmd
+    } else {
+        let runner = dir.path().join("runner.py");
+        fs::write(&runner, include_bytes!("../../scripts/picsimlab-esp32.py"))
+            .map_err(|e| e.to_string())?;
+        let mut cmd = command(&python);
+        cmd.args(["-I", "-u"]).arg(runner);
+        cmd
+    };
+    let mut child = launch
         .arg(runtime)
         .arg(flash)
         .arg("--private-flash")
+        .args(if native {
+            Some(format!(
+                "--mailbox={}",
+                esp_cache::cached_mailbox(&root, &token)?
+            ))
+        } else {
+            None
+        })
         .args(standby.then_some("--standby"))
         .current_dir(dir.path())
         .env("TEMP", dir.path())
@@ -271,9 +302,10 @@ fn boot(
         }
     });
     if !standby {
-        build.last_run = token.clone();
+        *last_run = token.clone();
     }
     let machine = Machine {
+        key,
         id,
         standby,
         token,
@@ -310,9 +342,7 @@ pub fn esp_exchange(
     input: String,
 ) -> Result<Vec<String>, String> {
     let mut lock = state.0.lock().map_err(|_| "Emulator unavailable")?;
-    let machine = lock
-        .get_mut(&id)
-        .ok_or("Simulation stopped")?;
+    let machine = lock.get_mut(&id).ok_or("Simulation stopped")?;
     if machine
         .child
         .try_wait()

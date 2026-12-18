@@ -8,6 +8,7 @@ import {boardFor,tabLabel} from './sketchTabs.ts';
 import {type Layout} from './bench.ts';
 import {espFirmware,type BenchFeedback} from './espFirmware.ts';
 import {desktop,message,native} from './desktop.ts';
+import {invoke} from '@tauri-apps/api/core';
 import {solveDC} from './dc.ts';
 import {boardFrame,type Sample} from './simulationFrame.ts';
 export type {Sample} from './simulationFrame.ts';
@@ -26,7 +27,9 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
   firmware:()=>Promise<string|null|undefined>,log:(line:string)=>void,projectEpoch:number,
   invalidateBuild:()=>void) {
   const sessions=useRef(new Map<string,Session>()).current;
-  const [air]=useState(()=>new RadioNetwork());
+  const [air]=useState(()=>new RadioNetwork(desktop?(url,method,body,headers,tls)=>
+    invoke('radio_http',{input:{url,method,body,headers,...tls}}):undefined,
+    desktop?input=>invoke('radio_socket',{input}):undefined));
   const [wireHub]=useState(()=>new WireHub((key,wire)=>{
     const s=sessions.get(key);
     if(s?.worker)s.worker.postMessage({wire});
@@ -51,8 +54,10 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
   const cache=useRef(new Map<string,{code:string;hex:string}>()).current;
   const authorized=useRef(new Map<string,string>()).current;
   const compiler=useRef(Promise.resolve());
-  const standby=useRef<number|undefined>(undefined);
-  const [preparing,setPreparing]=useState('');
+  const standby=useRef(new Map<string,number>()).current;
+  const pending=useRef(new Map<string,{source:string;timer:number;id:number}>()).current;
+  const [prepared,setPrepared]=useState<Record<string,string>>({});
+  const preparing=prepared[part]??'';
   const [error,setError]=useState('');
   const [link,setLink]=useState('');
   const [monitor,setMonitor]=useState('');
@@ -100,16 +105,31 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
     setLink('');setError('');redraw();
     return Promise.all(tasks);
   }
+  function cancelPending(key:string){
+    const task=pending.get(key);
+    if(task){window.clearTimeout(task.timer);pending.delete(key);}
+    setPrepared(prev=>prev[key]?{...prev,[key]:''}:prev);
+  }
+  function clearWarm(key:string){
+    const id=standby.get(key);
+    standby.delete(key);
+    if(id!==undefined)void native.espStop(id).catch(()=>{});
+  }
   function stopAndPrepare(){
-    const warm=sessions.size===1&&current?.started&&current.cpu?current:undefined;
+    // Limit speculative machines even in projects with many boards.
+    const warm=list.filter(s=>s.started&&s.cpu).slice(0,2);
     const done=stop();
-    if(!warm)return;
-    const id=standby.current=++sequence;
-    void done.then(async()=>{
-      if(standby.current!==id||sessions.size)return;
-      await native.espBoot(id,warm.board,warm.source,'standby',()=>{});
-      if(standby.current!==id)await native.espStop(id);
-    }).catch(()=>{});
+    for(const s of warm){
+      clearWarm(s.key);
+      if(standby.size>=2)clearWarm([...standby.keys()][0]);
+      const id=++sequence;
+      standby.set(s.key,id);
+      void done.then(async()=>{
+        if(standby.get(s.key)!==id||sessions.has(s.key))return;
+        await native.espBoot(id,s.key,s.board,s.source,'standby',()=>{});
+        if(standby.get(s.key)!==id)await native.espStop(id);
+      }).catch(()=>{if(standby.get(s.key)===id)standby.delete(s.key);});
+    }
   }
   function fail(s:Session,e:unknown){
     if(!alive(s))return;
@@ -219,9 +239,9 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
     return ()=>{
       window.clearInterval(timer);
       for(const s of [...sessions.values()])void release(s);
-      const warm=standby.current;
-      standby.current=undefined;
-      if(warm!==undefined)void native.espStop(warm).catch(()=>{});
+      for(const key of standby.keys())clearWarm(key);
+      for(const task of pending.values())window.clearTimeout(task.timer);
+      pending.clear();setPrepared({});
       cache.clear();authorized.clear();routes.current=[];
     };
   },[projectEpoch]);
@@ -232,16 +252,41 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
     }
   },[sources,layout]);
   useEffect(()=>{
-    if(!desktop||!qemu||!mounted(part)||!source||running||starting||!authorized.has(part)||authorized.get(part)===source)return;
-    let cancelled=false;
-    const timer=setTimeout(()=>{
-      setPreparing('Preparing firmware…');
-      void native.espBoot(++sequence,selected,source,'prepare',()=>{}).then(()=>{
-        if(!cancelled)setPreparing('Firmware ready');
-      }).catch(()=>{if(!cancelled)setPreparing('');});
-    },2000);
-    return ()=>{cancelled=true;clearTimeout(timer);setPreparing('');};
-  },[part,source,projectEpoch,running,starting,qemu,selected]);
+    if(!desktop)return;
+    // Only compile tabs already run by the user. Switching tabs or editing
+    // another sketch must not cancel this board's debounce.
+    for(const [key,previous] of authorized){
+      const code=sources[key], board=boardFor(key);
+      if(!board||!mounted(key)||!code?.trim()||previous!==code)clearWarm(key);
+      if(!board||!mounted(key)||!code?.trim()||sessions.has(key)||previous===code){
+        if(pending.has(key))cancelPending(key);
+        continue;
+      }
+      if(pending.get(key)?.source===code)continue;
+      cancelPending(key);
+      const id=++sequence;
+      const active=()=>pending.get(key)?.id===id;
+      const prepare=async()=>{
+        if(!active())return;
+        setPrepared(prev=>({...prev,[key]:'Preparing firmware…'}));
+        try{
+          await native.espBoot(id,key,board,code,'prepare',()=>{},pending.size>1);
+          if(!active())return;
+          authorized.set(key,code);
+          pending.delete(key);
+          setPrepared(prev=>({...prev,[key]:'Firmware ready'}));
+        }catch(error){
+          if(!active())return;
+          if(message(error).includes('Compiler busy')){
+            pending.get(key)!.timer=window.setTimeout(prepare,1500);
+          }else{
+            setPrepared(prev=>({...prev,[key]:''}));
+          }
+        }
+      };
+      pending.set(key,{source:code,id,timer:window.setTimeout(prepare,2000)});
+    }
+  },[sources,layout,projectEpoch,running,starting]);
 
   async function launch(s:Session,solo:boolean){
     const {key,source,board}=s;
@@ -250,7 +295,7 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
       if(s.cpu){
         s.cpu.exchange(measure([...sessions.values()]),true);
         authorized.set(key,source);
-        await native.espBoot(s.id,board,source,'run',report);
+        await native.espBoot(s.id,key,board,source,'run',report,!solo);
         if(!alive(s)){await native.espStop(s.id);return;}
         s.boot=performance.now();s.phase='Booting ESP32…';
       }else{
@@ -287,10 +332,6 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
   function start(keys:string[]=[part]){
     if(!desktop)return;
     setError('');
-    if(standby.current!==undefined&&keys.every(k=>isAvr(boardFor(k)!))){
-      void native.espStop(standby.current).catch(()=>{});
-    }
-    standby.current=undefined;
     const added:Session[]=[];
     for(const key of keys){
       const board=boardFor(key);
@@ -302,7 +343,11 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
       const state:Sample={ms:0,outputs:0,driven:0,esp:cpu?.receive([]).esp};
       const s:Session={key,board,source:sources[key],mounted:mounted(key),cpu,id:++sequence,
         history:[],state,log:'',phase:'Compiling '+tabLabel(key)+'…'};
-      if(cpu)air.add(key,tabLabel(key));
+      if(cpu){
+        cancelPending(key);
+        standby.delete(key); // Run atomically claims only a matching firmware token.
+        air.add(key,tabLabel(key));
+      }
       sessions.set(key,s);added.push(s);
     }
     if(!sessions.has(monitor)&&added.length)setMonitor(keys.includes(part)?part:added[0].key);

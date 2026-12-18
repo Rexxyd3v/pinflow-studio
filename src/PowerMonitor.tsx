@@ -3,7 +3,7 @@ import {diodeProfiles,capacitorRatings,type Diode} from './componentValues';
 import {installedCells,holderSlots,isHolder,terminals,type Point} from './bench';
 import type {PowerReading} from './powerParts';
 
-type Options=Pick<Point,'capacityMah'|'uf'|'rating'|'coil'|'diode'|'lux'|'cells'|'setpoint'|'showInput'|'activeLow'>;
+type Options=Pick<Point,'loadPercent'|'capacityMah'|'uf'|'rating'|'coil'|'diode'|'lux'|'cells'|'setpoint'|'showInput'|'activeLow'>;
 const volts=(v:number)=>v.toFixed(2)+' V';
 export function PowerMonitor({reading:r,point:p,powered,change}:{
   reading:PowerReading;point:Point;powered:boolean;change:(patch:Options,remember?:boolean)=>void;
@@ -26,13 +26,23 @@ export function PowerMonitor({reading:r,point:p,powered,change}:{
   const diode=diodeProfiles[p.diode??'1N5822'];
   const lux=p.lux??100;
   const set=p.setpoint??5;
-  const title=slots?'18650':kind==='buck'?'LM2596':kind==='relay'?'Relay':
+  const title=kind==='ttMotor'?'TT motor':kind==='driver'?'L9110S':slots?'18650':kind==='buck'?'LM2596':kind==='relay'?'Relay':
     kind==='ldr'?'GL5528':kind==='capacitor'?'Capacitor':'Diode';
-  const status=kind==='relay'?(r.enabled?'Energized · COM → NO':'Idle · COM → NC'):
+  const status=kind==='ttMotor'?(!r.rpm?'Stopped':r.rpm>0?'Forward':'Reverse'):
+    kind==='driver'?(r.channels?.some(Boolean)?'Driving':'Brake'):kind==='relay'?(r.enabled?'Energized · COM → NO':'Idle · COM → NC'):
     kind==='buck'?'OUT '+volts(r.output??0):kind==='diode'?(r.enabled?'Conducting':r.volts<-.01?'Reverse biased':'Off'):
     kind==='capacitor'?(Math.abs(r.ma)<.0001?'Steady':r.ma>0?'Charging':'Discharging'):'';
   return <section data-device={key} className="lcd-monitor servo-monitor">
     <h2>{title} <small>{terminals[kind][0].split(' ')[0]}{key.match(/\d+$/)?.[0]??''}</small></h2>
+    {kind==='ttMotor' && <>
+      {slider('Load',(p.loadPercent??0)+'%',p.loadPercent??0,0,100,1,loadPercent=>({loadPercent}))}
+      <p>{powered?Math.round(Math.abs(r.rpm??0)):0} RPM · 3–6 V</p>
+      <p>{(p.wheel||p.rearWheel)?'65 mm wheel attached':'Drag a wheel onto either white shaft.'}</p>
+    </>}
+    {kind==='driver' && <>
+      <p>VCC · GND · 800 mA per channel</p>
+      {powered&&r.channels?.map((d,i)=><p key={i}>{i?'B':'A'} · {!r.power?'Off':!d?'Brake':(d>0?'Forward ':'Reverse ')+Math.round(100*Math.abs(d))+'%'}</p>)}
+    </>}
     {slots>0 && <>
       {slider('Cells',cells+' / '+slots,cells,0,slots,1,cells=>({cells}))}
       {slider('Capacity',(p.capacityMah??2500)+' mAh',p.capacityMah??2500,100,5000,100,capacityMah=>({capacityMah}))}

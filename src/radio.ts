@@ -1,6 +1,8 @@
+import {RadioSockets,type SocketBridge} from './radioSockets.ts';
+
 /** The regular compile/upload path always receives the original sketch. */
 export function simulationSource(source:string){
-  return source.replace(/^([ \t]*#[ \t]*include[ \t]*)[<"](?:WiFi|WebServer|HTTPClient|BluetoothSerial|BLEDevice|BLEServer|BLECharacteristic|BLEUtils|BLE2902)\.h[>"]/gm,'$1"PinFlowRadio.h"');
+  return source.replace(/^([ \t]*#[ \t]*include[ \t]*)[<"](?:WiFi|WiFiUdp|WiFiUDP|WiFiClient|WiFiClientSecure|WiFiServer|WiFiMulti|NetworkClient|NetworkClientSecure|NetworkServer|NetworkUdp|NetworkUDP|WebServer|HTTPClient|BluetoothSerial|BLEDevice|BLEServer|BLECharacteristic|BLEUtils|BLE2902|BLEClient|BLEScan|BLEAdvertisedDevice|BLERemoteService|BLERemoteCharacteristic|BLEAddress|BLEUUID|esp_now)\.h[>"]/gm,'$1"PinFlowRadio.h"');
 }
 
 const encoder=new TextEncoder(),decoder=new TextDecoder();
@@ -19,7 +21,7 @@ function fields(text:string,count:number){
   return [...parts,text];
 }
 type Network={name:string;password:string;prefix:string};
-type Characteristic={uuid:string;service:string;flags:number;subscribed:boolean;value:string};
+type Characteristic={uuid:string;service:string;flags:number;subscribed:boolean;value:string;bytes?:Uint8Array};
 export class RadioDevice {
   key:string;label:string;
   queue:string[]=[];
@@ -27,9 +29,17 @@ export class RadioDevice {
   network?:Network; ip='';ports=new Set<number>();
   classic='';master=false;peer='';terminal='';
   ble='';advertising=false;connected=false;
+  blePeer='';
   chars=new Map<string,Characteristic>();
   notifications='';
-  constructor(key:string,label:string){this.key=key;this.label=label;}
+  hostname:string;
+  staticIP='';autoReconnect=true;configDns='';
+  mac:string;channel=1;nowEnabled=false;
+  constructor(key:string,label:string){
+    this.key=key;this.label=label;this.hostname=key;
+    let hash=2166136261;for(const c of key)hash=Math.imul(hash^c.charCodeAt(0),16777619);
+    this.mac='0200'+(hash>>>0).toString(16).padStart(8,'0');
+  }
   get addresses(){return [this.ap?this.ap.prefix+'1':'',this.ip].filter(Boolean);}
   send(text:string){
     const data=packet(text);
@@ -40,18 +50,30 @@ export class RadioDevice {
 }
 
 export type ResponseData={status:number;type:string;body:string};
+export type OutboundHttp=(url:string,method:string,body:string,headers:Record<string,string>,tls?:{verify:boolean;ca:string})=>Promise<ResponseData>;
 type PartialResponse={total:number;received:number;data:ResponseData};
 type Job={partial?:PartialResponse;target:RadioDevice;source?:RadioDevice;network:Network;finish:(result:ResponseData)=>void};
 const error=(status:number,body:string)=>({status,type:'text/plain',body});
 const phone='@phone';
-/** One transport per circuit. No DNS, sockets, host radio or external network access. */
+/** One transport per circuit. Virtual DNS/sockets never access host networking. */
 export class RadioNetwork {
   devices=new Map<string,RadioDevice>();
+  private sockets:RadioSockets;
   private lan:Network={name:'PinFlow',password:'',prefix:'192.168.20.'};
   private client?:Network;
   private manual=false;
   wifiEnabled=true;
   bluetoothEnabled=true;
+  private outbound?:OutboundHttp;
+  constructor(outbound?:OutboundHttp,bridge?:SocketBridge){
+    this.outbound=outbound;this.sockets=new RadioSockets(()=>this.devices.values(),bridge,d=>this.internet(d as RadioDevice));
+  }
+  private internet(d:RadioDevice,seen=new Set<RadioDevice>()):boolean{
+    if(d.network===this.lan)return true;
+    if(!d.network||seen.has(d))return false;
+    seen.add(d);
+    return [...this.devices.values()].some(router=>router.ap===d.network&&this.internet(router,seen));
+  }
   setWifiEnabled(enabled:boolean){
     this.wifiEnabled=enabled;
     if(!enabled)this.disconnectWifi();
@@ -78,7 +100,7 @@ export class RadioNetwork {
   get wifiNetworks(){
     return (this.wifiEnabled?this.networks():[]).map(net=>({
       name:net.name,secured:!!net.password,connected:net===this.client,
-      gateway:net.prefix+'1',clientIP:net===this.client?net.prefix+'2':''
+      gateway:net.prefix+'1',clientIP:net===this.client?net.prefix+(net===this.lan?'2':'254'):''
     }));
   }
   wifiNetworkFor(host:string){
@@ -100,6 +122,7 @@ export class RadioNetwork {
   }
   private jobs=new Map<number,Job>();
   private next=0;
+  private bleJobs=new Map<string,{source:RadioDevice;id:string}>();
   add(key:string,label:string){
     this.remove(key);
     this.devices.set(key,new RadioDevice(key,label));
@@ -108,6 +131,7 @@ export class RadioNetwork {
     const d=this.devices.get(key);
     if(!d)return;
     this.unlink(d);
+    this.bleDisconnect(d);
     this.devices.delete(key);
     this.associate();
   }
@@ -121,10 +145,12 @@ export class RadioNetwork {
       d.network=net;
       d.ip='';
       if(net){
-        let index=10;
+        let index=net===this.lan?10:2;
         while(devices.some(board=>board.ip===net.prefix+index))index++;
-        d.ip=net.prefix+index;
+        const desired=d.staticIP||net.prefix+index;
+        if((net===this.lan||+desired.split('.')[3]<254)&&desired.startsWith(net.prefix)&&!devices.some(board=>board!==d&&board.ip===desired))d.ip=desired;
       }
+      if(!net&&!d.autoReconnect&&d.ip==='')d.join=undefined;
       d.send('station|'+(d.ip||'0'));
     }
     const available=this.networks();
@@ -136,16 +162,21 @@ export class RadioNetwork {
       if([job.target,job.source].some(d=>d&&(this.devices.get(d.key)!==d||
         (d.ap!==job.network&&d.network!==job.network))))job.finish(error(503,'Disconnected'));
     }
+    this.sockets.sweep();
   }
   urls(){
     return [...this.devices.values()].flatMap(d=>d.addresses.filter(ip=>this.joined(ip)).flatMap(ip=>[...d.ports].map(port=>
       ({label:d.label,url:'http://'+ip+(port===80?'':':'+port)+'/'}))));
   }
-  async request(address:string,method='GET',body='',source?:RadioDevice):Promise<ResponseData>{
+  async request(address:string,method='GET',body='',source?:RadioDevice,headers:Record<string,string>={},tls?:{verify:boolean;ca:string}):Promise<ResponseData>{
     let url:URL;
     try{url=new URL(address);}catch{return error(400,'Enter a virtual HTTP address');}
-    if(url.protocol!=='http:'||url.username||url.password||!['POST','GET'].includes(method))return error(400,'Only simulated HTTP GET and POST are available');
+    if(!['http:','https:'].includes(url.protocol)||url.username||url.password||!/^[A-Z]{3,12}$/.test(method))return error(400,'Invalid HTTP request');
     const d=[...this.devices.values()].find(d=>d.addresses.includes(url.hostname));
+    if(!d&&source&&this.outbound&&this.internet(source)){
+      try{return await (tls?this.outbound(url.href,method,body,headers,tls):this.outbound(url.href,method,body,headers));}catch(e){return error(-1,String(e));}
+    }
+    if(url.protocol!=='http:'||!['POST','GET'].includes(method))return error(400,'Virtual WebServer currently accepts HTTP GET/POST');
     const net=d?.ip===url.hostname?d.network:d?.ap;
     if(!d||!net||(source&&source.network!==net&&source.ap!==net))return error(503,'No route to this simulated board');
     if(!source&&net!==this.client)return error(403,'Connect to the virtual Wi-Fi network first');
@@ -178,10 +209,17 @@ export class RadioNetwork {
     return true;
   }
   bleLink(d:RadioDevice){
+    if(d.blePeer)return;
     if(this.bluetoothEnabled&&(d.connected||d.advertising)&&d.send('bleLink|'+Number(!d.connected))){
       d.connected=!d.connected;
       for(const c of d.chars.values())c.subscribed=false;
     }
+  }
+  private bleDisconnect(d:RadioDevice){
+    const peer=this.devices.get(d.blePeer);
+    if(peer){peer.blePeer='';peer.connected=false;peer.send('bleLink|0');peer.send('bleCentralDisconnected');for(const c of peer.chars.values())c.subscribed=false;}
+    d.blePeer='';d.connected=false;
+    for(const [key,job] of this.bleJobs)if(job.source===d||key.startsWith(d.key+'/')){job.source.send('bleResult|'+job.id+'|0|');this.bleJobs.delete(key);}
   }
   access(d:RadioDevice,id:string,value?:string){
     const c=d.chars.get(id);
@@ -196,7 +234,76 @@ export class RadioNetwork {
     if(!d||hex.length>8192||hex.length%2||!/^[\da-f]+$/i.test(hex))return;
     const [op,text]=fields(decoder.decode(Uint8Array.from(hex.match(/../g)!,x=>parseInt(x,16))),1);
     const [a,b]=fields(text,1);
+    if(this.sockets.receive(d,op,text))return;
     switch(op){
+      case 'bleScan':{
+        for(const p of this.devices.values())if(p!==d&&p.ble&&p.advertising){
+          const name=Array.from(encoder.encode(p.ble),n=>n.toString(16).padStart(2,'0')).join('');
+          const services=[...new Set([...p.chars.values()].map(c=>c.service))].join(',');
+          d.send('bleScanItem|'+p.mac+'|'+name+'|'+services);
+        }d.send('bleScanDone');break;
+      }
+      case 'bleConnect':{
+        const [id,mac]=fields(text,1);
+        const peer=[...this.devices.values()].find(p=>p!==d&&p.mac===mac&&p.advertising&&!p.connected&&p.chars.size<=24);
+        if(!peer||d.blePeer){d.send('bleCentralConnected|'+id+'|0');break;}
+        d.blePeer=peer.key;peer.blePeer=d.key;d.connected=peer.connected=true;peer.send('bleLink|1');
+        for(const [key,c] of peer.chars)d.send(['bleRemote',id,key,c.service,c.uuid,c.flags].join('|'));
+        d.send('bleCentralConnected|'+id+'|1');break;
+      }
+      case 'bleDisconnect':this.bleDisconnect(d);break;
+      case 'bleRead':case 'bleWrite':{
+        const [id,char,value]=fields(text,2),peer=this.devices.get(d.blePeer),c=peer?.chars.get(char);
+        if(!peer||!c||(op==='bleRead'?!(c.flags&1):!(c.flags&10))||value.length>1024||value.length%2||!/^(?:[\da-f]{2})*$/i.test(value)){
+          d.send('bleResult|'+id+'|0|');break;
+        }
+        const key=peer.key+'/'+(op==='bleRead'?'read/'+char:'write/'+id);
+        if(this.bleJobs.has(key)){d.send('bleResult|'+id+'|0|');break;}
+        this.bleJobs.set(key,{source:d,id});
+        const sent=peer.send(op==='bleRead'?'read|'+char:'centralWrite|'+id+'|'+char+'|'+value);
+        if(!sent){this.bleJobs.delete(key);d.send('bleResult|'+id+'|0|');}
+        break;
+      }
+      case 'bleWriteAck':{
+        const job=this.bleJobs.get(d.key+'/write/'+text);
+        if(job){job.source.send('bleResult|'+job.id+'|1|');this.bleJobs.delete(d.key+'/write/'+text);}break;
+      }
+      case 'bleSubscribe':{
+        const [id,enabled]=fields(text,1),peer=this.devices.get(d.blePeer),c=peer?.chars.get(id);
+        if(c&&(c.flags&4))c.subscribed=enabled==='1';break;
+      }
+      case 'radioInfo':d.send('radioInfo|'+d.mac+'|'+d.channel);break;
+      case 'nowEnable':d.nowEnabled=text==='1';break;
+      case 'nowSend':{
+        const [mac,data]=fields(text,1);
+        if(!d.nowEnabled||!/^([\da-f]{2}){6}$/i.test(mac)||data.length>2940||data.length%2||!/^(?:[\da-f]{2})*$/i.test(data))break;
+        const broadcast=mac.toLowerCase()==='ffffffffffff';let delivered=broadcast;
+        for(const target of this.devices.values())if(target!==d&&target.nowEnabled&&target.channel===d.channel&&(broadcast||target.mac===mac.toLowerCase())){
+          delivered=target.send('nowRecv|'+d.mac+'|'+data)||delivered;
+        }
+        d.send('nowSent|'+mac+'|'+Number(delivered));break;
+      }
+      case 'ipConfig':{
+        const [ip,gateway,mask,dns]=fields(text,3);
+        const validIP=(s:string)=>s.split('.').length===4&&s.split('.').every(n=>/^\d{1,3}$/.test(n)&&+n<=255);
+        const prefix=ip.slice(0,ip.lastIndexOf('.')+1);
+        const valid=ip==='0.0.0.0'||(validIP(ip)&&validIP(gateway)&&mask==='255.255.255.0'&&gateway.startsWith(prefix)&&
+          +ip.split('.')[3]>=(prefix===this.lan.prefix?3:2)&&+ip.split('.')[3]<(prefix===this.lan.prefix?255:254)&&(!dns||validIP(dns))&&![...this.devices.values()].some(p=>p!==d&&p.ip===ip));
+        if(valid){d.staticIP=ip==='0.0.0.0'?'':ip;d.configDns=dns;if(d.join)this.associate(d);}
+        d.send('ipConfig|'+Number(valid));break;
+      }
+      case 'autoReconnect':d.autoReconnect=text!=='0';break;
+      case 'hostname':{
+        if(/^[a-z\d](?:[a-z\d-]{0,61}[a-z\d])?$/i.test(text)&&
+          ![...this.devices.values()].some(p=>p!==d&&p.hostname.toLowerCase()===text.toLowerCase()))d.hostname=text;
+        d.send('hostname|'+d.hostname);break;
+      }
+      case 'scan':{
+        const nets=[this.lan,...[...this.devices.values()].flatMap(p=>p.ap?[p.ap]:[])];
+        const encode=(s:string)=>s.replaceAll('%','%25').replaceAll('|','%7C');
+        for(const net of nets)d.send('scanItem|'+encode(net.name)+'|'+Number(!!net.password));
+        d.send('scanDone');break;
+      }
       case 'ap':case 'join':{
         const name=a.replaceAll('%7C','|').replaceAll('%25','%');
         if(op==='join'){d.join={name,password:b};this.associate(d);break;}
@@ -246,6 +353,31 @@ export class RadioNetwork {
         });
         break;
       }
+      case 'fetch2':case 'fetch3':{
+        const parts=fields(text,op==='fetch3'?5:4);
+        const [id,method,url,rawHeaders]=parts;
+        const rawBody=parts[op==='fetch3'?5:4];
+        const decodeHex=(hex:string)=>decoder.decode(Uint8Array.from(hex.match(/../g)??[],n=>parseInt(n,16)));
+        let headers:Record<string,string>={};
+        let tls:{verify:boolean;ca:string}|undefined;
+        try{headers=JSON.parse(decodeHex(rawHeaders));if(op==='fetch3')tls=JSON.parse(decodeHex(parts[4]));}catch{d.send('result|'+id+'|-1|Invalid HTTP headers');break;}
+        void this.request(url,method,decodeHex(rawBody),d,headers,tls).then(async result=>{
+          if(this.devices.get(key)!==d)return;
+          const bytes=encoder.encode(result.body);
+          const deliver=async(message:string)=>{
+            const start=Date.now();
+            while(this.devices.get(key)===d&&Date.now()-start<5000){if(d.send(message))return true;await new Promise(r=>setTimeout(r,10));}
+            return false;
+          };
+          if(bytes.length>128*1024){d.send('result|'+id+'|-1|Response exceeds 128 KiB');return;}
+          if(!await deliver('resultBegin|'+id+'|'+result.status+'|'+bytes.length))return;
+          for(let offset=0;offset<bytes.length;offset+=1400){
+            const hex=Array.from(bytes.subarray(offset,offset+1400),n=>n.toString(16).padStart(2,'0')).join('');
+            if(!await deliver('resultChunk|'+id+'|'+offset+'|'+hex))return;
+          }
+          await deliver('resultEnd|'+id);
+        });break;
+      }
       case 'spp':this.unlink(d);d.master=a==='1';d.classic=b;break;
       case 'sppOff':this.unlink(d);d.classic='';break;
       case 'unlink':this.unlink(d);break;
@@ -258,7 +390,12 @@ export class RadioNetwork {
         if(d.peer===phone)d.terminal=(d.terminal+text).slice(-8192);
         else if(d.peer)this.devices.get(d.peer)?.send('data|'+text);
         break;
-      case 'ble':d.ble=text;d.advertising=d.connected=false;d.chars.clear();break;
+      case 'dataHex':
+        if(text.length>2048||text.length%2||!/^(?:[\da-f]{2})*$/i.test(text))break;
+        if(d.peer===phone)d.terminal=(d.terminal+decoder.decode(Uint8Array.from(text.match(/../g)??[],x=>parseInt(x,16)))).slice(-8192);
+        else if(d.peer)this.devices.get(d.peer)?.send('dataHex|'+text);
+        break;
+      case 'ble':this.bleDisconnect(d);d.ble=text;d.advertising=d.connected=false;d.chars.clear();break;
       case 'advertise':d.advertising=true;break;
       case 'hide':d.advertising=false;break;
       case 'char':{
@@ -266,16 +403,24 @@ export class RadioNetwork {
         if(d.chars.size<128)d.chars.set(id,{service,uuid,flags:+flags,subscribed:false,value:''});
         break;
       }
-      case 'notify':case 'value':{
+      case 'notify':case 'value':case 'notifyHex':case 'valueHex':{
         const c=d.chars.get(a);
         if(!d.connected||!c)break;
-        if(op==='value'&&(c.flags&1)){
-          c.value=b;
-          d.notifications=(d.notifications+'Read · '+c.uuid+'  '+b+'\n').slice(-8192);
+        const encoded=op.endsWith('Hex');
+        if(encoded&&(b.length%2||!/^(?:[\da-f]{2})*$/i.test(b)))break;
+        const bytes=encoded?Uint8Array.from(b.match(/../g)??[],x=>parseInt(x,16)):encoder.encode(b);
+        const value=decoder.decode(bytes);
+        if((op==='value'||op==='valueHex')&&(c.flags&1)){
+          c.value=value;c.bytes=bytes;
+          d.notifications=(d.notifications+'Read · '+c.uuid+'  '+value+'\n').slice(-8192);
+          const job=this.bleJobs.get(d.key+'/read/'+a);
+          if(job){job.source.send('bleResult|'+job.id+'|1|'+Array.from(bytes,n=>n.toString(16).padStart(2,'0')).join(''));this.bleJobs.delete(d.key+'/read/'+a);}
         }
-        if(op==='notify'&&(c.flags&4)&&c.subscribed){
-          c.value=b;
-          d.notifications=(d.notifications+'RX · '+c.uuid+'  '+b+'\n').slice(-8192);
+        if((op==='notify'||op==='notifyHex')&&(c.flags&4)&&c.subscribed){
+          c.value=value;c.bytes=bytes;
+          d.notifications=(d.notifications+'RX · '+c.uuid+'  '+value+'\n').slice(-8192);
+          const peer=this.devices.get(d.blePeer);
+          peer?.send('bleNotify|'+a+'|'+Array.from(bytes,n=>n.toString(16).padStart(2,'0')).join(''));
         }
         break;
       }

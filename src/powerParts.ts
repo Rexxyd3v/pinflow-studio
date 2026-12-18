@@ -5,7 +5,7 @@ export type Charge=Readonly<Record<string,number>>;
 export type Controls=Record<string,number>;
 export type Element={key:string;a:string;b:string;kind:'resistor'|'diode'|'capacitor'|'cell'|'load';ohms:number;knee:number};
 export type PowerReading={key:string;kind:PowerPart;volts:number;ma:number;issue:string;
-  remainingMah?:number;ohms?:number;output?:number;enabled?:boolean;power?:boolean;signal?:number;meter?:number};
+  indicatorMa?:number; rpm?:number; channels?:number[]; remainingMah?:number;ohms?:number;output?:number;enabled?:boolean;power?:boolean;signal?:number;meter?:number};
 export const stepSeconds=.02;
 // Educational lumped parameters. Charge holds the previous accepted time step.
 export const capacitorEsr=.35;
@@ -28,7 +28,23 @@ export function stampPart(key:string,kind:PowerPart,layout:Layout,controls:Contr
   const p=layout.parts[key];
   const [a,b,c,d,common,no]=(p.holes??terminals[kind].map(id=>pin(key,id))).map(net);
   const load=(a:string,b:string,ohms:number,suffix='')=>add({key:key+suffix,a,b,kind:'load',ohms,knee:0});
-  if(isHolder(kind)) {
+  if(kind==='ttMotor'){
+    // Winding and back EMF, 6 V / 1.5 A at stall, 200 rpm nominal.
+    add({key,a,b,ohms:4,knee:.0268*(charge[key+':rpm']??0),kind:'load'});
+  } else if(kind==='driver'){
+    const pins=terminals.driver.map(id=>pin(key,id));
+    for(const i of [0,1,4,5])load(pins[i],d,12000,':in'+i);
+    // Red D1 with the 102 (1 kΩ) R5 shown on this module.
+    add({key,a:c,b:d,kind:'diode',ohms:1000,knee:1.85});
+    if(!controls[key])return;
+    // HTCSemi L9110S. Equivalent high/low drops of 1.4/0.45 V at 750 mA.
+    // PWM is averaged over a mechanical timestep.
+    for(let i=0;i<4;i++){
+      const duty=controls[key+':out'+i]??0;
+      add({key:key+':out'+i,a:pins[i+6],b:duty?c:d,kind:'load',
+        ohms:duty?1.87:.60,knee:duty>0&&duty<1?(duty-1)*controls[key+':rail']:0});
+    }
+  } else if(isHolder(kind)) {
     const count=holderSlots[kind];
     // Nominal series cells with 50 milliohms per cell including contacts.
     const remaining=charge[key+':mah']??capacityOf(p);
@@ -62,14 +78,46 @@ export function stampPart(key:string,kind:PowerPart,layout:Layout,controls:Contr
 
 export function readPart(key:string,kind:PowerPart,layout:Layout,fault:string,
   potential:(id:string)=>number,current:(id:string)=>number,delivered:(id:string)=>number,
-  next:Controls):PowerReading {
+  next:Controls,logic:(input:string,ground:string)=>number|undefined):PowerReading {
   const p=layout.parts[key];
   const [a,b,c,d]=(p.holes??terminals[kind].map(id=>pin(key,id))).map(net);
   const diff=(x:string,y:string)=>fault?0:potential(x)-potential(y);
   const v=diff(a,b);
   const ma=current(key);
   const reading:PowerReading={key,kind,volts:v,ma,issue:''};
-  if(isHolder(kind)) {
+  if(kind==='ttMotor'){
+    reading.issue=Math.abs(v)>6.01?'Above 6 V motor rating':'';
+  } else if(kind==='driver'){
+    const rail=diff(c,d);
+    const on=rail>=2.5&&rail<=12;
+    reading.volts=rail;
+    reading.power=on;
+    reading.indicatorMa=on?Math.max(0,ma):0;
+    reading.issue=rail<-.1?'Reversed supply':!on?'Check VCC and GND · 2.5–12 V':'';
+    next[key]=Number(on);
+    reading.channels=[];
+    const pins=terminals.driver.map(id=>pin(key,id));
+    for(const [index,ia,ib] of [[0,b,a],[2,pins[4],pins[5]]] as const){
+      const level=(id:string)=>{
+        const duty=logic(id,d);
+        if(duty!==undefined)return duty;
+        const value=diff(id,d);
+        return value>=2.5&&value<=9?1:value>=-.3&&value<=.7?0:NaN;
+      };
+      const delta=level(ia)-level(ib);
+      if(on&&!Number.isFinite(delta))reading.issue='Check control levels and common GND';
+      const drive=on&&Number.isFinite(delta)?delta:0;
+      reading.channels.push(drive);
+      for(const side of [0,1]){
+        const id=key+':out'+(index+side);
+        const duty=next[id]=Math.max(0,side?-drive:drive);
+        if(duty>0&&duty<1)next[key+':rail']=Math.round(rail*1000)/1000;
+        const output=current(id);
+        if(duty)reading.ma-=output;
+        if(Math.abs(output)>800)reading.issue='Channel '+(index?'B':'A')+' above 800 mA continuous';
+      }
+    }
+  } else if(isHolder(kind)) {
     const slots=holderSlots[kind];
     reading.enabled=installedCells(kind,p)===slots;
     if(reading.enabled) {
@@ -123,4 +171,17 @@ export function readPart(key:string,kind:PowerPart,layout:Layout,fault:string,
     reading.meter=undefined;
   }
   return reading;
+}
+
+// Net motor torque is proportional to winding current minus friction and
+// opposing load. Static friction cannot push a stopped shaft into reverse.
+export function advanceMotor(reading:PowerReading,charge:Charge,dt:number,load:number,wheel:boolean) {
+  const old=charge[reading.key+':rpm']??0;
+  const gain=dt*(wheel?750:1350);
+  const free=old+gain*reading.ma/1000;
+  const brake=gain*(.16+1.34*load/100);
+  const rpm=Math.sign(free)*Math.max(0,Math.abs(free)-brake);
+  reading.rpm=Math.abs(rpm)<.01?0:rpm;
+  if(!reading.issue&&!reading.rpm&&Math.abs(reading.ma)>165)reading.issue='Stalled';
+  return reading.rpm;
 }

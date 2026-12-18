@@ -39,10 +39,10 @@ test('STA requires matching AP credentials and reconnects when the AP returns',a
   emit('a','ap|Lab|12345678');
   emit('a','listen|80');
   assert.equal(a.addresses[0],'192.168.4.1');
-  assert.equal(b.ip,'192.168.4.10');
+  assert.equal(b.ip,'192.168.4.2');
   assert.equal(c.ip,'');
   assert.equal(read('b'),'station|0');
-  assert.equal(read('b'),'station|192.168.4.10');
+  assert.equal(read('b'),'station|192.168.4.2');
   assert.deepEqual(air.urls(),[]);
   assert.ok(air.connectWifi('Lab','12345678'));
   const url=air.urls()[0].url;
@@ -53,7 +53,7 @@ test('STA requires matching AP credentials and reconnects when the AP returns',a
   assert.equal(b.ip,'');
   air.add('a','new');
   emit('a','ap|Lab|12345678');
-  assert.equal(b.ip,'192.168.4.10');
+  assert.equal(b.ip,'192.168.4.2');
   assert.deepEqual(air.urls(),[]);
 });
 

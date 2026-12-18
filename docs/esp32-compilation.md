@@ -14,11 +14,39 @@ and QEMU workspace remain available.
 QEMU uses a disposable per-machine flash image directly instead of copying it
 twice. The original cache image remains separate from that writable image.
 
-First compilation below 60 seconds remains a performance target. Existing
-measurements range from 43.5 to 126.8 seconds with prepared dependencies.
-An installer containing a portable precompiled SDK is not yet implemented.
-Current dependency profiles contain machine-specific paths and are prepared
-locally. They must not be advertised as a portable SDK bundle.
+Fresh-project backend tests with the matching SDK measured 27.2 seconds for
+GPIO/Serial and 35.6 seconds for WiFi/WebServer. These measurements include
+SDK import and compilation of new source. No sketch firmware is reused.
+The Windows installer includes a relocatable SDK for ESP32 Arduino 3.3.12 and
+the esp32:esp32:esp32 target, with core objects and WiFi/WebServer dependencies.
+On a fresh cache, PinFlow verifies installed dependency contents and bundle file
+checksums, rewrites paths and generates a local index. A different core version,
+modified dependencies or damaged objects cause a normal Arduino CLI build.
+The matching Arduino CLI and board package must already be installed. The bundle
+does not install board packages. Its corresponding platform sources and license
+notices are included in the installer.
+
+Run scripts/build-esp-sdk.ps1 after a release build to generate the installer SDK
+from a new isolated factory workspace. Generated SDK resources are excluded from
+Git. The bundle currently covers DevKit V1 and NodeMCU ESP-32S. New chip families
+and board configurations require their own validated bundles.
+
+The optimized path uses Arduino CLI's isolated native core cache instead of
+forcing a custom build path that disables whole-core archive reuse. Verified
+partition, bootloader and configuration assets replace eight Windows file-copy
+hooks for the fixed 3.3.12 default target. GCC, Arduino preprocessing, dependency
+discovery, linking and firmware generation still run normally.
+
+PinFlow snapshots the resulting firmware and upload metadata using native file
+copies. It disables redundant sketch export and its PowerShell helpers. Existing
+upload snapshots remain separate from the shared compiler workspace. Installed
+core discovery is reused while package directories and CLI configuration remain
+unchanged.
+
+Other core versions, custom project preparation files or custom CLI layouts use
+the regular path. New libraries can require fresh compilation. The measurements
+are specific to the tested machine and projects. QEMU's instrumented firmware
+build has a separate cache and is not covered by these hardware timings.
 
 PinFlow prepares Arduino CLI dependencies before the first explicit hardware
 compile. Both ESP32 DevKit V1 and NodeMCU ESP-32S currently use the same
@@ -71,3 +99,28 @@ separate firmware snapshot. QEMU uses a separate build with simulation flags.
 4. Change the include set, let preparation finish, then switch back. Also
    test a library update and an interrupted background build. Measure
    simulation startup and device upload separately from hardware compilation.
+
+## ESP32 simulation
+
+Each ESP32 tab owns a stable sketch and build path under
+`esp32-simulation-v1/boards`. Run All can compile two independent sketches
+within a shared job budget. Hardware compilation and uploads still take the
+exclusive compiler lock. Use Stop all to prepare up to two clean paused
+machines for the next run. Each expires after two minutes. Background
+preparation starts after two idle seconds on a previously run tab.
+
+Run `scripts/build-qemu-sdk.ps1` from the repository root to make the optional
+`esp-sdk/qemu` directory beside the EXE. It uses the QEMU link wrappers and
+DIO configuration and exports core and Network objects, never project
+firmware. Without a matching package the app uses normal Arduino CLI
+compilation. Additional libraries still need compiling on first use.
+
+For timings, prepare NetworkSockets via `node scripts/prepare-radio-test.ts NetworkSockets`.
+Set PINFLOW_ESP_SDK to the absolute esp-sdk directory. Run the esp-performance
+Cargo example with three absolute paths for an empty output folder, Arduino
+CLI and the generated NetworkSockets.ino. It checks the original tab again
+after compiling a second tab, then tests two simultaneous edits and cache hits.
+Use scripts/benchmark-esp-boot.ts with the example executable, merged image
+and PICSimLab folder to compare process startup with standby resume. Set
+PINFLOW_QEMU_TEST to that executable for the radio and peripheral tests.
+PINFLOW_PYTHON_BRIDGE=1 selects the legacy bridge in the app.

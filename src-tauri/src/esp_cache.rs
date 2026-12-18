@@ -10,6 +10,10 @@ use std::{
 
 pub const FQBN: &str = "esp32:esp32:esp32:FlashMode=dio";
 const RADIO: &str = include_str!("../../scripts/PinFlowRadio.h");
+const ESP_NOW: &str = include_str!("../../scripts/PinFlowESPNow.h");
+const BLE_CLIENT: &str = include_str!("../../scripts/PinFlowBLEClient.h");
+const SHIMS:&[&str]=&["WiFi","WiFiUdp","WiFiClient","WiFiClientSecure","WiFiServer","WiFiMulti","WebServer","HTTPClient","BluetoothSerial",
+    "BLEDevice","BLEServer","BLECharacteristic","BLEUtils","BLE2902","BLEClient","BLEScan","BLEAdvertisedDevice","BLERemoteService","BLERemoteCharacteristic","BLEUUID","BLEAddress"];
 const ADAPTER: &str = include_str!("../../scripts/esp32-peripherals.c");
 pub const FLASH: &str = "Simulation.ino.merged.bin";
 pub const MAP: &str = "Simulation.ino.map";
@@ -75,7 +79,9 @@ pub(crate) fn dependencies(build: &Path, cli: &Path) -> io::Result<u64> {
     if libs.is_empty() {
         return Err(io::Error::other("No dependency record"));
     }
+    let mut seen = std::collections::HashSet::new();
     for dir in libs {
+        if !seen.insert(dir.clone()) {continue;}
         sources(&dir, &mut h, 0)?;
         if let Some(parent) = dir.parent() {
             let props = parent.join("library.properties");
@@ -86,12 +92,15 @@ pub(crate) fn dependencies(build: &Path, cli: &Path) -> io::Result<u64> {
     }
     for key in ["hardwareFolders", "otherLibrariesFolders"] {
         if let Some(paths) = options[key].as_str() {
-            for dir in paths.split(',').filter(|s| !s.is_empty()) {
+            for dir in paths.split(',').filter(|s| !s.is_empty()).collect::<std::collections::BTreeSet<_>>() {
                 let root = Path::new(dir);
                 if root.is_dir() {
                     stamp(root, &mut h)?;
                 }
                 if key == "hardwareFolders" {
+                    // The package's own libraries directory is a separate search root.
+                    let libraries=root.join("libraries");
+                    if libraries.is_dir(){stamp(&libraries,&mut h)?;}
                     for file in [
                         "platform.txt",
                         "boards.txt",
@@ -113,9 +122,70 @@ pub(crate) fn dependencies(build: &Path, cli: &Path) -> io::Result<u64> {
     Ok(h.finish())
 }
 
+pub fn mailbox(map:&Path)->Result<u64,String>{
+    let bytes=fs::read(map).map_err(|e|e.to_string())?;
+    for line in String::from_utf8_lossy(&bytes).lines().filter(|line|line.ends_with("pf_mailbox")) {
+        let mut words=line.split_whitespace();
+        let Some(value)=words.next().and_then(|n|n.strip_prefix("0x")) else{continue};
+        if words.next()==Some("pf_mailbox") && words.next().is_none(){
+            if let Ok(address)=u64::from_str_radix(value,16){
+                if address%4==0 && (0x3ffae000..=0x40000000-3520*4).contains(&address){return Ok(address)}
+            }
+        }
+    }
+    Err("Missing ESP32 simulation mailbox".into())
+}
+
+pub fn cached_mailbox(root:&Path,token:&str)->Result<u64,String>{
+    let file=root.join("mailbox");
+    if !token.is_empty(){
+        if let Ok(text)=fs::read_to_string(&file){
+            if let Some(value)=text.strip_prefix(&format!("{token} ")).and_then(|s|s.parse::<u64>().ok()){
+                return Ok(value)
+            }
+        }
+    }
+    let address=mailbox(&root.join("build").join(MAP))?;
+    if !token.is_empty(){let _=fs::write(file,format!("{token} {address}"));}
+    Ok(address)
+}
+
+pub fn adapter_file(file:&Path)->bool{
+    let Some(name)=file.file_name().and_then(|n|n.to_str()) else{return false};
+    matches!(name,"Simulation.ino"|"PinFlowPeripherals.c"|"PinFlowRadio.h"|"PinFlowESPNow.h"|"PinFlowBLEClient.h")
+        || name.strip_suffix(".h").is_some_and(|stem|SHIMS.contains(&stem))
+}
+
+// All externally supplied keys become a single bounded path component.
+pub fn board_path(base:&Path,board:&str,key:&str)->Result<PathBuf,String>{
+    let prefix=match board {"esp32"=>"espDev","nodemcu"=>"nodeMcu",_=>return Err("Unknown ESP board".into())};
+    let Some(suffix)=key.strip_prefix(prefix) else{return Err("Board key mismatch".into())};
+    if suffix.len()>8||(!suffix.is_empty() && (!suffix.bytes().all(|c|c.is_ascii_digit()) || suffix.starts_with('0') || suffix=="1")){
+        return Err("Invalid board index".into());
+    }
+    Ok(base.join("boards").join(key))
+}
+
+pub fn build_args(root:&Path,cli:&Path,jobs:usize,log:impl Fn(&str))->Result<Vec<std::ffi::OsString>,String>{
+    let ws=crate::esp_sdk::Workspace::simulation(root).map_err(|e|e.to_string())?;
+    let mut args=vec!["compile".into(),"--jobs".into(),jobs.to_string().into(),"--fqbn".into(),FQBN.into(),
+        "--build-property".into(),flags().into(),"--build-path".into(),ws.build.clone().into_os_string()];
+    // Only accept the exact simulation target. A missing bundle is a normal CLI build.
+    if crate::native_cache::default_layout(cli) {
+        if crate::sdk_bundle::import(&ws,cli,"3.3.12").unwrap_or(false) {
+            log("Loaded verified ESP32 QEMU SDK\n");
+        }
+        if let Ok(Some(properties))=crate::sdk_bundle::prepare_files(&ws,"3.3.12"){
+            for prop in properties {args.push("--build-property".into());args.push(prop.into());}
+        }
+    }
+    args.push(ws.sketch.into_os_string());
+    Ok(args)
+}
+
 fn fingerprint(build: &Path, cli: &Path, board: &str, source: &str) -> io::Result<String> {
     let mut h = DefaultHasher::new();
-    ("v2", FQBN, ADAPTER, RADIO, board, source, dependencies(build, cli)?).hash(&mut h);
+    ("v6", FQBN, ADAPTER, RADIO, ESP_NOW, BLE_CLIENT, SHIMS, board, source, dependencies(build, cli)?).hash(&mut h);
     for name in [FLASH, MAP] {
         let file = build.join(name);
         if fs::metadata(&file)?.len() == 0 {
@@ -149,10 +219,16 @@ pub fn prepare(
             return Ok(saved);
         }
     }
+    // The C adapter, SDK, discovery cache and GCC .d files stay at stable paths.
     // A failed or interrupted compile must never make a partial image bootable.
     fs::write(&marker, b"").map_err(io_err)?;
     replace_if_changed(&sketch.join("Simulation.ino"), source.as_bytes()).map_err(io_err)?;
     replace_if_changed(&sketch.join("PinFlowRadio.h"), RADIO.as_bytes()).map_err(io_err)?;
+    replace_if_changed(&sketch.join("PinFlowESPNow.h"), ESP_NOW.as_bytes()).map_err(io_err)?;
+    replace_if_changed(&sketch.join("PinFlowBLEClient.h"), BLE_CLIENT.as_bytes()).map_err(io_err)?;
+    // The sketch include directory is also passed to library compilation. These
+    // adapters let libraries use Client/UDP without loading the real Wi-Fi driver.
+    for name in SHIMS {replace_if_changed(&sketch.join(format!("{name}.h")),b"#pragma once\n#include \"PinFlowRadio.h\"\n").map_err(io_err)?;}
     replace_if_changed(&sketch.join("PinFlowPeripherals.c"), ADAPTER.as_bytes()).map_err(io_err)?;
     log("Compiling ESP32 simulation firmware…\n");
     compile(&sketch, &build)?;
@@ -174,6 +250,25 @@ pub fn prepare(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_accept_aligned_mailbox_inside_dram() {
+        let tmp=tempfile::tempdir().unwrap();
+        let file=tmp.path().join(MAP);
+        for addr in ["0x3ffae001","0x40000000","0x00000004"]{
+            fs::write(&file,format!(" {addr} pf_mailbox")).unwrap();
+            assert!(mailbox(&file).is_err());
+        }
+        fs::write(&file," 0x000000003ffae000 pf_mailbox").unwrap();
+        assert_eq!(mailbox(&file).unwrap(),0x3ffae000);
+    }
+    #[test]
+    fn board_paths_are_isolated_and_validated(){
+        let base=Path::new("cache");
+        assert_ne!(board_path(base,"esp32","espDev").unwrap(),board_path(base,"esp32","espDev2").unwrap());
+        for key in ["espDev/../other","nodeMcu","espDev0","espDev01","espDev1","espDev:abc"]{
+            assert!(board_path(base,"esp32",key).is_err());
+        }
+    }
     #[test]
     fn reuse_requires_the_same_inputs_and_successful_image_pair() {
         let tmp = tempfile::tempdir().unwrap();

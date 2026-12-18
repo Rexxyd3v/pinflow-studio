@@ -44,6 +44,15 @@ pub struct Workspace {
 }
 
 impl Workspace {
+    // The simulation owner lock keeps this directory private to this app.
+    pub fn simulation(root: &Path) -> io::Result<Self> {
+        fs::create_dir_all(root)?;
+        let lock = fs::OpenOptions::new().create(true).truncate(false).read(true)
+            .write(true).open(root.join("compile.lock"))?;
+        lock.try_lock().map_err(io::Error::from)?;
+        Ok(Self { _lock: lock, root: root.into(), sketch: root.join("Simulation"), build: root.join("build") })
+    }
+
     pub fn open(base: &Path, fqbn: &str, version: &str, cli: &Path) -> io::Result<Self> {
         let mut key = DefaultHasher::new();
         (fqbn, version, cli, fs::metadata(cli)?.modified()?).hash(&mut key);
@@ -61,10 +70,11 @@ impl Workspace {
             .open(root.join("compile.lock"))?;
         lock.try_lock().map_err(io::Error::from)?;
         fs::write(root.join("last-used"), b"")?;
+        let build=crate::native_cache::locate(cli,&root,&sketch,fqbn).unwrap_or_else(|_|root.join("build"));
         let workspace=Self {
             _lock: lock,
             sketch,
-            build: root.join("build"),
+            build,
             root,
         };
         let _=crate::sdk_bundle::import(&workspace,cli,version);
@@ -175,6 +185,12 @@ impl Workspace {
         esp_cache::replace_if_changed(&self.sketch.join("PinFlowSketch.ino"), bytes)
     }
 
+    pub fn native_cache(&self)->bool{self.build.starts_with(self.root.join("cli-cache"))}
+    pub fn seed_core(&self,cli:&Path,headers:&[String],fqbn:&str){
+        let current=Self::read_index(&self.build).map(|i|i.headers).unwrap_or_else(||headers.to_vec());
+        if self.native_cache()&&self.indexed(cli,&current){let _=crate::native_cache::seed(&self.root,&self.build,fqbn);}
+    }
+
     pub fn indexed(&self, cli: &Path, headers: &[String]) -> bool {
         if self.root.join("preparing").exists() || !self.build.join("core/core.a").is_file() {
             return false;
@@ -223,20 +239,20 @@ impl Workspace {
             };
         self.select(&headers).map_err(|e| e.to_string())?;
         self.stage(sketch.as_bytes()).map_err(|e| e.to_string())?;
-        let mut cmd = Command::new(cli);
+        self.seed_core(cli,&headers,fqbn);
+        let mut cmd = if self.native_cache(){crate::native_cache::command(cli,&self.root)}else{Command::new(cli)};
         cmd.args([
             "compile",
             "--jobs",
             &compiler::jobs(true),
             "--fqbn",
             fqbn,
-            "--build-path",
         ])
-        .arg(&self.build)
         .arg(&self.sketch)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null());
+        if !self.native_cache(){cmd.arg("--build-path").arg(&self.build);}
         let marker = self.root.join("preparing");
         if marker.exists() {
             cmd.arg("--clean");

@@ -1,6 +1,6 @@
 import {isCarrier} from './espPins.ts';
 import { Vector3 } from 'three';
-import { isHolder,boundsOf,byId,isBuzzer,isBoard,kindOf,jumperSeat,socketPoint,worldPoint,type Layout,type Point,type Wire } from './bench.ts';
+import { isChassis,lift,deckTop,isHolder,boundsOf,byId,isBuzzer,isBoard,kindOf,jumperSeat,socketPoint,worldPoint,type Layout,type Point,type Wire } from './bench.ts';
 
 type Surface={x:number;z:number;w:number;d:number;top:number;cost:number};
 type XY=Pick<Point,'x'|'z'>;
@@ -15,8 +15,10 @@ function terrain(layout:Layout) {
     if(p.hidden) continue;
     const kind=kindOf(key);
     const [w,d]=boundsOf(key,p.turn);
-    const add=(w:number,d:number,top:number,cost:number)=>surfaces.push({x:p.x,z:p.z,w,d,top,cost});
-    if(isBoard(key)) add(w,d,8.15,0);
+    const add=(w:number,d:number,top:number,cost:number)=>surfaces.push({x:p.x,z:p.z,w,d,top:top+(p.deck?lift(key,p):0),cost});
+    if(isChassis(key))add(w,d,deckTop,0);
+    else if(p.deck&&lift(key,p)<deckTop)continue;
+    else if(isBoard(key)) add(w,d,8.15,0);
     else if(kind==='nano') add(w,d,p.holes?21:p.flipped?24:31,16);
     else if(isCarrier(kind)) add(w,d,p.holes||p.flipped?16:26,16);
     else if(kind==='uno') {
@@ -27,6 +29,9 @@ function terrain(layout:Layout) {
       surfaces.push({...centre,w:(p.turn??0)%2?11:18,d:(p.turn??0)%2?18:11,top:38,cost:15});
     }
     else if(isHolder(kind)) add(w,d,20.5,16);
+    else if(kind==='driver')add(w,d,12,16);
+    else if(kind==='ttMotor')add(w,d,(p.wheel||p.rearWheel)?45:24,28);
+    else if(kind==='wheel')add(w,d,66,55);
     else if(kind==='buck'||kind==='relay') add(w,d,kind==='buck'?13:18,16);
     else if(kind==='diode') add(p.turn&&p.turn%2?2.6:8,p.turn&&p.turn%2?8:2.6,14,12);
     else if(kind==='capacitor') add(3.3,3.3,20,16);

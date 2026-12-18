@@ -1,3 +1,4 @@
+import {fitDrivetrain} from './car.ts';
 import {channelName,channelStride,signals,type BoardDrive} from './boardSignals.ts';
 import {armKeys,jointNames} from './robotArm.ts';
 import {boardFor} from './sketchTabs.ts';
@@ -8,7 +9,7 @@ import { useMemo, useEffect, useRef, useState } from 'react';
 import { CodeXml, ArrowUp, BookOpen, Box, ChevronDown, Maximize, Minus, Plus, RotateCw, Trash2, Undo2, X } from 'lucide-react';
 import { PowerMonitor } from './PowerMonitor';
 import { stepSeconds, type Charge } from './powerParts';
-import { boundsOf,isHolder,isBuzzer,colors, setWireHeight, nudgePart, rotatePart, place, snapMount, removePart, available, net, byId, parts, initial, powerExample, kindOf, nextId, getSockets, isBoard, isMountable, rgbChannels, type Layout, type Part, type Point } from './bench';
+import { isChassis,deckAt,deckTop,boundsOf,isHolder,isBuzzer,colors, setWireHeight, nudgePart, rotatePart, place, snapMount, removePart, available, net, byId, parts, initial, powerExample, kindOf, nextId, getSockets, isBoard, isMountable, rgbChannels, type Layout, type Part, type Point } from './bench';
 import {sonarRange} from './digital.ts';
 import type {LcdFrames} from './lcd.ts';
 import { solveDC } from './dc';
@@ -48,6 +49,15 @@ const catalog = [
   ['batteryTriple','18650 · 3 slots',new URL('../PinFlow-3D/holder-3s.png',import.meta.url).href],
   ['batteryQuad','18650 · 4 slots',new URL('../PinFlow-3D/holder-4s.png',import.meta.url).href],
   ['buck','Buck LM2596',new URL('../PinFlow-3D/buck-lm2596.png',import.meta.url).href],
+  ['ttMotor','TT motor',new URL('../PinFlow-3D/tt-motor.png',import.meta.url).href],
+  ['wheel','Wheel · 65 mm',new URL('../PinFlow-3D/tt-wheel.png',import.meta.url).href],
+  ['driver','L9110S driver',new URL('../PinFlow-3D/l9110s.png',import.meta.url).href],
+  ['chassisTwo','Chassis · 2WD',new URL('../PinFlow-3D/chassis-two.png',import.meta.url).href],
+  ['chassisFour','Chassis · 4WD',new URL('../PinFlow-3D/chassis-four.png',import.meta.url).href],
+  ['caster','Swivel caster',new URL('../PinFlow-3D/swivel-caster.png',import.meta.url).href],
+  ['encoderDisc','Encoder disc',new URL('../PinFlow-3D/encoder-disc.png',import.meta.url).href],
+  ['motorBracket','TT bracket',new URL('../PinFlow-3D/tt-bracket.png',import.meta.url).href],
+  ['spacer','Brass standoff',new URL('../PinFlow-3D/brass-spacer.png',import.meta.url).href],
   ['relay','Relay 5 / 12 V',new URL('../PinFlow-3D/relay-srd.png',import.meta.url).href],
   ['rgb','RGB LED',new URL('../PinFlow-3D/rgb-led-5mm.png',import.meta.url).href],
 ] as const;
@@ -65,7 +75,7 @@ export default function Bench({openSketch,feedback,layout,setLayout,avrKey,pullu
   layout:Layout;avrKey?:string;tx?:boolean;rx?:boolean;pullups?:number;esp?:EspDrive;buttons:{current:ReadonlySet<string>};setLayout:(next:Layout)=>void;
   tones?:Tones;
   pwm?:Record<number,number>;drives?:BoardDrive[];
-  servoPulseUs?:Record<number,number>;frames?:LcdFrames;loadExample:(example:'arm'|'lcd'|'espDev'|'nodeMcu'|'espLcd'|'nodeLcd'|'nano'|'nanoLcd')=>boolean;
+  servoPulseUs?:Record<number,number>;frames?:LcdFrames;loadExample:(example:'carTwo'|'carFour'|'arm'|'lcd'|'espDev'|'nodeMcu'|'espLcd'|'nodeLcd'|'nano'|'nanoLcd')=>boolean;
   outputs:number;running:boolean;library:boolean;inspector:boolean;driven:number;dc:boolean;power:()=>void;reportDigital:(used:boolean)=>void;reportIssue:(message:string)=>void;
 }) {
   const [query,search]=useState('');
@@ -75,7 +85,8 @@ export default function Bench({openSketch,feedback,layout,setLayout,avrKey,pullu
     nano:'arduino nano atmega328p classic mini usb',
     espDev:'esp-32 doit esp32 devkit v1 30 pin',nodeMcu:'node mcu esp32 wroom esp32s 38 pin',
     diode:'schottky rectifier 1n5820 1n5821 1n5817 1n5818 1n5819 1n4001 1n4004 1n4007 silicon',capacitor:'electrolytic 160v polarized 1uf',ldr:'photoresistor light sensor',
-    buck:'step down voltage regulator dc dc converter',relay:'songle switch srd spdt hong wei jqc3f 12v'
+    chassisTwo:'robot car clear acrylic 2 wheel',chassisFour:'robot car clear acrylic 4 wheel',caster:'ball wheel roller robot car',encoderDisc:'black wheel speed robot car',spacer:'rod hex pillar robot car',motorBracket:'motor mount holder robot car',
+    ttMotor:'dc gearbox gearmotor robot',driver:'h bridge dual dc motor',wheel:'tt tyre tire',buck:'step down voltage regulator dc dc converter',relay:'songle switch srd spdt hong wei jqc3f 12v'
   };
   const matches=catalog.filter(([item,name])=>(name+' '+(item.startsWith('battery')?'battery holder li-ion':keywords[item]??'')+(item==='trimmer'?' trimmer 10 kΩ trimpot pot 10k 10 k ohm 103 variable resistor':'')+(item==='servo'?' motor micro 9g 180 deg':'')+(item==='lcd'?' i2c 1602 16x2 display':'')+(item.includes('board')?' breadboard':'')+(item==='halfboard'||item==='fullboard'?' power rails':'')+(item==='fullboard'?' long':'')).toLowerCase().includes(query.trim().toLowerCase()));
   const canvas=useRef<HTMLCanvasElement>(null);
@@ -171,8 +182,8 @@ export default function Bench({openSketch,feedback,layout,setLayout,avrKey,pullu
     return ()=>{buttons.current=new Set();};
   },[buttons,pressed]);
   const avr=useMemo(()=>avrKey?{key:avrKey,firmware:running&&!dc,pullups}:undefined,[avrKey,running,dc,pullups]);
-  const result=useMemo(()=>solveDC(withDrive(layout,esp),test&&!running?0x3fff:outputs,test&&!running?0x3fff:driven,failed,frames,pressed,distances,charge,undefined,esp,avr,drives),
-    [layout,esp,avr,drives,test,running,outputs,driven,failed,frames,pressed,distances,charge]);
+  const result=useMemo(()=>solveDC(withDrive(layout,esp),test&&!running?0x3fff:outputs,test&&!running?0x3fff:driven,failed,frames,pressed,distances,charge,undefined,esp,avr,drives,pwm),
+    [layout,esp,avr,drives,pwm,test,running,outputs,driven,failed,frames,pressed,distances,charge]);
   // Mounted boards expose their GPIO names at the free holes of each strip.
   const stripNames=useMemo(()=>{
     const names=new Map<string,string>();
@@ -456,8 +467,13 @@ export default function Bench({openSketch,feedback,layout,setLayout,avrKey,pullu
     const n=holes.length/2;
     return [0,n].map(i=>holes[i]+' – '+holes[i+n-1]).join(' · ');
   }
+  function contactPlane(e:React.PointerEvent,offset=0){
+    const engine=scene.current!;
+    const top=engine.ground(e.nativeEvent,deckTop+offset);
+    return deckAt(layout,top)?top:engine.ground(e.nativeEvent,offset);
+  }
   function previewMount(key:string,e:React.PointerEvent) {
-    const next=snapMount(layout,key,scene.current!.ground(e.nativeEvent,8));
+    const next=snapMount(layout,key,contactPlane(e,8));
     guideTo(next?.parts[key].holes??[]);
     return next;
   }
@@ -478,10 +494,10 @@ export default function Bench({openSketch,feedback,layout,setLayout,avrKey,pullu
       return;
     }
     const key=nextId(layout,item);
-    const target=engine.ground(e.nativeEvent,8);
+    const target=contactPlane(e,8);
     let next=snapMount(layout,key,target) ??
-      place(layout,key,engine.ground(e.nativeEvent));
-    const large=isCarrier(item)||isHolder(item)||item==='buck'||item==='relay'||item==='sonar'||item==='servo'||item==='lcd'||item==='halfboard'||item==='fullboard';
+      place(layout,key,isChassis(item)?engine.ground(e.nativeEvent,deckTop):contactPlane(e));
+    const large=isChassis(item)||item==='wheel'||item==='ttMotor'||item==='driver'||isCarrier(item)||isHolder(item)||item==='buck'||item==='relay'||item==='sonar'||item==='servo'||item==='lcd'||item==='halfboard'||item==='fullboard';
     if(!next && isCarrier(item) && Object.entries(layout.parts).some(([k,p])=>{
       if(!isBoard(k) || p.hidden) return false;
       const [w,d]=boundsOf(k,p.turn);
@@ -493,19 +509,20 @@ export default function Bench({openSketch,feedback,layout,setLayout,avrKey,pullu
     if(!next && large) {
       // A standard board can exceed the initial viewport. Find the closest
       // clear work surface, then fit the camera to include the new board.
-      const target=engine.ground(e.nativeEvent);
+      const target=contactPlane(e);
+      const frame=deckAt(layout,target);
       let best=Infinity;
       for(let x=-150;x<=150;x+=5) for(let z=-135;z<=135;z+=5) {
         const distance=Math.hypot(x-target.x,z-target.z);
         if(distance>=best) continue;
         const trial=place(layout,key,{x,z},0,true);
-        if(trial) {best=distance;next=trial;}
+        if(trial&&(!frame||trial.parts[key].deck===frame)) {best=distance;next=trial;}
       }
     }
     if(next) {
       apply(next);
       select(key);
-      if(large) engine.fit(item!=='servo' && item!=='sonar');
+      if(large&&!next.parts[key].deck) engine.fit(!isChassis(item) && item!=='ttMotor' && item!=='wheel' && item!=='driver' && item!=='servo' && item!=='sonar');
     } else tell('Choose an open spot or a free pair of holes.');
   }
   function down(e:React.PointerEvent<HTMLDivElement>) {
@@ -609,7 +626,10 @@ export default function Bench({openSketch,feedback,layout,setLayout,avrKey,pullu
       const old=layout.parts[d.part];
       const dx=p.x-d.origin.x,dz=p.z-d.origin.z;
       highlight('');
-      const next=previewMount(d.part,e) ?? place(layout,d.part,{x:old.x+dx,z:old.z+dz});
+      const moving={x:old.x+dx,z:old.z+dz};
+      const top=engine.ground(e.nativeEvent,deckTop);
+      const onDeck=deckAt(layout,top);
+      const next=previewMount(d.part,e) ?? place(layout,d.part,!old.deck&&!isChassis(d.part)&&onDeck?top:moving);
       d.result=next;
       engine.update(next ?? layout);
       tell(next ? holeSummary(next.parts[d.part].holes) ?? 'Move '+d.part : 'Space occupied');
@@ -782,7 +802,7 @@ export default function Bench({openSketch,feedback,layout,setLayout,avrKey,pullu
       </div>}
       <div className="bench-feedback" role="status">{hover && <strong>{hover}</strong>}
         {selectedLED && <strong>{powered?selectedLED.volts.toFixed(2)+' V · '+selectedLED.ma.toFixed(1)+' mA':'Vf '+(ledProfile(selectedProperties.ledColor).knee+ledLimits.dynamicOhms*.02).toFixed(2)+' V at 20 mA'}</strong>}
-        {selectedPart ? (selectedKind && isCarrier(selectedKind)?headerBoards[selectedKind].name:selectedPart.toUpperCase())+(mounted?' + mounted parts':'')+' · '+(notice || 'Arrows to move · Backspace to delete')
+        {selectedPart ? (selectedKind && isCarrier(selectedKind)?headerBoards[selectedKind].name:isChassis(selectedPart)?selectedKind==='chassisTwo'?'2WD chassis':'4WD chassis':selectedPart.toUpperCase())+(mounted?' + mounted parts':'')+' · '+(notice || 'Arrows to move · Backspace to delete')
           : selectedWire ? selectedWire.a+' → '+selectedWire.b+' · Backspace to delete'
           : notice || (pending?pending+' → choose a socket':layout.arm && running && !dc ?
             armKeys.map((key,i)=>{
@@ -792,6 +812,11 @@ export default function Bench({openSketch,feedback,layout,setLayout,avrKey,pullu
                 (servo?.pin===undefined?'Disconnected':channelName(servo.pin,drives)+' · '+
                   (target===undefined?'No pulse':target+'°'))}</span>;
             }) : 'Drag a part or connect two sockets')}
+        {selectedPart && isChassis(selectedPart) && !Object.entries(layout.parts).some(([k,p])=>p.deck===selectedPart&&['ttMotor','caster','encoderDisc','motorBracket','spacer'].includes(kindOf(k))) &&
+          <button className="board-code" title="Fit TT motors, wheels and mounting hardware" onClick={()=>{
+            try{apply(fitDrivetrain(layout,selectedPart).layout);tell('Drivetrain mounted');}
+            catch(e){tell(e instanceof Error?e.message:'Check space around chassis');}
+          }}>Add drivetrain</button>}
         {selectedPart && boardFor(selectedPart) && <button className="board-code" onClick={()=>openSketch(selectedPart)}><CodeXml/>Code</button>}
         {selectedWire && <WireColors editing color={selectedWire.color} change={value=>{
           if(value===selectedWire.color) return;
@@ -966,7 +991,7 @@ export default function Bench({openSketch,feedback,layout,setLayout,avrKey,pullu
   </div>;
 }
 
-function ExamplesMenu({blink,power,loadExample,lcdDisabled}:{blink:()=>void;power:()=>void;loadExample:(example:'arm'|'lcd'|'espDev'|'nodeMcu'|'espLcd'|'nodeLcd'|'nano'|'nanoLcd')=>boolean;lcdDisabled:boolean}) {
+function ExamplesMenu({blink,power,loadExample,lcdDisabled}:{blink:()=>void;power:()=>void;loadExample:(example:'carTwo'|'carFour'|'arm'|'lcd'|'espDev'|'nodeMcu'|'espLcd'|'nodeLcd'|'nano'|'nanoLcd')=>boolean;lcdDisabled:boolean}) {
   const [open,setOpen]=useState(false);
   const menu=useRef<HTMLDivElement>(null);
   const trigger=useRef<HTMLButtonElement>(null);
@@ -987,6 +1012,8 @@ function ExamplesMenu({blink,power,loadExample,lcdDisabled}:{blink:()=>void;powe
       <BookOpen />Examples<ChevronDown className="examples-chevron" />
     </button>
     {open && <div className="examples-dropdown" role="menu" aria-label="Examples">
+      <button type="button" role="menuitem" disabled={lcdDisabled} onClick={()=>{setOpen(false);loadExample('carTwo');}}>2WD Robot Car</button>
+      <button type="button" role="menuitem" disabled={lcdDisabled} onClick={()=>{setOpen(false);loadExample('carFour');}}>4WD Robot Car</button>
       <button type="button" role="menuitem" disabled={lcdDisabled} onClick={()=>{setOpen(false);loadExample('arm');}}>4-DOF Robot Arm</button>
       <button type="button" role="menuitem" onClick={()=>{setOpen(false);blink();}}>Blink example</button>
       <button type="button" role="menuitem" onClick={()=>{setOpen(false);power();}}>5V example</button>

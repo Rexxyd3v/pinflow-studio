@@ -5,7 +5,7 @@ import {isCarrier,headerPins,type GpioMode} from './espPins.ts';
 import {defaultOhms,ledLimits,ledProfile} from './componentValues.ts';
 import type {DigitalWiring} from './digital.ts';
 import type {LcdBus,LcdFrames,EspI2c} from './lcd.ts';
-import {capacityOf,capacitorEsr,motorModel,stampPart,readPart,stepSeconds,type Controls,type Charge,type Element,type PowerReading} from './powerParts.ts';
+import {advanceMotor,capacityOf,capacitorEsr,motorModel,stampPart,readPart,stepSeconds,type Controls,type Charge,type Element,type PowerReading} from './powerParts.ts';
 import { isHolder,isPowerPart,trimmerPins,buzzerPins,kindOf, net, pin, rgbChannels, type Layout } from './bench.ts';
 
 // Piecewise-linear LED profiles. Bench faults are simulated
@@ -14,7 +14,7 @@ export type Reading={key:string;volts:number;ma:number;state:'Off'|'On'|'Reverse
 type Branch={key:string;a:string;b:string;kind:Element['kind']|'activeBuzzer'|'passiveBuzzer'|'led'|'resistor'|'lcd'|'servo'|'sonar';ohms:number;knee:number;part?:string;channel?:typeof rgbChannels[number]};
 
 export type AvrTarget={key:string;firmware:boolean;pullups?:number};
-export function solveDC(layout:Layout,outputs=0,driven=outputs,failed:ReadonlySet<string>=new Set(),frames:LcdFrames={},pressed:ReadonlySet<string>=new Set(),distances:Readonly<Record<string,number|null>>={},charge:Charge={},dt=stepSeconds,i2c?:EspI2c,avr?:AvrTarget,boards?:readonly BoardDrive[]) {
+export function solveDC(layout:Layout,outputs=0,driven=outputs,failed:ReadonlySet<string>=new Set(),frames:LcdFrames={},pressed:ReadonlySet<string>=new Set(),distances:Readonly<Record<string,number|null>>={},charge:Charge={},dt=stepSeconds,i2c?:EspI2c,avr?:AvrTarget,boards?:readonly BoardDrive[],pwm?:Record<number,number>) {
   if(boards){
     const parts={...layout.parts};
     for(const b of boards)if(b.esp&&parts[b.key])parts[b.key]={...parts[b.key],gpio:b.esp.gpio};
@@ -25,7 +25,7 @@ export function solveDC(layout:Layout,outputs=0,driven=outputs,failed:ReadonlySe
   let controls:Controls={};
   for(let pass=0;;pass++) {
     const next:Controls={};
-    const result=solvePass(layout,outputs,driven,failed,frames,pressed,distances,charge,dt,controls,next,pass>=10,i2c,avr,boards);
+    const result=solvePass(layout,outputs,driven,failed,frames,pressed,distances,charge,dt,controls,next,pass>=10,i2c,avr,boards,pwm);
     if(result.fault || Object.keys(next).every(k=>next[k]===(controls[k]??0))) return result;
     controls=next;
   }
@@ -33,7 +33,7 @@ export function solveDC(layout:Layout,outputs=0,driven=outputs,failed:ReadonlySe
 
 function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet<string>,frames:LcdFrames,
   pressed:ReadonlySet<string>,distances:Readonly<Record<string,number|null>>,charge:Charge,dt:number,
-  controls:Controls,next:Controls,unstable:boolean,i2c?:EspI2c,avr?:AvrTarget,boards?:readonly BoardDrive[]) {
+  controls:Controls,next:Controls,unstable:boolean,i2c?:EspI2c,avr?:AvrTarget,boards?:readonly BoardDrive[],pwm?:Record<number,number>) {
   // Ideal wires and voltage sources constrain voltage differences. Floating
   // boards retain separate references until a wire joins them.
   const parent=new Map<string,{id:string;v:number}>();
@@ -454,6 +454,30 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
     return {key:c.key,active:c.kind==='activeBuzzer',volts,ma:1000*Math.abs(volts)/c.ohms,pins,
       bypassed:trace(c.a,false).has(c.b)};
   });
+  // Resolve PWM by actual nets, including mounted carrier pins and multi-board channels.
+  function logic(input:string,ground:string){
+    const path=signalPath(input),common=trace(ground,false);
+    function duty(id:number){return Math.min(1,Math.max(0,pwm?.[id]??NaN));}
+    if(terminals){
+      for(const board of terminals)for(const pad of board.contacts)if(path.has(pad.id)){
+        if(!common.has(board.ground))return NaN;
+        if(pad.output&&enabled.includes(board)&&pwm?.[pad.channel]!==undefined)return duty(pad.channel);
+      }
+    }else{
+      for(const board of espBoards)for(const pad of board.pins){
+        if(pad.gpio===undefined||!path.has(pad.id))continue;
+        if(!common.has(board.ground))return NaN;
+        const channel=pad.gpio+(board.kind==='nano'&&i2c?64:0);
+        if(controls[board.key]&&pwm?.[channel]!==undefined&&!pad.inputOnly)return duty(channel);
+      }
+      for(const key of controllers)if(kindOf(key)==='uno')for(let n=0;n<14;n++){
+        if(!path.has(pin(key,'D'+n)))continue;
+        if(!common.has(pin(key,'GND')))return NaN;
+        const channel=n+(i2c?64:0);
+        if((driven&(1<<n))&&pwm?.[channel]!==undefined)return duty(channel);
+      }
+    }
+  }
   const devices:PowerReading[]=[];
   const charges:Record<string,number>={};
   function milliamps(c:typeof components[number]) {
@@ -471,7 +495,16 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
   for(const [key,p] of Object.entries(layout.parts)) {
     const kind=kindOf(key);
     if(p.hidden || !isPowerPart(kind)) continue;
-    const reading=readPart(key,kind,layout,fault,potential,current,delivered,next);
+    const reading=readPart(key,kind,layout,fault,potential,current,delivered,next,logic);
+    if(kind==='ttMotor'){
+      charges[key+':rpm']=advanceMotor(reading,charge,dt,p.loadPercent??0,!!(p.wheel||p.rearWheel));
+      for(const sign of ['+','−']){
+        const path=signalPath(pin(key,'TT '+sign));
+        if([...path].some(id=>/^(?:U[0-9]+ )?D[0-9]+$/.test(id))||
+          espBoards.some(board=>board.pins.some(p=>p.gpio!==undefined&&path.has(p.id))))
+          reading.issue='GPIO overload risk · use a motor driver';
+      }
+    }
     devices.push(reading);
     if(kind==='capacitor') charges[key]=fault?charge[key]??0:reading.volts-reading.ma*capacitorEsr/1000;
     if(isHolder(kind)){

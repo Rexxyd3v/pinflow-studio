@@ -1,0 +1,118 @@
+{
+  "formatVersion": 1,
+  "name": "TT Motor and L9110S",
+  "board": "uno",
+  "boardConfiguration": {
+    "fqbn": "arduino:avr:uno"
+  },
+  "workspace": {
+    "blocks": {
+      "languageVersion": 0,
+      "blocks": [
+        {
+          "type": "pf_cpp_sketch",
+          "x": 30,
+          "y": 25,
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "pf_cpp_raw",
+                "fields": {
+                  "CODE": "// TT gearmotor on L9110S channel A. Use a separate motor supply and shared GND.\n#if defined(ARDUINO_ARCH_ESP32)\nconst int IA = 25, IB = 26;\n#else\nconst int IA = 5, IB = 6;\n#endif\n\nvoid setup() {\n  pinMode(IA, OUTPUT);\n  pinMode(IB, OUTPUT);\n}\n\nvoid loop() {\n  analogWrite(IA, 255);\n  delay(1800);\n  analogWrite(IA, 165);\n  delay(1600);\n  analogWrite(IA, 0);\n  delay(800);\n  analogWrite(IB, 255);\n  delay(1800);\n  analogWrite(IB, 0);\n  delay(800);\n}\n"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "pinConfiguration": {},
+  "requiredLibraries": [],
+  "metadata": {
+    "createdAt": "2026-12-18T08:48:08.684Z",
+    "updatedAt": "2026-12-18T08:48:08.684Z"
+  },
+  "code": "// TT gearmotor on L9110S channel A. Use a separate motor supply and shared GND.\n#if defined(ARDUINO_ARCH_ESP32)\nconst int IA = 25, IB = 26;\n#else\nconst int IA = 5, IB = 6;\n#endif\n\nvoid setup() {\n  pinMode(IA, OUTPUT);\n  pinMode(IB, OUTPUT);\n}\n\nvoid loop() {\n  analogWrite(IA, 255);\n  delay(1800);\n  analogWrite(IA, 165);\n  delay(1600);\n  analogWrite(IA, 0);\n  delay(800);\n  analogWrite(IB, 255);\n  delay(1800);\n  analogWrite(IB, 0);\n  delay(800);\n}\n",
+  "circuit": {
+    "parts": {
+      "uno": {
+        "x": 83,
+        "z": -8
+      },
+      "breadboard": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "resistor": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "led": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "ttMotor": {
+        "x": -76,
+        "z": -20,
+        "wheel": "wheel"
+      },
+      "driver": {
+        "x": 9,
+        "z": -22
+      },
+      "battery": {
+        "x": 3,
+        "z": 38,
+        "turn": 3
+      },
+      "wheel": {
+        "x": -98,
+        "z": 4.5,
+        "turn": 0
+      }
+    },
+    "wires": [
+      {
+        "a": "TT +",
+        "b": "DRV A1",
+        "color": "#e43738"
+      },
+      {
+        "a": "TT −",
+        "b": "DRV A2",
+        "color": "#303239"
+      },
+      {
+        "a": "BAT +",
+        "b": "DRV VCC",
+        "color": "#e43738"
+      },
+      {
+        "a": "BAT −",
+        "b": "GND 2",
+        "color": "#303239"
+      },
+      {
+        "a": "GND 1",
+        "b": "DRV GND",
+        "color": "#303239"
+      },
+      {
+        "a": "D5",
+        "b": "DRV A-IA",
+        "color": "#eaa615"
+      },
+      {
+        "a": "D6",
+        "b": "DRV A-IB",
+        "color": "#159569"
+      }
+    ]
+  },
+  "view": "circuit",
+  "activePart": "uno"
+}

@@ -1,3 +1,4 @@
+import {carExample} from './car.ts';
 import wirelessExample from '../examples/esp32-wireless.pinflow.json';
 import * as Blockly from 'blockly';
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
@@ -378,9 +379,15 @@ export function App() {
     if (mayReplace()) load({...createProject('Untitled', board),circuit:emptyBench()}, null, 'New project');
   }
 
-  function loadExample(example: "arm"|"lcd"|"espDev"|"nodeMcu"|"espLcd"|"nodeLcd"|"nano"|"nanoLcd") {
+  function loadExample(example: "carTwo"|"carFour"|"arm"|"lcd"|"espDev"|"nodeMcu"|"espLcd"|"nodeLcd"|"nano"|"nanoLcd") {
     if(fileBusy || busy || sim.starting || !mayReplace()) return false;
     try {
+      if(example==='carTwo'||example==='carFour'){
+        const {name,code,circuit}=carExample(example);
+        load({...createProject(name,'uno',cppWorkspace(code)),code,circuit,view:'circuit'},null,name+' · Run simulation to drive');
+        setPin('3');setDC(false);setMode('circuit');
+        return true;
+      }
       if(example==='arm'){
         load({...createProject('4-DOF Robot Arm','uno',cppWorkspace(armSketch)),code:armSketch,circuit:armCircuit(),view:'circuit'},null,'Run simulation, then connect your web controller via Virtual USB at 115200 baud');
         setPin('3');
