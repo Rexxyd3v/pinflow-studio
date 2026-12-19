@@ -1,6 +1,7 @@
+import {advanceVehicle,vehicleMass,initialPose,moveRobot,type Pose} from './robotMotion.ts';
 import {isCarrier} from './espPins.ts';
 import {driveSpeed} from './car.ts';
-import {carParts,lift,isChassis,deckTop,espHeight,worldPoint,isIcsp} from './bench.ts';
+import {carParts,lift,isChassis,deckTop,espHeight,dfHeight,worldPoint,isIcsp} from './bench.ts';
 import type {EspReading} from './espCircuit.ts';
 import {bandHex,defaultOhms,ledProfile,resistanceBands} from './componentValues.ts';
 import { rgbLight } from './rgbLight.ts';
@@ -54,6 +55,10 @@ const urls = [
   new URL('../PinFlow-3D/encoder-disc.glb',import.meta.url),
   new URL('../PinFlow-3D/tt-bracket.glb',import.meta.url),
   new URL('../PinFlow-3D/brass-spacer.glb',import.meta.url),
+  new URL('../PinFlow-3D/dfplayer-mini.glb',import.meta.url),
+  new URL('../PinFlow-3D/mini-speaker.glb',import.meta.url),
+  new URL('../PinFlow-3D/microsd-spi.glb',import.meta.url),
+  new URL('../PinFlow-3D/piflow-microsd.glb',import.meta.url),
 
 ];
 
@@ -367,7 +372,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
   const camera=new T.OrthographicCamera(-1,1,1,-1,.1,1500);
   const renderer=new T.WebGLRenderer({canvas,antialias:true,alpha:true});
   const outline=createSelectionOutline(renderer);
-  let selection:string|number=-1;
+  let selection:string|number|string[]=-1;
   renderer.setPixelRatio(Math.min(devicePixelRatio,2));
   renderer.toneMapping=T.ACESFilmicToneMapping;
   renderer.toneMappingExposure=.85;
@@ -400,39 +405,46 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
   grid.material.transparent=true;
   grid.material.opacity=.14;
   scene.add(floor,grid);
-  const modules=['capacitor','diode','ldr','battery','batteryPair','batteryTriple','batteryQuad','buck','relay','espDev','nodeMcu','nano','ttMotor','wheel','driver',...carParts] as const;
+  const modules=['capacitor','diode','ldr','battery','batteryPair','batteryTriple','batteryQuad','buck','relay','espDev','nodeMcu','nano','ttMotor','wheel','driver',...carParts,'dfPlayer','speaker','sdModule','microSd'] as const;
   const groups:Record<string,T.Group>={...Object.fromEntries(modules.map(k=>[k,new T.Group()])),trimmer:new T.Group(),activeBuzzer:new T.Group(),passiveBuzzer:new T.Group(),button:new T.Group(),sonar:new T.Group(),rgb:new T.Group(),servo:new T.Group(),lcd:new T.Group(),halfboard:new T.Group(),fullboard:new T.Group(),breadboard:new T.Group(),uno:new T.Group(),led:new T.Group(),resistor:new T.Group()};
   const axles=new Map<string,{pivot:T.Object3D;rpm:number}>();
   const casters=new Map<string,{fork:T.Object3D;roller:T.Object3D}>();
   const discs=new Map<string,T.Object3D>();
   let road:string|undefined;
   let drive={linear:0,yaw:0};
-  // Keep the camera fixed to the robot on an otherwise empty workbench.
-  // Integrate the inverse motion of the ground. Picking and saved positions
-  // remain in the same coordinate frame as the chassis, wires and sockets.
+  const robotRoot=new T.Group();
+  scene.add(robotRoot);
+  let pose:Pose|undefined;
+  let collision=false;
+  let velocity={linear:0,yaw:0};
+  let bodyMass:ReturnType<typeof vehicleMass>|undefined;
+  function resetRobot(){
+    robotRoot.position.set(0,0,0);robotRoot.rotation.y=0;
+    velocity={linear:0,yaw:0};
+    bodyMass=road?vehicleMass(current,road):undefined;
+    pose=road?initialPose(current,road):undefined;collision=false;
+  }
   function roll(dt:number){
-    if(!road||(!drive.linear&&!drive.yaw))return;
-    const base=current.parts[road];
-    const spin=drive.yaw*dt;
-    const theta=(base.turn??0)*Math.PI/2;
-    const origin=worldPoint(base,{x:kindOf(road)==='chassisTwo'?-55:0,z:0});
-    const x=grid.position.x-origin.x,z=grid.position.z-origin.z;
-    grid.rotation.y+=spin;
-    grid.position.x=origin.x+x*Math.cos(spin)+z*Math.sin(spin)+drive.linear*dt*Math.cos(theta);
-    grid.position.z=origin.z+z*Math.cos(spin)-x*Math.sin(spin)+drive.linear*dt*Math.sin(theta);
-    // Repeat the 5 mm pitch without drifting off the finite grid.
-    const c=Math.cos(grid.rotation.y),s=Math.sin(grid.rotation.y);
-    const u=(grid.position.x*c-grid.position.z*s)%5;
-    const v=(grid.position.x*s+grid.position.z*c)%5;
-    grid.position.set(u*c+v*s,0,v*c-u*s);
+    if(!road||!pose||!bodyMass||(!drive.linear&&!drive.yaw&&!velocity.linear&&!velocity.yaw))return;
+    velocity=advanceVehicle(velocity,drive,bodyMass,(current.physics?.traction??70)/100,dt);
+    const before=pose;
+    const moved=moveRobot(current,road,pose,velocity.linear,velocity.yaw,dt);
+    if(moved.collision)velocity={linear:0,yaw:0};
+    pose=moved.pose;collision=moved.collision;
+    const start=initialPose(current,road);
+    const angle=pose.angle-start.angle,c=Math.cos(angle),s=Math.sin(angle);
+    robotRoot.rotation.y=-angle;
+    robotRoot.position.set(pose.x-(start.x*c-start.z*s),0,pose.z-(start.x*s+start.z*c));
+    const travelled=Math.hypot(pose.x-before.x,pose.z-before.z);
     for(const [id,{fork,roller}] of casters){
       if(current.parts[id]?.deck!==road)continue;
       const side=135*drive.yaw;
       const target=Math.atan2(side,drive.linear);
       const error=target-fork.rotation.y;
       fork.rotation.y+=Math.atan2(Math.sin(error),Math.cos(error))*Math.min(1,dt*14);
-      roller.rotation.z+=(drive.linear*Math.cos(fork.rotation.y)+side*Math.sin(fork.rotation.y))*dt/13;
+      roller.rotation.z+=Math.sign(drive.linear)*travelled/13;
     }
+    if(moved.pose!==before||velocity.linear||velocity.yaw)draw();
   }
   const servos=new Map<string,{horn:T.Object3D;angle:number;target:number;speed:number}>();
   let arm:ReturnType<typeof makeArm>|undefined;
@@ -454,7 +466,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
   let current=layout;
   let activeSockets=getSockets(layout);
   const wired=new Set<string>();
-  function position(id:string) {
+  function position(id:string,moving=true) {
     const s=byId.get(id)!;
     const p=current.parts[s.part];
     const {x,y,z}=socketPoint(p,s,wired.has(s.part));
@@ -516,9 +528,9 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
         const group=groups[key];
         halo.visible=spill.visible=group.visible && halo.material.opacity>0;
         if(!halo.visible) continue;
-        halo.position.copy(group.position).y=group.position.y+group.children[0].position.y+5.7;
+        group.getWorldPosition(halo.position).y+=group.children[0].position.y+5.7;
         halo.quaternion.copy(camera.quaternion);
-        spill.position.copy(group.position).y=group.position.y+(current.parts[key].holes?8.04:6.52);
+        group.getWorldPosition(spill.position).y+=current.parts[key].holes?8.04:6.52;
       }
       for(const [key,lights] of indicatorLights) for(const {mesh,halo} of lights) {
         halo.visible=groups[key].visible && !current.parts[key]?.flipped && mesh.material.emissiveIntensity>0;
@@ -529,7 +541,10 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
         }
       }
       renderer.render(scene,camera);
-      if(typeof selection==='string') {
+      if(Array.isArray(selection)){
+        const targets=selection.map(id=>groups[id]).filter(g=>g?.visible);
+        if(targets.length)outline.draw(scene,camera,targets);
+      }else if(typeof selection==='string') {
         const target=groups[selection];
         if(target?.visible) outline.draw(scene,camera,[target]);
       } else if(lines[selection]) {
@@ -620,14 +635,16 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
 
   function update(next:Layout,preview?:{wire:Wire;point:T.Vector3}) {
     if(current.parts!==next.parts) activeSockets=getSockets(next);
+    const edited=current.parts!==next.parts;
     current=next;
     if (!loaded) return;
     const deck=Object.keys(next.parts).find(k=>isChassis(k)&&!next.parts[k].hidden);
-    const follow=deck&&Object.entries(next.parts).every(([k,p])=>p.hidden||k===deck||p.deck===deck)?deck:undefined;
+    const follow=deck;
     if(road!==follow){
       grid.position.set(0,0,0);grid.rotation.y=0;
-      road=follow;
+      road=follow;resetRobot();
     }
+    if(edited)resetRobot();
     const wires=preview?[...next.wires,preview.wire]:next.wires;
     wired.clear();
     for(const wire of wires) for(const id of [wire.a,wire.b]) {
@@ -650,8 +667,11 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       group.visible=!p.hidden;
       if(part==='servo'&&!armKeys.includes(key)) group.children[0].children.forEach(n=>n.visible=true);
       const flip=(part==='lcd'||isCarrier(part)) && p.flipped;
-      group.position.set(p.x,lift(key,p)+(isCarrier(part)?espHeight(p,wired.has(key),part==='nano'):flip?lcdFlipHeight:0),p.z);
+      const player=part==='dfPlayer'?key:p.reader&&kindOf(p.reader)==='dfPlayer'?p.reader:undefined;
+      const playerY=player?dfHeight(next.parts[player],wired.has(player)):0;
+      group.position.set(p.x,lift(key,p)+playerY+(isCarrier(part)?espHeight(p,wired.has(key),part==='nano'):flip?lcdFlipHeight:0),p.z);
       group.rotation.set(0,-(p.turn??0)*Math.PI/2,flip?Math.PI:0,'YXZ');
+      (road&&(key===road||p.deck===road)?robotRoot:scene).add(group);
       if(part==='trimmer') turnDial(key,p.wiper??50);
       if(isHolder(part)) {
         const cells=installedCells(part,p);
@@ -694,14 +714,19 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     }
     while(lines.length>wires.length) {
       const line=lines.pop()!;
-      scene.remove(line,connectors.pop()!,connectors.pop()!);
+      line.removeFromParent();connectors.pop()!.removeFromParent();connectors.pop()!.removeFromParent();
       release(line);
     }
     const route=wires.some(w=>w.flat??next.flat)?flatRouter(next):undefined;
     wires.forEach((wire,i)=>{
       const flat=wire.flat??next.flat;
-      const a=position(wire.a);
-      const b=wire.b?position(wire.b):preview!.point;
+      const attached=road&&[wire.a,wire.b].every(id=>{
+        const part=next.parts[byId.get(id)?.part??''];return part?.deck===road;
+      });
+      const parent=attached?robotRoot:scene;
+
+      const a=position(wire.a,false);
+      const b=wire.b?position(wire.b,false):preview!.point;
       if (!lines[i]) {
         const line=new T.Mesh(new T.TubeGeometry(),new T.MeshStandardMaterial({roughness:.36}));
         line.castShadow=true;
@@ -713,6 +738,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
           scene.add(end);
         }
       }
+      parent.add(lines[i],connectors[i*2],connectors[i*2+1]);
       const exit=(end:T.Group,id:string,point:T.Vector3)=>{
         const socket=byId.get(id);
         const seat=socket && jumperSeat(next.parts[socket.part],socket);
@@ -726,7 +752,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
         }
         const tip=end.position.clone().addScaledVector(dir,13.4);
         if(socket && dir.y<0) {
-          // Bend the flexible tail under the ESP, then route outside the row.
+          // Bend the flexible tail under the board, then route outside the row.
           const p=next.parts[socket.part];
           const lateral=worldPoint({...p,x:0,z:0},{x:Math.sign(socket.x),z:0});
           const side=new T.Vector3(lateral.x,0,lateral.z);
@@ -761,7 +787,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
         const slot=sign*(kindOf(motor.deck)==='chassisFour'?129:112);
         const lane=sign<0?22+side:18-side;
         const dir=right.dir;
-        const anchor=position(wire.b);
+        const anchor=position(wire.b,false);
         const row=side<0?-1:1;
         const offset=dest.id.endsWith('+')?1.2:-1.2;
         const low=29+offset;
@@ -1089,6 +1115,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     const point=position(s.id);
     const d=cursor.distanceTo(screen(point.clone()));
     if(s.entry==='header') {
+      if(kindOf(s.part)==='dfPlayer')return d; // Use the solder pad, not the space below the module.
       const esp=isCarrier(kindOf(s.part));
       if(esp && !!current.parts[s.part].flipped===isIcsp(s)) return d;
       // Let the user pick any visible point on a male post.
@@ -1148,11 +1175,20 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     }
     return result;
   }
+  function pickPart(e:PointerEvent){
+    if(pose&&road){resetRobot();robotRoot.updateMatrixWorld(true);}
+    pointer(e);
+    const hits=ray.intersectObjects(Object.values(groups).filter(g=>g.visible),true)
+      .filter(h=>h.object.visible&&h.object.parent?.visible);
+    const hit=hits.find(h=>!(h.object instanceof T.Mesh)||!/^(Cast acrylic|Polished acrylic edge)/.test(h.object.material.name))??hits[0];
+    return hit&&Object.keys(groups).find(k=>groups[k].getObjectById(hit.object.id));
+  }
   function ground(e:PointerEvent,y=0) {
     pointer(e);
     return ray.ray.intersectPlane(new T.Plane(new T.Vector3(0,1,0),-y),new T.Vector3())!;
   }
   function pick(e:PointerEvent) {
+    if(pose&&road){resetRobot();robotRoot.updateMatrixWorld(true);}
     pointer(e);
     const hits=ray.intersectObjects(Object.values(groups).filter(g=>g.visible),true)
       .filter(hit=>hit.object.visible && hit.object.parent?.visible);
@@ -1211,14 +1247,34 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     }
     return nearby || part;
   }
-  return {controls,fit,update,redraw:draw,nearest,snapSocket,pick,ground,position,
+  return {controls,fit,update,redraw:draw,nearest,snapSocket,pick,pickPart,ground,position,
     adjustDial(next:Layout,key:string) {
       // A wiper change cannot alter jumper paths or socket positions.
-      current=next;
+      const edited=current.parts!==next.parts;
+    current=next;
       turnDial(key,next.parts[key].wiper??50);
       draw();
     },
-    mark(value:number|string) {
+    resetMotion(){resetRobot();draw();},
+    motionState(){return {collision,pose,velocity,bodyMass,road,torque:arm?.root.visible?arm.torque():[]};},
+    obstacleDistance(key:string){
+      const sensor=groups[key];
+      if(!sensor?.visible)return null;
+      scene.updateMatrixWorld(true);
+      const origin=sensor.localToWorld(new T.Vector3(0,14,14));
+      const ray=new T.Raycaster();
+      ray.near=.1;ray.far=4000;
+      const objects=Object.entries(groups).filter(([id,g])=>id!==key&&g.visible&&current.parts[id]&&!current.parts[id].hidden).map(([,g])=>g);
+      if(arm?.root.visible)objects.push(arm.root);
+      let distance=Infinity;
+      for(const x of [-.12,0,.12]){
+        ray.set(origin,new T.Vector3(x,0,1).transformDirection(sensor.matrixWorld));
+        const hit=ray.intersectObjects(objects,true).find(h=>h.object.visible&&h.object.parent?.visible);
+        if(hit)distance=Math.min(distance,hit.distance);
+      }
+      return distance>=20&&distance<=4000?Math.round(distance/10):null;
+    },
+    mark(value:number|string|string[]) {
       selection=value;
       draw();
     },
@@ -1250,9 +1306,10 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       draw();
     },
     powerDevices(readings:PowerReading[],powered:boolean) {
-      drive=powered&&road?driveSpeed(current,road,key=>readings.find(r=>r.key===key)?.rpm??0):{linear:0,yaw:0};
+      const tethered=road&&current.wires.some(w=>[w.a,w.b].filter(id=>current.parts[byId.get(id)!.part]?.deck===road).length===1);
+      drive=powered&&road&&!tethered?driveSpeed(current,road,key=>readings.find(r=>r.key===key)?.rpm??0):{linear:0,yaw:0};
       if(!powered){
-        grid.position.set(0,0,0);grid.rotation.y=0;
+        resetRobot();
         for(const {fork,roller} of casters.values()){fork.rotation.y=0;roller.rotation.z=0;}
       }
       for(const r of readings) {

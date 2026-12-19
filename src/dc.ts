@@ -1,3 +1,6 @@
+import {boardProtection,jumperOhms,pwmRipple,spread,thermalStep} from './physicalEffects.ts';
+import {silence,type AudioLoad} from './speaker.ts';
+import {cellVoltage,initialCapacity,pinLoads,filteredPwm} from './electronics.ts';
 import {wireRoutes} from './i2c.ts';
 import {avrPin,signals,serialRoutes,type BoardDrive} from './boardSignals.ts';
 import {stampEsp,readEsp} from './espCircuit.ts';
@@ -6,12 +9,12 @@ import {defaultOhms,ledLimits,ledProfile} from './componentValues.ts';
 import type {DigitalWiring} from './digital.ts';
 import type {LcdBus,LcdFrames,EspI2c} from './lcd.ts';
 import {advanceMotor,capacityOf,capacitorEsr,motorModel,stampPart,readPart,stepSeconds,type Controls,type Charge,type Element,type PowerReading} from './powerParts.ts';
-import { isHolder,isPowerPart,trimmerPins,buzzerPins,kindOf, net, pin, rgbChannels, type Layout } from './bench.ts';
+import { dfPins,isHolder,isPowerPart,trimmerPins,buzzerPins,kindOf, net, pin, rgbChannels, type Layout } from './bench.ts';
 
 // Piecewise-linear LED profiles. Bench faults are simulated
 // open circuits, not estimates of junction temperature or failure time.
 export type Reading={key:string;volts:number;ma:number;state:'Off'|'On'|'Reversed'|'Bypassed'|'Burned out';source?:string;part?:string;channel?:typeof rgbChannels[number]};
-type Branch={key:string;a:string;b:string;kind:Element['kind']|'activeBuzzer'|'passiveBuzzer'|'led'|'resistor'|'lcd'|'servo'|'sonar';ohms:number;knee:number;part?:string;channel?:typeof rgbChannels[number]};
+type Branch={key:string;a:string;b:string;kind:Element['kind']|'speaker'|'dfPlayer'|'sdModule'|'activeBuzzer'|'passiveBuzzer'|'led'|'resistor'|'lcd'|'servo'|'sonar';ohms:number;knee:number;part?:string;channel?:typeof rgbChannels[number]};
 
 export type AvrTarget={key:string;firmware:boolean;pullups?:number};
 export function solveDC(layout:Layout,outputs=0,driven=outputs,failed:ReadonlySet<string>=new Set(),frames:LcdFrames={},pressed:ReadonlySet<string>=new Set(),distances:Readonly<Record<string,number|null>>={},charge:Charge={},dt=stepSeconds,i2c?:EspI2c,avr?:AvrTarget,boards?:readonly BoardDrive[],pwm?:Record<number,number>) {
@@ -20,6 +23,10 @@ export function solveDC(layout:Layout,outputs=0,driven=outputs,failed:ReadonlySe
     for(const b of boards)if(b.esp&&parts[b.key])parts[b.key]={...parts[b.key],gpio:b.esp.gpio};
     layout={...layout,parts};
   }
+  // A thermal trip remains open until the part is replaced. The bench
+  // keeps the failed set when the supply is switched off.
+  const trips=Object.keys(charge).filter(id=>id.endsWith(':burned')&&charge[id]===1);
+  if(trips.length)failed=new Set([...failed,...trips.map(id=>id.slice(0,-7))]);
   // Resolve switched contacts and voltage-dependent supplies without advancing time
   // between iterations. A disconnected or unpowered converter starts high impedance.
   let controls:Controls={};
@@ -52,6 +59,10 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
     if(x.id!==y.id) parent.set(x.id,{id:y.id,v:delta});
     else if(Math.abs(delta)>1e-7) fault='Short circuit · '+a+' / '+b;
   }
+  const audio=new Map<string,AudioLoad>();
+  const env=layout.physics;
+  const protectedBoards:ReturnType<typeof boardProtection>[]=[];
+  const clock=charge['$time']??0;
   const sources:string[]=[];
   const links=new Map<string,Set<string>>();
   function link(a:string,b:string) {
@@ -68,10 +79,24 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
   const target=avr?.key??(i2c||boards?undefined:Object.keys(layout.parts).find(k=>!layout.parts[k].hidden && ['uno','nano'].includes(kindOf(k))));
   const controllers:string[]=[];
   const espBoards:ReturnType<typeof stampEsp>[]=[];
+  const unoBoards:{key:string;gnd:string;rail:string;p:Layout['parts'][string]}[]=[];
+  const channelDuties=new Map<string,number>();
+  for(const [channel,value] of Object.entries(pwm??{})){
+    const index=Math.floor(Number(channel)/64),n=Number(channel)%64;
+    const drive=boards?.[index];
+    if(drive){for(const c of signals(drive,index).contacts)if(c.n===n)channelDuties.set(c.id,value);}
+    else if(!boards){
+      if(i2c)for(const p of headerPins(kindOf(i2c.key) as Parameters<typeof headerPins>[0]))
+        if(p.gpio===n&&index===0)channelDuties.set(pin(i2c.key,p.id),value);
+      for(const [key,p] of Object.entries(layout.parts))if(!p.hidden&&kindOf(key)==='uno')channelDuties.set(pin(key,n<14?'D'+n:'A'+(n-14)),value);
+    }
+  }
+  const averaged=channelDuties.size?filteredPwm(layout,channelDuties):new Map<string,number>();
   const groundPins=['GND','GND 1','GND 2'];
-  for(const [key,p] of Object.entries(layout.parts)) {
-    if(p.hidden) continue;
+  for(const [key,part] of Object.entries(layout.parts)) {
+    if(part.hidden) continue;
     const kind=kindOf(key);
+    const p=charge[key+':trip']?{...part,usb:false}:part;
     const drive=boards?.find(b=>b.key===key);
     const selected=boards?!!drive:key===target;
     const mask=drive?.driven??driven,high=drive?.outputs??outputs;
@@ -86,11 +111,21 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
         if(v>0) sources.push(name);
       }
       for(const ground of groundPins.slice(1)) connect(pin(key,ground),gnd);
-      supply('5V',5);supply('3V3',3.3);
-      if(selected) {
+      unoBoards.push({key,gnd,rail:pin(key,'5V'),p});
+      if(p.usb!==false||controls[key+':reg']&&!charge[key+':hot'])supply('5V',5);
+      if((p.usb!==false||controls[key])&&!charge[key+':hot'])supply('3V3',3.3);
+      branches.push({key:key+':cpu',a:pin(key,'5V'),b:gnd,kind:'load',ohms:250,knee:0});
+      if(p.usb===false)branches.push({key:key+':vin',a:pin(key,'VIN'),b:gnd,
+        kind:'load',ohms:1/(.0001+(controls[key+':vinLoad']??0)),knee:0});
+      if(selected&&controls[key]) {
         for(let i=0;i<20;i++){
           const id=i<14?'D'+i:'A'+(i-14);
-          if(mask&(1<<i))supply(id,high&(1<<i)?5:0);
+          if(mask&(1<<i)){
+            const pad=pin(key,id),duty=averaged.get(pad);
+            branches.push({key:key+':io'+i,a:pad,b:duty!==undefined||high&(1<<i)?pin(key,'5V'):gnd,
+              kind:'resistor',ohms:25,knee:duty!==undefined?(duty-1)*5:0});
+            if(high&(1<<i))sources.push(pad);
+          }
           else if((drive?.pullups??0)&(1<<i))branches.push({a:pin(key,id),b:pin(key,'5V'),kind:'resistor',key:key+':pull'+i,ohms:30000,knee:0});
         }
       }
@@ -110,9 +145,11 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
       espBoards.push(stampEsp(key,kind,state,pressed,controls,connect,(a,b,v)=>{
         join(a,b,v);
         sources.push(a);
-      },element=>branches.push(element)));
+      },element=>branches.push(element),averaged,!!charge[key+':hot']));
     } else if(isPowerPart(kind)) {
-      stampPart(key,kind,layout,controls,charge,dt,connect,(a,b,v)=>{
+      if(failed.has(key)&&(kind==='capacitor'||kind==='diode'||isHolder(kind)))continue;
+      const motorFailed=kind==='ttMotor'&&failed.has(key);
+      stampPart(key,kind,layout,controls,motorFailed?{...charge,[key+':burned']:1}:charge,dt,connect,(a,b,v)=>{
         join(a,b,v);
         sources.push(a);
       },element=>branches.push(element));
@@ -131,10 +168,19 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
       connect(a1,a2);
       connect(b1,b2);
       if(pressed.has(key)) connect(a1,b1);
-    } else if(kind==='activeBuzzer'||kind==='passiveBuzzer') {
+    } else if(kind==='dfPlayer'){
+      if(p.holes)dfPins.flat().forEach((name,i)=>connect(pin(key,'DF '+name),net(p.holes![i])));
+      connect(pin(key,'DF GND'),pin(key,'DF GND2'));
+      const conductance=1/250; // 20 mA decoder idle current at 5 V
+      branches.push({key,kind,a:pin(key,'DF VCC'),b:pin(key,'DF GND'),knee:0,ohms:1/conductance});
+    } else if(kind==='sdModule') {
+      // Resistive approximation of idle supply current, including the regulator.
+      const inserted=Object.values(layout.parts).some(p=>p.reader===key);
+      branches.push({key,kind,a:pin(key,'SD VCC'),b:pin(key,'SD GND'),knee:0,ohms:inserted?500:1000});
+    } else if(kind==='speaker'||kind==='activeBuzzer'||kind==='passiveBuzzer') {
       const [a,b]=(p.holes??buzzerPins(key)).map(net);
       // Nominal active load at 5 V and winding resistance of the passive part.
-      branches.push({key,a,b,kind,knee:0,ohms:kind==='activeBuzzer'?5000/30:40});
+      branches.push({key,a,b,kind,knee:0,ohms:kind==='speaker'?8:kind==='activeBuzzer'?5000/30:40});
     } else if(kind==='rgb') {
       const [r,gnd,g,b]=p.holes??['R','GND','G','B'].map(name=>pin(key,'RGB '+name));
       for(const [index,channel] of rgbChannels.entries()) {
@@ -159,7 +205,35 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
         ohms:led?ledLimits.dynamicOhms:p.resistance??defaultOhms});
     }
   }
-  for(const {a,b} of layout.wires) connect(a,b);
+  const ideal=env?.losses?new Map([...links].map(([id,set])=>[id,new Set(set)])):links;
+  for(const [i,w] of layout.wires.entries()){
+    const a=net(w.a),b=net(w.b);
+    if(!env?.losses||a===b){connect(a,b);continue;}
+    link(a,b);link(b,a);
+    branches.push({key:'$wire'+i,a,b,kind:'load',ohms:jumperOhms(layout,w),knee:0});
+  }
+  if(env?.variation)for(const b of branches){
+    if(b.kind==='resistor'&&layout.parts[b.key]&&kindOf(b.key)==='resistor')b.ohms*=1+.05*spread(b.key);
+    if(b.kind==='led')b.knee+=.045*spread(b.key);
+  }
+  // Disconnect failed parts before building the conductance matrix and
+  // tracing UART/SPI paths. LEDs and motors have separate failure models.
+  for(let i=branches.length-1;i>=0;i--){
+    const b=branches[i];
+    if(failed.has(b.key)&&['resistor','speaker','dfPlayer','diode'].includes(b.kind))branches.splice(i,1);
+    else if(b.key.includes(':out')&&failed.has(b.key.split(':')[0]))branches.splice(i,1);
+  }
+  for(const b of branches)if(b.kind==='dfPlayer'){
+    const signal=boards?.find(board=>board.audioLoad?.[b.key])?.audioLoad?.[b.key];
+    if(!signal?.rms)continue;
+    const a=trace(pin(b.key,'DF SPK1'),false),z=trace(pin(b.key,'DF SPK2'),false);
+    if(a.has(pin(b.key,'DF SPK2'))||a.has(b.b)||z.has(b.b)||a.has(b.a)||z.has(b.a))continue;
+    const load=branches.filter(c=>c.kind==='speaker'&&(a.has(c.a)&&z.has(c.b)||z.has(c.a)&&a.has(c.b)));
+    if(load.length!==1)continue;
+    audio.set(b.key,signal);
+    // Supply conductance reflected through an estimated 80% efficient bridge.
+    b.ohms=1/(1/b.ohms+signal.watts/.8);
+  }
   const nodes=new Map<string,number>();
   function node(id:string) {
     const r=root(id);
@@ -237,7 +311,7 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
     }
     return path;
   }
-  const enabled=terminals&&!fault?terminals.filter(b=>kindOf(b.key)==='uno'||controls[b.key]):[];
+  const enabled=terminals&&!fault?terminals.filter(b=>controls[b.key]):[];
   const physical=(id:string)=>trace(id,false);
   const passive=branches.filter(b=>b.kind==='resistor'&&kindOf(b.key)==='resistor');
   const routes=enabled.length?serialRoutes(enabled,physical,supplyNets,passive):[];
@@ -254,7 +328,7 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
       state:burned?'Burned out':fault?'Off':trace(c.a,false).has(c.b)?'Bypassed':ma>.001?'On':v<-.01?'Reversed':'Off'});
   }
   const nano=espBoards.find(b=>b.key===target && b.kind==='nano');
-  const reset=!!nano && !controls[nano.key];
+  const reset=(!!nano&&!controls[nano.key])||(!!target&&kindOf(target)==='uno'&&!controls[target]);
   const servos=components.filter(c=>c.kind==='servo').map(c=>{
     const key=c.key,v=fault?0:drop(c);
     // Trace actual connections: the solver ties every driven HIGH to the
@@ -320,7 +394,7 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
   function inspect(controller:string|undefined,i2c:EspI2c|undefined,driven:number){
     const activeEsp=i2c?espBoards.find(b=>b.key===i2c.key):undefined;
     const nano=espBoards.find(b=>b.key===controller&&b.kind==='nano');
-    const reset=!!nano&&!controls[nano.key];
+    const reset=(!!nano&&!controls[nano.key])||(!!controller&&kindOf(controller)==='uno'&&!controls[controller]);
     const gpio=controller?Array.from({length:20},(_,i)=>avrPin(controller,i<14?'D'+i:'A'+(i-14))):[];
     const grounds=controller?groundPins.map(name=>avrPin(controller,name)):[];
     const rails=controller?[avrPin(controller,'5V'),avrPin(controller,'3V3')]:[];
@@ -367,7 +441,16 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
       return Math.round((potential(id)-potential(referencePin))*1e6)/1e6;
     }
     const channels=controller?Array.from({length:nano?8:6},(_,i)=>avrPin(controller,'A'+i)):[];
-    const analog=channels.map(measured);
+    if(controller){
+      const voltage=fault?0:potential(avrPin(controller,'5V'))-potential(grounds[0]);
+      digital.avcc=Math.max(0,voltage);
+      const reference=measured(avrPin(controller,kindOf(controller)==='nano'?'REF':'AREF'));
+      if(reference!==undefined)digital.aref=reference;
+    }
+    const analog=channels.map(id=>{
+      const volts=measured(id);
+      return volts===undefined?undefined:volts+(env?.variation?.005*spread(id,Math.floor(clock*1000)):0);
+    });
     if(analog.some(v=>v!==undefined)) digital.analog=analog.map(v=>Math.min(5,Math.max(0,v??0)));
     const trimmers=pots.map(({key,w,percent})=>{
       const connected=trace(w,false);
@@ -446,12 +529,67 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
   const displays=primary.displays.map((d,i)=>views.find(v=>!v.displays[i].issue)?.displays[i]??d);
   const sonars=primary.sonars.map((d,i)=>views.find(v=>!v.sonars[i].issue)?.sonars[i]??d);
   const trimmers=primary.trimmers.map((d,i)=>views.find(v=>v.trimmers[i].inputs.length)?.trimmers[i]??d);
-  const buzzers=components.filter(c=>c.kind==='activeBuzzer'||c.kind==='passiveBuzzer').map(c=>{
+  // Use the solved supply and physical SPI nets, independent of GPIO direction
+  // at the instant the sketch calls begin().
+  function storage(board:string,cs:number){
+    const b=enabled.find(b=>b.key===board);
+    if(!b)return;
+    const pins=b.esp?[cs,18,23,19]:[cs,13,11,12];
+    if(new Set(pins).size!==4)return;
+    const paths=pins.map(n=>b.contacts.find(c=>c.n===n)?.id);
+    const matched=readers.filter(r=>r.volts>=4.3&&r.volts<=5.5&&physical(pin(r.key,'SD GND')).has(b.ground)&&
+      ['CS','SCK','MOSI','MISO'].every((name,i)=>{
+        const path=physical(pin(r.key,'SD '+name));
+        return paths[i]&&path.has(paths[i]!)&&!paths.some((id,j)=>i!==j&&id&&path.has(id))&&![...path].some(id=>supplyNets.has(id));
+      }));
+    if(matched.length===1)return Object.values(layout.parts).find(p=>p.reader===matched[0].key&&!p.hidden)?.cardId;
+  }
+  const players=components.filter(c=>c.kind==='dfPlayer').map(c=>{
+    const key=c.key,volts=fault?0:drop(c);
+    const path=(name:string)=>physical(pin(key,'DF '+name));
+    const out1=path('SPK1'),out2=path('SPK2'),ground=path('GND');
+    const short=out1.has(pin(key,'DF SPK2'))||[...out1,...out2].some(id=>
+      supplyNets.has(id)||ground.has(id)||path('VCC').has(id)||pads?.some(p=>p.id===id));
+    const loads=components.filter(s=>s.kind==='speaker'&&
+      (out1.has(s.a)&&out2.has(s.b)||out2.has(s.a)&&out1.has(s.b)));
+    const speaker=!short&&loads.length===1?loads[0].key:undefined;
+    const card=Object.values(layout.parts).find(p=>p.reader===key&&!p.hidden)?.cardId;
+    const issue=volts<3.2?'Low supply':volts>5.05?'Overvoltage':short?'Speaker output short':loads.length>1?'Speaker overload':'';
+    const routes=enabled.flatMap(b=>{
+      if(b.esp||!ground.has(b.ground)||issue||!card)return [];
+      const rx=path('RX'),tx=path('TX');
+      if([...rx,...tx].some(id=>supplyNets.has(id))||rx.has(pin(key,'DF TX')))return [];
+      const input=b.contacts.filter(p=>tx.has(p.id));
+      const output=b.contacts.filter(p=>passive.some(r=>r.ohms>=470&&r.ohms<=4700&&
+        (rx.has(r.a)&&physical(r.b).has(p.id)||rx.has(r.b)&&physical(r.a).has(p.id))));
+      if(input.length!==1||output.length!==1||input[0].n===output[0].n)return [];
+      return [{key,board:b.key,rx:input[0].n,tx:output[0].n,card}];
+    });
+    const ac=speaker&&!issue?audio.get(key)??silence:silence;
+    const rms=ac.rms*volts,amps=ac.amps*volts,watts=ac.watts*volts*volts;
+    return {key,volts,ma:Math.abs(volts)*1000/c.ohms,card,speaker,issue,routes,
+      rms,amps,watts,impedance:amps>0?rms/amps:0};
+  });
+  const readers=components.filter(c=>c.kind==='sdModule').map(c=>({key:c.key,volts:fault?0:drop(c),
+    inserted:Object.values(layout.parts).some(p=>p.reader===c.key)}));
+  const storageCards=new Map<string,string>();
+  if(readers.length)for(const board of enabled){
+    const selects=readers.map(r=>physical(pin(r.key,'SD CS')));
+    for(const pad of board.contacts){
+      if(pad.inputOnly||!selects.some(net=>net.has(pad.id)))continue;
+      const id=storage(board.key,pad.n);
+      if(id)storageCards.set(board.key+':'+pad.n,id);
+    }
+  }
+  const buzzers=components.filter(c=>c.kind==='speaker'||c.kind==='activeBuzzer'||c.kind==='passiveBuzzer').map(c=>{
     const plus=signalPath(c.a),minus=signalPath(c.b);
     const pins=pads?.filter(p=>p.output&&(plus.has(p.id)||minus.has(p.id))).map(p=>p.channel)??activeEsp?.pins.flatMap(s=>s.gpio!==undefined && (plus.has(s.id)||minus.has(s.id))?[s.gpio]:[])??[];
     if(!terminals)gpio.forEach((id,i)=>{if((driven&(1<<i)) && (plus.has(id)||minus.has(id)))pins.push(activeEsp?64+i:i);});
-    const volts=fault?0:drop(c);
-    return {key:c.key,active:c.kind==='activeBuzzer',volts,ma:1000*Math.abs(volts)/c.ohms,pins,
+    const amplifier=players.find(p=>p.speaker===c.key&&!p.issue);
+    const volts=amplifier?amplifier.rms:fault?0:drop(c);
+    const ma=amplifier?1000*amplifier.amps:1000*Math.abs(volts)/c.ohms;
+    return {key:c.key,speaker:c.kind==='speaker',active:c.kind==='activeBuzzer',volts,ma,pins,
+      rms:!!amplifier,impedance:amplifier?.impedance??0,watts:amplifier?.watts??Math.abs(volts)*ma/1000,
       bypassed:trace(c.a,false).has(c.b)};
   });
   // Resolve PWM by actual nets, including mounted carrier pins and multi-board channels.
@@ -480,6 +618,24 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
   }
   const devices:PowerReading[]=[];
   const charges:Record<string,number>={};
+  if(env?.variation||averaged.size)charges['$time']=clock+dt;
+  const thermal:{key:string;watts:number;temperature:number;limit:number;burned:boolean}[]=[];
+  // First-order thermal RCs for representative parts, not manufacturer limits.
+  function heat(key:string,watts:number,resistance:number,tau:number,limit:number){
+    const id=key+':temp',old=charge[id]??25;
+    const temperature=charges[id]=thermalStep(old,watts,resistance,tau,dt);
+    const burned=temperature>=limit||failed.has(key);
+    if(burned)charges[key+':burned']=1;
+    thermal.push({key,watts,temperature,limit,burned});
+    return temperature;
+  }
+  for(const key of failed)if(layout.parts[key]&&!['led','rgb'].includes(kindOf(key)))
+    charges[key+':burned']=1;
+  for(const b of buzzers)if(b.speaker){
+    const copper=7.2*(1+.00393*((charge[b.key+':temp']??25)-25));
+    heat(b.key,b.rms?(b.ma/1000)**2*copper:b.watts,145,16,130);
+  }
+  for(const amp of players)heat(amp.key,Math.max(0,amp.volts*amp.ma/1000-amp.watts),105,24,150);
   function milliamps(c:typeof components[number]) {
     if(fault || ((c.kind==='led'||c.kind==='diode')&&!active.has(c.key))) return 0;
     return 1000*(drop(c)-c.knee)/c.ohms;
@@ -489,15 +645,51 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
     return c?milliamps(c):0;
   }
   function delivered(id:string) {
-    const group=trace(id,false);
+    const group=new Set([net(id)]);
+    for(const k of group)for(const to of ideal.get(k)??[])group.add(to);
     return components.reduce((total,c)=>total+milliamps(c)*(Number(group.has(c.a))-Number(group.has(c.b))),0);
   }
   for(const [key,p] of Object.entries(layout.parts)) {
     const kind=kindOf(key);
     if(p.hidden || !isPowerPart(kind)) continue;
     const reading=readPart(key,kind,layout,fault,potential,current,delivered,next,logic);
+    if(kind==='driver'){
+      if(failed.has(key)){
+        reading.issue='Output stage failed from overheating';
+        reading.channels=[0,0];
+      }else{
+        const loss=components.filter(c=>c.key.startsWith(key+':out'))
+          .reduce((sum,c)=>sum+(milliamps(c)/1000)**2*c.ohms,0);
+        reading.temperature=heat(key,loss,85,20,150);
+      }
+    }
+    if(failed.has(key)&&(kind==='diode'||kind==='capacitor'||isHolder(kind))){
+      reading.issue='Failed open';reading.enabled=false;reading.ma=0;
+      continue;
+    }
+    if(kind==='diode'&&!failed.has(key))heat(key,Math.abs(reading.volts*reading.ma)/1000,70,12,150);
+    if(kind==='buck'){
+      const id=key+':buckTemp',loss=Math.max(0,current(key)*reading.volts-(reading.output??0)*reading.ma)/1000;
+      const temp=reading.temperature=charges[id]=thermalStep(charge[id]??25,loss,48,28,dt);
+      charges[key+':hot']=Number(temp>=135||!!charge[key+':hot']&&temp>95);
+      if(charge[key+':hot']){next[key]=0;next[key+':load']=0;reading.enabled=false;reading.issue='Thermal shutdown';}
+    }
     if(kind==='ttMotor'){
+      const amps=charges[key+':amps']=reading.ma/1000;
+      // Estimate the sub-step turn-off transient from stored winding energy.
+      const previous=charge[key+':amps']??0;
+      if(Math.abs(previous)>.03&&Math.abs(amps)<Math.abs(previous)*.1){
+        const plus=trace(pin(key,'TT +'),false),minus=trace(pin(key,'TT −'),false);
+        const clamp=components.find(c=>c.kind==='diode'&&!c.key.includes(':')&&
+          (previous>0?minus.has(c.a)&&plus.has(c.b):plus.has(c.a)&&minus.has(c.b)));
+        const bridged=[...plus,...minus].some(id=>id.includes('DRV '));
+        reading.flyback=clamp?clamp.knee+Math.abs(previous)*clamp.ohms:bridged?.9:Math.min(90,.0008*Math.abs(previous)/.00001);
+        if(reading.flyback>5)reading.issue='Inductive spike · '+reading.flyback.toFixed(1)+' V est.';
+      }
       charges[key+':rpm']=advanceMotor(reading,charge,dt,p.loadPercent??0,!!(p.wheel||p.rearWheel));
+      charges[key+':temperature']=reading.temperature??25;
+      charges[key+':burned']=Number(failed.has(key)||(reading.temperature??25)>=150);
+      if(charges[key+':burned']){reading.issue='Winding failed from overheating';reading.rpm=0;charges[key+':rpm']=0;}
       for(const sign of ['+','−']){
         const path=signalPath(pin(key,'TT '+sign));
         if([...path].some(id=>/^(?:U[0-9]+ )?D[0-9]+$/.test(id))||
@@ -506,30 +698,96 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
       }
     }
     devices.push(reading);
-    if(kind==='capacitor') charges[key]=fault?charge[key]??0:reading.volts-reading.ma*capacitorEsr/1000;
+    if(kind==='capacitor'){
+      charges[key]=fault?charge[key]??0:reading.volts-reading.ma*capacitorEsr/1000;
+      const rating=p.rating??160;
+      const stress=Math.max(0,reading.volts/rating-1,-reading.volts-.05);
+      const id=key+':stress';
+      charges[id]=Math.max(0,(charge[id]??0)+dt*(stress?stress*stress:-.5));
+      if(charges[id]>=1)charges[key+':burned']=1;
+      heat(key,capacitorEsr*(reading.ma/1000)**2+Math.abs(reading.volts)*(reading.leak??0)/1000,95,24,110);
+    }
     if(isHolder(kind)){
       const capacity=capacityOf(p),id=key+':mah';
-      const start=Math.min(capacity,charge[id]??capacity);
-      reading.remainingMah=charges[id]=Math.max(0,start-Math.max(0,reading.ma)*dt/3600);
-      if(!start&&reading.enabled){reading.enabled=false;reading.issue='Battery depleted';}
+      const start=Math.min(capacity,charge[id]??initialCapacity(p));
+      reading.remainingMah=charges[id]=Math.min(capacity,Math.max(0,start-(reading.ma<0?reading.ma*.94:reading.ma)*dt/3600));
+      reading.soc=100*charges[id]/capacity;
+      const pack=kind==='battery'?1:kind==='batteryPair'?2:kind==='batteryTriple'?3:4;
+      reading.openCircuitVolts=cellVoltage(start/capacity)*pack;
+      reading.sag=Math.max(0,reading.openCircuitVolts-reading.volts);
+      const old=charge[key+':sag']??0;
+      charges[key+':sag']=old+(.02*pack*Math.max(0,reading.ma)/1000-old)*(-Math.expm1(-dt/.8));
+      const cellStress=Math.max(0,-reading.volts,reading.volts/pack-4.21,Math.abs(reading.ma)/capacity-(reading.ma<0?1:5));
+      charges[key+':stress']=Math.max(0,(charge[key+':stress']??0)+dt*(cellStress?cellStress**2:-.5));
+      if(charges[key+':stress']>2)charges[key+':burned']=1;
+      heat(key,(reading.ma/1000)**2*.05,24,110,85);
+      if(!start&&reading.enabled&&reading.ma>=0){reading.enabled=false;reading.issue='Battery depleted';}
     }
     if(kind==='relay'&&charge[key+':contact']!==undefined){
       const id=key+':contact',target=Number(reading.enabled);
+      const state=charge[id];
       charges[id]=target;
-      reading.enabled=!!charge[id];
+      if(env?.bounce){
+        const age=charge[key+':edge']??0;
+        const last=charge[key+':target']??state;
+        const edge=charges[key+':edge']=target!==last?dt:age+dt;
+        charges[key+':target']=target;
+        if(edge<.008)charges[id]=edge<.002||edge>=.004&&edge<.006?1-target:target;
+        const amps=charges[key+':contactA']=Math.abs(current(key+':switch'))/1000;
+        const opened=state!==charges[id];
+        reading.arc=charges[key+':arc']=opened?amps*Math.abs(reading.volts)*.001:Math.max(0,(charge[key+':arc']??0)*(1-dt/.15));
+      }
+      reading.enabled=!!state;
       if(target!==charge[id]&&!reading.issue)reading.issue=target?'Pulling in':'Releasing';
     }
   }
+  const uno=unoBoards.map(board=>{
+    const voltage=fault?0:potential(board.rail)-potential(board.gnd);
+    const vin=fault?0:potential(pin(board.key,'VIN'))-potential(board.gnd);
+    const power=voltage>=2.7&&voltage<=5.5;
+    next[board.key]=Number(power);
+    next[board.key+':reg']=Number(vin>=7&&vin<=12);
+    next[board.key+':vinLoad']=board.p.usb===false&&vin>=7&&vin<=12?
+      Math.round(Math.max(0,delivered(board.rail))*1000/vin)/1e6:0;
+    const currents=Array.from({length:20},(_,i)=>-current(board.key+':io'+i));
+    const usage=pinLoads(currents,'uno');
+    const contacts=currents.map((ma,n)=>({pin:n,ma:Math.abs(ma),overload:Math.abs(ma)>20+1e-4}));
+    const portOverload=[[0,1,2,3,4,14,15],[5,6,7,8,9,10,11,12,13,16,17,18,19]]
+      .some(group=>group.reduce((sum,n)=>sum+Math.abs(currents[n]),0)>100);
+    const usb=layout.parts[board.key].usb!==false;
+    const aux=Math.max(0,delivered(pin(board.key,'3V3')));
+    const load=Math.max(0,delivered(board.rail))+aux;
+    const loss=(usb?0:Math.max(0,vin-voltage)*load/1000)+1.7*aux/1000;
+    const protection=boardProtection(board.key,'uno',usb,load,loss,currents,charge,charges,dt);
+    protectedBoards.push(protection);
+    const issue=fault?'Supply fault':protection.issue|| (voltage<2.7?'Brownout · supply below 2.7 V':
+      voltage>5.5?'5 V overvoltage':voltage<4.5?'Low supply · 16 MHz operation is unreliable':usage.overload||portOverload?'GPIO current overload':'');
+    return {key:board.key,volts:voltage,power,enabled:power,contacts,...usage,issue};
+  });
   const esp=espBoards.map(board=>readEsp(board,fault,next,potential,current,(a,b)=>{
     const reference=root(b).id;
     return root(a).id===reference || Array.from(trace(a,true)).some(id=>root(id).id===reference);
-  }));
+  },delivered));
   const resistors=components.filter(c=>c.kind==='resistor'&&layout.parts[c.key]&&kindOf(c.key)==='resistor').map(c=>{
     const watts=fault?0:drop(c)**2/c.ohms;
-    const id=c.key+':temp',old=charge[id]??25;
-    // Approximate 1/4 W part, 300 K/W thermal resistance and 15 s time constant.
-    const temperature=charges[id]=old+(25+300*watts-old)*(-Math.expm1(-dt/15));
+    const temperature=heat(c.key,watts,300,15,155);
     return {key:c.key,watts,temperature};
   });
-  return {ports,spi,wireLinks,routes,uart,avrBus,esp,resistors,devices,charges,trimmers,readings,fault,bus,displays,servos,sonars,digital,buzzers};
+  for(const [i,b] of esp.entries()){
+    const {rail,vin,key,kind}=espBoards[i];
+    const usb=layout.parts[key].usb!==false;
+    const railMa=Math.max(0,delivered(rail));
+    const inputMa=Math.max(0,delivered(vin));
+    const loss=kind==='nano'&&usb?0:Math.max(0,b.input-b.volts)*railMa/1000;
+    const currents=Array.from({length:40},(_,n)=>current(key+':io'+n));
+    const protection=boardProtection(key,kind,usb,kind==='nano'?railMa:inputMa,loss,currents,charge,charges,dt);
+    protectedBoards.push(protection);
+    if(protection.issue&&!fault)b.issue=protection.issue;
+    if(env?.variation)for(const c of b.contacts)if(c.adc&&c.v!==undefined)
+      c.v=Math.max(0,c.v+.002*spread(c.id,Math.floor(clock*1000)));
+  }
+  const wireLoss=components.filter(c=>c.key.startsWith('$wire')).map(c=>({
+    index:Number(c.key.slice(5)),ohms:c.ohms,drop:Math.abs(drop(c)),ma:Math.abs(milliamps(c))
+  }));
+  return {protectedBoards,wireLoss,thermal,ports,spi,wireLinks,routes,uart,avrBus,esp,uno,resistors,devices,charges,trimmers,readings,fault,bus,displays,servos,sonars,digital,buzzers,readers,storageCards,players};
 }

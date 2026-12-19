@@ -1,3 +1,4 @@
+import {routeSearch} from './routeSearch.ts';
 import {isCarrier} from './espPins.ts';
 import { Vector3 } from 'three';
 import { isChassis,lift,deckTop,isHolder,boundsOf,byId,isBuzzer,isBoard,kindOf,jumperSeat,socketPoint,worldPoint,type Layout,type Point,type Wire } from './bench.ts';
@@ -19,6 +20,7 @@ function terrain(layout:Layout) {
     if(isChassis(key))add(w,d,deckTop,0);
     else if(p.deck&&lift(key,p)<deckTop)continue;
     else if(isBoard(key)) add(w,d,8.15,0);
+    else if(kind==='dfPlayer') add(w,d,p.holes?14.2:23.2,16);
     else if(kind==='nano') add(w,d,p.holes?21:p.flipped?24:31,16);
     else if(isCarrier(kind)) add(w,d,p.holes||p.flipped?16:26,16);
     else if(kind==='uno') {
@@ -92,20 +94,35 @@ export function flatRouter(layout:Layout) {
     const manual=wire.bends?.length;
     let path:XY[]=[start,...wire.bends??[],end];
     let best=Infinity;
-    if(!manual) for(const trial of candidates(start,end)) {
+    const score=(trial:XY[])=>{
+
       let cost=(trial.length-2)*4;
-      for(let i=1;i<trial.length && cost<best;i++) {
+      for(let i=1;i<trial.length;i++) {
         const a=trial[i-1],b=trial[i];
         const length=distance(a,b),steps=Math.ceil(length/2);
         cost+=length;
-        for(let j=1;j<steps && cost<best;j++) {
+        for(let j=1;j<steps;j++) {
           const x=a.x+(b.x-a.x)*j/steps,z=a.z+(b.z-a.z)*j/steps;
           for(const s of blocks) if(s.cost && Math.abs(x-s.x)<s.w+1.4 && Math.abs(z-s.z)<s.d+1.4) cost+=s.cost;
           for(const p of plugs) if((p.x-x)**2+(p.z-z)**2<5) cost+=12;
           if(occupied.has(cell(x,z))) cost+=8;
         }
       }
-      if(cost<best) {best=cost;path=trial;}
+      return cost;
+    }
+    if(!manual){
+      for(const trial of candidates(start,end)){
+        const cost=score(trial);if(cost<best){best=cost;path=trial;}
+      }
+      if(best>distance(start,end)*1.35+18){
+        const found=routeSearch(start,end,p=>{
+          let cost=occupied.has(cell(p.x,p.z))?12:0;
+          for(const b of blocks)if(Math.abs(p.x-b.x)<b.w+2&&Math.abs(p.z-b.z)<b.d+2)cost+=b.cost*2;
+          for(const plug of plugs)if((plug.x-p.x)**2+(plug.z-p.z)**2<12)cost+=30;
+          return cost;
+        });
+        if(found&&score(found)<best)path=found;
+      }
     }
     const points:Vector3[]=[start.clone()];
     const knots:number[]=[];

@@ -1,9 +1,10 @@
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode,type PointerEvent} from 'react';
-import {ArrowLeft,BatteryFull,Bluetooth,ChevronRight,Grid2X2,House,Layers,Minus,Radio,Settings2,Settings,Square,Terminal,Wifi,WifiOff,Check,X,Copy} from 'lucide-react';
+import {Folder,ArrowLeft,BatteryFull,Bluetooth,ChevronRight,Grid2X2,House,Layers,Minus,Radio,Settings2,Settings,Square,Terminal,Wifi,WifiOff,Check,X,Copy} from 'lucide-react';
 import type {RadioNetwork} from './radio';
 import './virtual-desktop.css';
 
 const apps={
+  Files:{title:'Files',icon:Folder,color:'#be7710'},
   Browser:{title:'Chrome'},
   Settings:{title:'Settings',icon:Settings,color:'#576d82'},
   Bluetooth:{title:'BT Serial',icon:Bluetooth,color:'#2968de'},
@@ -14,7 +15,7 @@ const apps={
 export type DesktopApp=keyof typeof apps;
 export type Screen=DesktopApp|'Desktop'|'Start';
 type Open=(app:Screen)=>void;
-const pinned:DesktopApp[]=['Browser','Settings','Bluetooth','BLE','Wi-Fi'];
+const pinned:DesktopApp[]=['Browser','Files','Settings','Bluetooth','BLE','Wi-Fi'];
 const title=(app:DesktopApp)=>app==='Browser'?'Chrome-style browser · WebView2':apps[app].title;
 
 function Icon({app}:{app:DesktopApp}){
@@ -108,7 +109,7 @@ export function VirtualDesktop({state,air,theme,close,children,subtitle,phone,ba
         <div className="phone-clock"><time>{time.replace(/\s*[AP]M$/i,'')}</time>
           {date.toLocaleDateString([],{weekday:'long',month:'long',day:'numeric'})}</div>
         <div className="home-dock">
-          {pinned.slice(0,4).map(app=><button key={app} onClick={()=>openApp(app)}>
+          {pinned.slice(0,5).map(app=><button key={app} onClick={()=>openApp(app)}>
             <Icon app={app}/>{app==='Browser'?'Browser':apps[app].title}</button>)}
         </div>
       </>:<div className="desk-shortcuts" inert={tab==='Start'||full}>

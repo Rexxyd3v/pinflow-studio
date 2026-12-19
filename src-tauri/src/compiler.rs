@@ -121,7 +121,7 @@ pub fn simulation(idle: bool, batch: bool, wait: impl FnOnce()) -> Result<Simula
         if let Some(log) = report.take() {
             log();
         }
-        used = FREE.wait(used).unwrap_or_else(|e| e.into_inner());
+        used = FREE.wait_timeout(used,Duration::from_millis(100)).unwrap_or_else(|e| e.into_inner()).0;
     }
 }
 

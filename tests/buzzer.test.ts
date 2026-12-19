@@ -31,7 +31,7 @@ test('passive drive follows the connected pin and loaded voltage even on LOW sam
   const tones={8:{hz:440,duty:.5}};
   const [reading]=sample(layout,tones);
   assert.equal(reading.hz,440);
-  assert.ok(Math.abs(reading.volts-5*40/140)<.001);
+  assert.ok(Math.abs(reading.volts-5*40/165)<.001);
   assert.equal(sample(layout,{9:tones[8]})[0].hz,0);
   assert.equal(sample(layout)[0].hz,0);
   layout.wires.pop();

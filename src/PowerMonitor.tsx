@@ -3,7 +3,7 @@ import {diodeProfiles,capacitorRatings,type Diode} from './componentValues';
 import {installedCells,holderSlots,isHolder,terminals,type Point} from './bench';
 import type {PowerReading} from './powerParts';
 
-type Options=Pick<Point,'loadPercent'|'capacityMah'|'uf'|'rating'|'coil'|'diode'|'lux'|'cells'|'setpoint'|'showInput'|'activeLow'>;
+type Options=Pick<Point,'loadPercent'|'chargePercent'|'capacityMah'|'uf'|'rating'|'coil'|'diode'|'lux'|'cells'|'setpoint'|'showInput'|'activeLow'>;
 const volts=(v:number)=>v.toFixed(2)+' V';
 export function PowerMonitor({reading:r,point:p,powered,change}:{
   reading:PowerReading;point:Point;powered:boolean;change:(patch:Options,remember?:boolean)=>void;
@@ -37,6 +37,7 @@ export function PowerMonitor({reading:r,point:p,powered,change}:{
     {kind==='ttMotor' && <>
       {slider('Load',(p.loadPercent??0)+'%',p.loadPercent??0,0,100,1,loadPercent=>({loadPercent}))}
       <p>{powered?Math.round(Math.abs(r.rpm??0)):0} RPM · 3–6 V</p>
+      {powered&&<p>{(r.torque??0).toFixed(3)} N·m · {(r.temperature??25).toFixed(1)} °C</p>}
       <p>{(p.wheel||p.rearWheel)?'65 mm wheel attached':'Drag a wheel onto either white shaft.'}</p>
     </>}
     {kind==='driver' && <>
@@ -46,6 +47,8 @@ export function PowerMonitor({reading:r,point:p,powered,change}:{
     {slots>0 && <>
       {slider('Cells',cells+' / '+slots,cells,0,slots,1,cells=>({cells}))}
       {slider('Capacity',(p.capacityMah??2500)+' mAh',p.capacityMah??2500,100,5000,100,capacityMah=>({capacityMah}))}
+      {slider('Initial charge',(p.chargePercent??60)+'%',p.chargePercent??60,0,100,1,chargePercent=>({chargePercent}))}
+      {powered&&<p>{(r.soc??0).toFixed(1)}% · voltage sag {(r.sag??0).toFixed(3)} V</p>}
       <p>{slots}S · 3.7 V nominal per cell{powered?' · '+(r.remainingMah??0).toFixed(2)+' mAh left':''}</p>
     </>}
     {kind==='ldr' && <>

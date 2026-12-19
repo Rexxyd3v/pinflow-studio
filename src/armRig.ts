@@ -208,6 +208,7 @@ export function makeArm(template:T.Object3D){
   for(const x of [26,76])box(fore,x,0,-14,3,4,2.6);
   for(const x of [22,64])box(upper,x,0,-32,3,4,2.6);
   const cargo=armCargo();
+  let torque:number[]=[];
   const cartons=[0xe56237,0x078a82,0x3677cc].map((color,i)=>{
     const item=group(root);
     const wrap=new T.MeshStandardMaterial({color,roughness:.72});
@@ -226,7 +227,8 @@ export function makeArm(template:T.Object3D){
   let prev:Layout|undefined;
   function update(angles:number[],layout:Layout,ms:number){
     const pose=armPose(angles);
-    const {grip,falling}=cargo.step(pose,ms);
+    const {grip,falling,loads}=cargo.step(pose,ms,layout.physics?.payload,(layout.physics?.grip??65)/100);
+    torque=loads;
     cargo.boxes.forEach(({x,y,z,yaw},i)=>{
       cartons[i].position.set(x,y,z);cartons[i].rotation.y=yaw;
     });
@@ -271,5 +273,5 @@ export function makeArm(template:T.Object3D){
     }
     return falling;
   }
-  return {root,update,reset:cargo.reset};
+  return {root,update,reset:cargo.reset,torque:()=>torque};
 }

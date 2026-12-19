@@ -64,12 +64,20 @@ test('sonar interrupt captures both ECHO edges within one preview frame',()=>{
 });
 test('DC state integrates load, depletion and heat once per step',()=>{
   const l=circuit(['battery','resistor'],[['BAT +','R1 A'],['BAT −','R1 B']]);
-  l.parts.resistor.resistance=10;l.parts.battery.capacityMah=100;
+  // Keep the normal-load case below 1/4 W. With 10 Ω this cell trips it.
+  l.parts.resistor.resistance=100;l.parts.battery.capacityMah=100;
   const step=(state:Record<string,number>)=>solveDC(l,0,0,undefined,{},new Set(),{},state,10);
   const a=step({}),b=step(a.charges);
   assert.ok(a.charges['battery:mah']<100&&b.devices[0].volts<a.devices[0].volts);
   assert.ok(b.resistors[0].temperature>a.resistors[0].temperature);
   assert.equal(step({'battery:mah':0}).devices[0].issue,'Battery depleted');
+  l.parts.resistor.resistance=10;
+  const hot=step({}),open=step(hot.charges);
+  assert.ok(hot.resistors[0].temperature>=155);
+  assert.equal(hot.charges['resistor:burned'],1);
+  assert.equal(open.resistors.length,0);
+  assert.ok(Math.abs(open.devices[0].ma)<.01);
+  assert.equal(step(open.charges).charges['resistor:burned'],1);
 });
 test('mechanical load increases supply draw and can stall a powered SG90',()=>{
   const l=circuit(['uno','servo'],[['5V','SERVO VCC'],['GND','SERVO GND'],['D9','SERVO SIG']]);

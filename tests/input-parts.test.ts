@@ -57,7 +57,9 @@ test('pushbutton preserves its paired terminals and only joins sides when held',
   assert.deepEqual(idle.digital.nets,[{pins:[3],level:false}]);
   const pressed=solveDC(layout,0,0,new Set(),{},new Set(['button']));
   assert.deepEqual(pressed.digital.nets,[{pins:[2,3],level:false}]);
-  assert.match(solveDC(layout,1<<2,1<<2,new Set(),{},new Set(['button'])).fault,/Short circuit/);
+  const loaded=solveDC(layout,1<<2,1<<2,new Set(),{},new Set(['button']));
+  assert.match(loaded.uno[0].issue,/overload/);
+  assert.ok(loaded.uno[0].contacts.find(c=>c.pin===2)!.ma>190);
 });
 
 test('sonar route needs a 5V supply, common ground and two isolated signals',()=>{

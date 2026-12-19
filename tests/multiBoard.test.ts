@@ -77,7 +77,9 @@ test('two Arduino outputs driven against each other report an electrical fault',
   wire('D3','U2 D3');wire('GND','U2 GND');
   boards[0].state.driven=boards[1].state.driven=8;
   boards[0].state.outputs=8;
-  assert.match(run().fault,/Short circuit/);
+  const loaded=run();
+  assert.ok(loaded.uno.every(board=>board.issue.includes('overload')));
+  assert.ok(loaded.uno.every(board=>board.contacts.find(c=>c.pin===3)!.ma>90));
 });
 
 test('ESP32 digital input and LCD bus stay associated with their own board',()=>{

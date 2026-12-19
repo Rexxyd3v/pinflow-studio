@@ -1,3 +1,5 @@
+import {spread} from './physicalEffects.ts';
+import {cellVoltage,initialCapacity,motorThermal} from './electronics.ts';
 import {diodeProfiles} from './componentValues.ts';
 import {installedCells,holderSlots,isHolder,kindOf,net,pin,terminals,type Layout,type PowerPart} from './bench.ts';
 
@@ -5,7 +7,7 @@ export type Charge=Readonly<Record<string,number>>;
 export type Controls=Record<string,number>;
 export type Element={key:string;a:string;b:string;kind:'resistor'|'diode'|'capacitor'|'cell'|'load';ohms:number;knee:number};
 export type PowerReading={key:string;kind:PowerPart;volts:number;ma:number;issue:string;
-  indicatorMa?:number; rpm?:number; channels?:number[]; remainingMah?:number;ohms?:number;output?:number;enabled?:boolean;power?:boolean;signal?:number;meter?:number};
+  efficiency?:number;flyback?:number;arc?:number;leak?:number;temperature?:number; torque?:number; stalled?:boolean; soc?:number; openCircuitVolts?:number; sag?:number; indicatorMa?:number; rpm?:number; channels?:number[]; remainingMah?:number;ohms?:number;output?:number;enabled?:boolean;power?:boolean;signal?:number;meter?:number};
 export const stepSeconds=.02;
 // Educational lumped parameters. Charge holds the previous accepted time step.
 export const capacitorEsr=.35;
@@ -30,7 +32,12 @@ export function stampPart(key:string,kind:PowerPart,layout:Layout,controls:Contr
   const load=(a:string,b:string,ohms:number,suffix='')=>add({key:key+suffix,a,b,kind:'load',ohms,knee:0});
   if(kind==='ttMotor'){
     // Winding and back EMF, 6 V / 1.5 A at stall, 200 rpm nominal.
-    add({key,a,b,ohms:4,knee:.0268*(charge[key+':rpm']??0),kind:'load'});
+    const hot=charge[key+':burned']===1;
+    const resistance=4*(1+.00393*((charge[key+':temperature']??25)-25));
+    // Backward Euler winding inductance; the previous current is in amperes.
+    const reactance=.0008/Math.max(dt,1e-7);
+    add({key,a,b,ohms:hot?1e9:resistance+reactance,
+      knee:hot?0:.0268*(charge[key+':rpm']??0)-reactance*(charge[key+':amps']??0),kind:'load'});
   } else if(kind==='driver'){
     const pins=terminals.driver.map(id=>pin(key,id));
     for(const i of [0,1,4,5])load(pins[i],d,12000,':in'+i);
@@ -47,32 +54,39 @@ export function stampPart(key:string,kind:PowerPart,layout:Layout,controls:Contr
   } else if(isHolder(kind)) {
     const count=holderSlots[kind];
     // Nominal series cells with 50 milliohms per cell including contacts.
-    const remaining=charge[key+':mah']??capacityOf(p);
+    const remaining=charge[key+':mah']??initialCapacity(p);
     const fraction=Math.min(1,remaining/capacityOf(p));
-    if(installedCells(kind,p)===count&&remaining>0)
-      add({key,a,b,kind:'cell',ohms:.05*count,knee:(3+.7*fraction)*count});
+    if(installedCells(kind,p)===count&&!charge[key+':burned']){
+      const resistance=count*(.05+.09*Math.max(0,1-fraction/.6)**2);
+      if(remaining>0)add({key,a,b,kind:'cell',ohms:resistance,knee:cellVoltage(fraction)*count-(charge[key+':sag']??0)});
+      else add({key:key+':recover',a,b,kind:'diode',ohms:resistance,knee:3*count});
+    }
   } else if(kind==='ldr') {
-    add({key,a,b,kind:'resistor',ohms:lightOhms(p.lux??100),knee:0});
+    add({key,a,b,kind:'resistor',ohms:lightOhms(charge[key+':lux']??layout.physics?.light??p.lux??100),knee:0});
   } else if(kind==='diode') {
     const {ohms,knee}=diodeProfiles[p.diode??'1N5822'];
     add({key,a,b,kind,ohms,knee});
+    // Reverse avalanche starts at the profile limit as an educational proxy.
+    add({key:key+':reverse',a:b,b:a,kind,ohms:Math.max(.5,ohms*5),knee:diodeProfiles[p.diode??'1N5822'].reverse});
   } else if(kind==='capacitor') {
     // Backward Euler companion model: i = C (Vnew - Vold) / dt.
-    add({key,a,b,kind,ohms:capacitorEsr+dt/((p.uf??1)*1e-6),knee:charge[key]??0});
-    load(a,b,1e8,':leakage');
+    const uf=(p.uf??1)*(layout.physics?.variation?1+.2*spread(key):1);
+    add({key,a,b,kind,ohms:capacitorEsr+dt/(uf*1e-6),knee:charge[key]??0});
+    load(a,b,Math.max(10000,1e9/uf),':leakage');
   } else if(kind==='buck') {
     connect(b,d);
-    // Reflect the previous pass's load back to the supply at an assumed 85% efficiency.
+    // Reflect load plus conversion losses to the input.
     load(a,b,1/(1/1500+(controls[key+':load']??0)));
     load(c,d,100000,':meter');
-    if(controls[key]>0) supply(c,d,controls[key]);
+    if(controls[key]>0&&!charge[key+':hot']) supply(c,d,controls[key]);
   } else {
     // The control side shares no conductor with the changeover contacts.
     const coil=p.coil??5;
     load(c,b,controls[key]?(coil===5?70:400):coil*500);
     load(a,p.activeLow?c:b,10000,':bias');
     const contact=charge[key+':contact']??controls[key];
-    connect(common,contact?no:d);
+    if(layout.physics?.bounce)load(common,contact?no:d,.06,':switch');
+    else connect(common,contact?no:d);
   }
 }
 
@@ -120,17 +134,22 @@ export function readPart(key:string,kind:PowerPart,layout:Layout,fault:string,
   } else if(isHolder(kind)) {
     const slots=holderSlots[kind];
     reading.enabled=installedCells(kind,p)===slots;
+    reading.ma=-ma-current(key+':recover');
     if(reading.enabled) {
-      reading.ma=-ma;
-      if(ma>1)reading.issue='Reverse current into battery';
+      if(v<-.05)reading.issue='Reverse polarity';
+      else if(v>4.21*slots)reading.issue='Overvoltage on battery';
+      else if(-reading.ma>capacityOf(p))reading.issue='Excess charging current';
+      else if(reading.ma<-.01)reading.issue='Charging';
     }
     else reading.issue='Open circuit · missing cells';
   } else if(kind==='ldr') reading.ohms=lightOhms(p.lux??100);
   else if(kind==='diode') {
+    reading.ma-=current(key+':reverse');
     reading.enabled=ma>.001;
     const {amps,reverse}=diodeProfiles[p.diode??'1N5822'];
     reading.issue=v < -reverse?'Reverse rating exceeded':ma>amps*1000?'Over '+amps+' A rating':'';
   } else if(kind==='capacitor') {
+    reading.leak=Math.abs(current(key+':leakage'));
     reading.issue=v<-.05?'Reversed polarity':v>(p.rating??160)?'Over '+(p.rating??160)+' V rating':'';
   } else if(kind==='buck') {
     const on=v>=4.5 && v<=40;
@@ -146,7 +165,8 @@ export function readPart(key:string,kind:PowerPart,layout:Layout,fault:string,
     reading.enabled=on;
     reading.output=output;
     reading.ma=on?delivered(c):0;
-    next[key+':load']=on?Math.round(Math.max(0,output*reading.ma/(850*v*v))*1e6)/1e6:0;
+    reading.efficiency=Math.max(.62,.91-.12*Math.exp(-Math.max(0,reading.ma)/130)-.045*(1-output/Math.max(1,v))**2-.06*(reading.ma/3000)**2);
+    next[key+':load']=on?Math.round(Math.max(0,output*reading.ma/(1000*reading.efficiency*v*v))*1e6)/1e6:0;
     if(on) reading.meter=p.showInput?v:output;
     reading.issue=v<-.1?'Reversed input':v>40?'Input over 40 V':!on?'Needs at least 4.5 V':
       limited?'Current limited · 3 A':set>limit?'Limited by input voltage':'';
@@ -177,7 +197,17 @@ export function readPart(key:string,kind:PowerPart,layout:Layout,fault:string,
 // opposing load. Static friction cannot push a stopped shaft into reverse.
 export function advanceMotor(reading:PowerReading,charge:Charge,dt:number,load:number,wheel:boolean) {
   const old=charge[reading.key+':rpm']??0;
-  const gain=dt*(wheel?750:1350);
+  const temp=charge[reading.key+':temperature']??25;
+  reading.temperature=motorThermal(temp,reading.ma/1000,4*(1+.00393*(temp-25)),dt);
+  reading.torque=.09*reading.ma/1000;
+  const burned=charge[reading.key+':burned']===1||reading.temperature>=150;
+  if(burned)reading.issue='Winding failed from overheating';
+  else if(reading.temperature>=100)reading.issue='Motor overheating';
+  reading.stalled=load>=99&&Math.abs(old)<1&&Math.abs(reading.ma)>100;
+  if(reading.stalled&&!reading.issue)reading.issue='Stalled';
+  const torqueConstant=.09;
+  const inertia=torqueConstant*60/(2*Math.PI*(wheel?750:1350));
+  const gain=dt*torqueConstant/inertia*60/(2*Math.PI);
   const free=old+gain*reading.ma/1000;
   const brake=gain*(.16+1.34*load/100);
   const rpm=Math.sign(free)*Math.max(0,Math.abs(free)-brake);

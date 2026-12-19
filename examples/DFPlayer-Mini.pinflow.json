@@ -1,0 +1,283 @@
+{
+  "formatVersion": 1,
+  "name": "One-button DFPlayer Mini",
+  "board": "uno",
+  "boardConfiguration": {
+    "fqbn": "arduino:avr:uno"
+  },
+  "workspace": {
+    "blocks": {
+      "languageVersion": 0,
+      "blocks": [
+        {
+          "type": "pf_cpp_sketch",
+          "x": 30,
+          "y": 25,
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "pf_cpp_raw",
+                "fields": {
+                  "CODE": "// DFRobot DFPlayer Mini DFR0299, Arduino Uno R3 / classic Nano\r\n// 5V -> VCC, GND -> GND, D10 <- TX, D11 -> 1k resistor -> RX.\r\n// Mini speaker between SPK1 and SPK2. Neither speaker lead connects to GND.\r\n// Insert a microSD with one MP3 into DFPlayer. Install DFRobotDFPlayerMini.\r\n#include <SoftwareSerial.h>\r\n#include <DFRobotDFPlayerMini.h>\r\n\r\nSoftwareSerial port(10, 11);\r\nDFRobotDFPlayerMini player;\r\n\r\n// Button A1 to D2 and B1 to GND.\r\nconst byte button = 2;\r\nbool ready = false, started = false, paused = false;\r\nbool previous = HIGH, stable = HIGH;\r\nunsigned long changed = 0;\r\n\r\n"
+                },
+                "next": {
+                  "block": {
+                    "type": "pf_cpp_function",
+                    "fields": {
+                      "NAME": "setup",
+                      "HEAD": "void setup() {"
+                    },
+                    "inputs": {
+                      "DO": {
+                        "block": {
+                          "type": "pf_cpp_call",
+                          "fields": {
+                            "BEFORE": "\r\n  ",
+                            "NAME": "pinMode",
+                            "SPACE": "",
+                            "ARGS": "button, INPUT_PULLUP",
+                            "AFTER": ";"
+                          },
+                          "next": {
+                            "block": {
+                              "type": "pf_cpp_call",
+                              "fields": {
+                                "BEFORE": "\r\n  ",
+                                "NAME": "Serial.begin",
+                                "SPACE": "",
+                                "ARGS": "115200",
+                                "AFTER": ";"
+                              },
+                              "next": {
+                                "block": {
+                                  "type": "pf_cpp_call",
+                                  "fields": {
+                                    "BEFORE": "\r\n  ",
+                                    "NAME": "port.begin",
+                                    "SPACE": "",
+                                    "ARGS": "9600",
+                                    "AFTER": ";"
+                                  },
+                                  "next": {
+                                    "block": {
+                                      "type": "pf_cpp_raw",
+                                      "fields": {
+                                        "CODE": "\r\n  if (!player.begin(port)) {\r\n    Serial.println(F(\"Check DFPlayer power, card and UART\"));\r\n    return;\r\n  }\r\n  player.volume(16);"
+                                      },
+                                      "next": {
+                                        "block": {
+                                          "type": "pf_cpp_raw",
+                                          "fields": {
+                                            "CODE": "\r\n  ready = true;"
+                                          },
+                                          "next": {
+                                            "block": {
+                                              "type": "pf_cpp_call",
+                                              "fields": {
+                                                "BEFORE": "\r\n  ",
+                                                "NAME": "Serial.println",
+                                                "SPACE": "",
+                                                "ARGS": "F(\"Press to play\")",
+                                                "AFTER": ";\r\n"
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "next": {
+                      "block": {
+                        "type": "pf_cpp_raw",
+                        "fields": {
+                          "CODE": "\r\n\r\n"
+                        },
+                        "next": {
+                          "block": {
+                            "type": "pf_cpp_function",
+                            "fields": {
+                              "NAME": "loop",
+                              "HEAD": "void loop() {"
+                            },
+                            "inputs": {
+                              "DO": {
+                                "block": {
+                                  "type": "pf_cpp_raw",
+                                  "fields": {
+                                    "CODE": "\r\n  if (!ready) return;"
+                                  },
+                                  "next": {
+                                    "block": {
+                                      "type": "pf_cpp_raw",
+                                      "fields": {
+                                        "CODE": "\r\n  if (player.available() && player.readType() == DFPlayerPlayFinished) {\r\n    started = paused = false;\r\n  }\r\n  bool level = digitalRead(button);"
+                                      },
+                                      "next": {
+                                        "block": {
+                                          "type": "pf_cpp_raw",
+                                          "fields": {
+                                            "CODE": "\r\n  if (level != previous) {\r\n    previous = level;\r\n    changed = millis();\r\n  }\r\n  if (stable == level || millis() - changed < 35) return;"
+                                          },
+                                          "next": {
+                                            "block": {
+                                              "type": "pf_cpp_raw",
+                                              "fields": {
+                                                "CODE": "\r\n  stable = level;"
+                                              },
+                                              "next": {
+                                                "block": {
+                                                  "type": "pf_cpp_raw",
+                                                  "fields": {
+                                                    "CODE": "\r\n  if (stable == HIGH) return;"
+                                                  },
+                                                  "next": {
+                                                    "block": {
+                                                      "type": "pf_cpp_raw",
+                                                      "fields": {
+                                                        "CODE": "\r\n  if (!started) {\r\n    player.play(1);\r\n    started = true;\r\n    Serial.println(F(\"Playing\"));\r\n  } else if (paused) {\r\n    player.start();\r\n    paused = false;\r\n    Serial.println(F(\"Resumed\"));\r\n  } else {\r\n    player.pause();\r\n    paused = true;\r\n    Serial.println(F(\"Paused\"));\r\n  }\r\n"
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            "next": {
+                              "block": {
+                                "type": "pf_cpp_raw",
+                                "fields": {
+                                  "CODE": "\r\n"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "pinConfiguration": {},
+  "requiredLibraries": [
+    "SoftwareSerial",
+    "DFRobotDFPlayerMini"
+  ],
+  "metadata": {
+    "createdAt": "2026-12-19T09:43:21.638Z",
+    "updatedAt": "2026-12-19T09:43:21.638Z"
+  },
+  "circuit": {
+    "parts": {
+      "uno": {
+        "x": -56,
+        "z": 0
+      },
+      "breadboard": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "resistor": {
+        "x": 8,
+        "z": -30,
+        "resistance": 1000
+      },
+      "led": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "dfPlayer": {
+        "x": 20,
+        "z": 4,
+        "turn": 0
+      },
+      "microSd": {
+        "x": 20,
+        "z": 9.98,
+        "turn": 3,
+        "reader": "dfPlayer",
+        "cardId": "b8f2c6d9-5065-4ac5-b7a8-0366275a8816"
+      },
+      "button": {
+        "x": 40,
+        "z": -31
+      },
+      "speaker": {
+        "x": 67,
+        "z": 10,
+        "turn": 1
+      }
+    },
+    "wires": [
+      {
+        "a": "5V",
+        "b": "DF VCC",
+        "color": "#dc3434"
+      },
+      {
+        "a": "GND 1",
+        "b": "DF GND",
+        "color": "#28292b"
+      },
+      {
+        "a": "D10",
+        "b": "DF TX",
+        "color": "#078867"
+      },
+      {
+        "a": "D11",
+        "b": "R1 A",
+        "color": "#ea9d13"
+      },
+      {
+        "a": "R1 B",
+        "b": "DF RX",
+        "color": "#ea9d13"
+      },
+      {
+        "a": "DF SPK1",
+        "b": "SPK +",
+        "color": "#de4343"
+      },
+      {
+        "a": "DF SPK2",
+        "b": "SPK −",
+        "color": "#343539"
+      },
+      {
+        "a": "D2",
+        "b": "SW A1",
+        "color": "#276bd4"
+      },
+      {
+        "a": "GND",
+        "b": "SW B1",
+        "color": "#24262d"
+      }
+    ],
+    "flat": true
+  },
+  "code": "// DFRobot DFPlayer Mini DFR0299, Arduino Uno R3 / classic Nano\r\n// 5V -> VCC, GND -> GND, D10 <- TX, D11 -> 1k resistor -> RX.\r\n// Mini speaker between SPK1 and SPK2. Neither speaker lead connects to GND.\r\n// Insert a microSD with one MP3 into DFPlayer. Install DFRobotDFPlayerMini.\r\n#include <SoftwareSerial.h>\r\n#include <DFRobotDFPlayerMini.h>\r\n\r\nSoftwareSerial port(10, 11);\r\nDFRobotDFPlayerMini player;\r\n\r\n// Button A1 to D2 and B1 to GND.\r\nconst byte button = 2;\r\nbool ready = false, started = false, paused = false;\r\nbool previous = HIGH, stable = HIGH;\r\nunsigned long changed = 0;\r\n\r\nvoid setup() {\r\n  pinMode(button, INPUT_PULLUP);\r\n  Serial.begin(115200);\r\n  port.begin(9600);\r\n  if (!player.begin(port)) {\r\n    Serial.println(F(\"Check DFPlayer power, card and UART\"));\r\n    return;\r\n  }\r\n  player.volume(16);\r\n  ready = true;\r\n  Serial.println(F(\"Press to play\"));\r\n}\r\n\r\nvoid loop() {\r\n  if (!ready) return;\r\n  if (player.available() && player.readType() == DFPlayerPlayFinished) {\r\n    started = paused = false;\r\n  }\r\n  bool level = digitalRead(button);\r\n  if (level != previous) {\r\n    previous = level;\r\n    changed = millis();\r\n  }\r\n  if (stable == level || millis() - changed < 35) return;\r\n  stable = level;\r\n  if (stable == HIGH) return;\r\n  if (!started) {\r\n    player.play(1);\r\n    started = true;\r\n    Serial.println(F(\"Playing\"));\r\n  } else if (paused) {\r\n    player.start();\r\n    paused = false;\r\n    Serial.println(F(\"Resumed\"));\r\n  } else {\r\n    player.pause();\r\n    paused = true;\r\n    Serial.println(F(\"Paused\"));\r\n  }\r\n}\r\n",
+  "view": "circuit"
+}

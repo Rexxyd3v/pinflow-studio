@@ -1,10 +1,11 @@
 import {headerBoards,headerPins,espFlipHeight,isCarrier,validSettings,type EspSettings,type HeaderKind} from './espPins.ts';
 import {capacitorRatings,diodeProfiles,type Diode,ledProfiles,resistanceBands,type LedColor} from './componentValues.ts';
 
-export type Part = HeaderKind | typeof carParts[number] | 'ttMotor' | 'wheel' | 'driver' | 'capacitor' | 'diode' | 'ldr' | 'battery' | 'batteryPair' | 'batteryTriple' | 'batteryQuad' | 'buck' | 'relay' | 'trimmer' | 'activeBuzzer' | 'passiveBuzzer' | 'button' | 'rgb' | 'sonar' | 'servo' | 'lcd' | 'halfboard' | 'fullboard' | 'breadboard' | 'uno' | 'led' | 'resistor';
-export type Point = EspSettings & { x: number; z: number; deck?:string; hidden?: boolean; ledColor?:LedColor; resistance?:number; wiper?:number; lcdAddress?:number; loadPercent?:number; wheel?:string; rearWheel?:string; capacityMah?:number; uf?:number; rating?:number; diode?:Diode; coil?:5|12; lux?:number; cells?:number; setpoint?:number; showInput?:boolean; activeLow?:boolean; turn?: number; flipped?:boolean; holes?: string[] };
+export type Part = 'dfPlayer' | 'sdModule' | 'microSd' | 'speaker' | HeaderKind | typeof carParts[number] | 'ttMotor' | 'wheel' | 'driver' | 'capacitor' | 'diode' | 'ldr' | 'battery' | 'batteryPair' | 'batteryTriple' | 'batteryQuad' | 'buck' | 'relay' | 'trimmer' | 'activeBuzzer' | 'passiveBuzzer' | 'button' | 'rgb' | 'sonar' | 'servo' | 'lcd' | 'halfboard' | 'fullboard' | 'breadboard' | 'uno' | 'led' | 'resistor';
+export type Point = EspSettings & { x: number; z: number; cardId?:string; reader?:string; deck?:string; group?:string; hidden?: boolean; ledColor?:LedColor; resistance?:number; wiper?:number; lcdAddress?:number; loadPercent?:number; wheel?:string; rearWheel?:string; capacityMah?:number; chargePercent?:number; uf?:number; rating?:number; diode?:Diode; coil?:5|12; lux?:number; cells?:number; setpoint?:number; showInput?:boolean; activeLow?:boolean; turn?: number; flipped?:boolean; holes?: string[] };
 export type Wire = { a: string; b: string; color: string; bends?: Pick<Point,"x"|"z">[]; flat?:boolean };
-export type Layout = { arm?:boolean; parts: Record<string, Point>; wires: Wire[]; flat?:boolean };
+export type Environment={losses?:boolean;variation?:boolean;bounce?:boolean;sonar?:boolean;light?:number;grip?:number;payload?:number;traction?:number};
+export type Layout = { physics?:Environment; arm?:boolean; parts: Record<string, Point>; wires: Wire[]; flat?:boolean };
 
 export function setWireHeight(layout:Layout,flat:boolean,index?:number):Layout {
   if(index!==undefined) return {...layout,wires:layout.wires.map((w,i)=>i===index?{...w,flat}:w)};
@@ -18,6 +19,7 @@ export const colors = {
   Brown:'#814528', Tan:'#c79968', White:'#ffffff', Silver:'#c6cbd3', Gray:'#78818e', Black:'#303239',
 };
 export const sizes = {
+  dfPlayer:[11,11], speaker:[19.3,30], sdModule:[28,12], microSd:[7.5,5.5],
   chassisTwo:[117,93], chassisFour:[135,95], caster:[19,16], encoderDisc:[11.6,1.6], motorBracket:[10,3], spacer:[3.25,3.25],
   ttMotor:[39,18.6], wheel:[32.6,12], driver:[15,11.5], nano:[9,24.5], nodeWifi:[12.7,25.5], espDev:[14.1,27], nodeMcu:[12.7,26],
   capacitor:[9,4.5], diode:[13,4], ldr:[8,4], battery:[11,48], batteryPair:[21,48],
@@ -99,11 +101,20 @@ export function isBuzzer(key:string) {
   return kind==='activeBuzzer'||kind==='passiveBuzzer';
 }
 export function buzzerPins(key:string) {
-  const prefix=kindOf(key)==='activeBuzzer'?'ABZ':'PBZ';
+  const prefix=kindOf(key)==='speaker'?'SPK':kindOf(key)==='activeBuzzer'?'ABZ':'PBZ';
   return ['+','−'].map(sign=>pin(key,prefix+' '+sign));
 }
 for(const part of buzzerTypes) buzzerPins(part).forEach((id,i)=>
   sockets.push({part,id,x:i?8.9:-8.9,y:7,z:0}));
+
+export const dfPins=[['VCC','RX','TX','DAC_R','DAC_L','SPK1','GND','SPK2'],
+ ['BUSY','USB-','USB+','ADKEY2','ADKEY1','IO2','GND2','IO1']];
+dfPins.forEach((row,side)=>
+  row.forEach((name,i)=>sockets.push({part:'dfPlayer',id:'DF '+name,x:side?8.89:-8.89,y:4.94,z:2.54*i-8.89,entry:'header'})));
+buzzerPins('speaker').forEach((id,i)=>
+  sockets.push({part:'speaker',id,x:i?1.27:-1.27,y:2.1,z:29.75,entry:'lead'}));
+['CS','SCK','MOSI','MISO','VCC','GND'].forEach((label,i)=>
+  sockets.push({part:'sdModule',id:'SD '+label,x:27.76,y:2.89,z:(i-2.5)*2.54,entry:'header'}));
 
 export const rgbChannels=['R','G','B'] as const;
 // The loose LED's adapter fans the four leads out to two pairs of sockets.
@@ -138,8 +149,12 @@ export function espHeight(p:Point,wired:boolean,nano=false) {
   return p.holes?1.54:p.flipped?(nano?(wired?24:19.45):espFlipHeight):wired?11:0;
 }
 export const lcdFlipHeight=20.2;
+export function dfHeight(base:Point,wired:boolean){
+  return base.holes?8.04:wired?17:6.24;
+}
 export function socketPoint(base:Point,s:Socket,wired=false) {
   const h=lift(s.part,base);
+  if(kindOf(s.part)==='dfPlayer')return {...worldPoint(base,s),y:h+dfHeight(base,wired)+s.y};
   if(isCarrier(kindOf(s.part))) {
     const x=base.flipped?-s.x:s.x;
     return {...worldPoint(base,{x,z:s.z}),y:h+espHeight(base,wired,kindOf(s.part)==='nano')+(base.flipped?(isIcsp(s)?-s.y:0):s.y)};
@@ -153,13 +168,14 @@ export function socketPoint(base:Point,s:Socket,wired=false) {
 // Female plugs slide down the post. Male plugs seat against the clamp mouth.
 export function jumperSeat(base:Point,s:Socket) {
   const kind=kindOf(s.part);
+  if(kind==='dfPlayer')return {...worldPoint(base,s),direction:{x:0,y:-1,z:0},female:true,y:lift(s.part,base)+dfHeight(base,true)};
   if(isCarrier(kind)) {
     const tip=socketPoint(base,s,true);
     const sign=base.flipped?-1:1;
     const y=lift(s.part,base)+espHeight(base,true,kind==='nano')+sign*(isIcsp(s)?13.14:6.46);
     return {direction:{x:0,y:isIcsp(s)?sign:-sign,z:0},female:true,x:tip.x,y,z:tip.z};
   }
-  const outward=kind==='ttMotor'?{x:1,z:0}:s.entry==='clamp'?{x:Math.sign(s.x),z:0}:s.entry==='lead'?{x:0,z:1}:
+  const outward=kind==='ttMotor'||kind==='sdModule'?{x:1,z:0}:s.entry==='clamp'?{x:Math.sign(s.x),z:0}:s.entry==='lead'?{x:0,z:1}:
     kind==='lcd'?{x:base.flipped?1:-1,z:0}:kind==='sonar'?{x:0,z:-1}:undefined;
   const direction=outward?{...spin(outward.x,outward.z,base.turn??0),y:0}:{x:0,y:1,z:0};
   const female=s.entry==='header'||s.entry==='lead'||kind==='lcd'||kind==='sonar';
@@ -212,7 +228,7 @@ export function pin(key:string,id:string) {
   if(kind===key) return id;
   const n=key.slice(kind.length);
   if(kind==='uno') return 'U'+n+' '+id;
-  return id.replace(/^(BB[HF]?|NANO|WIFI|ESP|MCU|SERVO|SONAR|CAP|DIO|LDR|BAT|PAIR|TRIPLE|QUAD|BUCK|DRV|TT|RELAY|POT|ABZ|PBZ|RGB|SW|LCD|LED|R1)/,prefix=>(prefix==='R1'?'R':prefix)+n);
+  return id.replace(/^(BB[HF]?|NANO|WIFI|ESP|MCU|SERVO|SONAR|CAP|DIO|LDR|BAT|PAIR|TRIPLE|QUAD|BUCK|DRV|TT|RELAY|POT|DF|SPK|SD|ABZ|PBZ|RGB|SW|LCD|LED|R1)/,prefix=>(prefix==='R1'?'R':prefix)+n);
 }
 
 const templates=new Map<string,Socket[]>();
@@ -305,6 +321,7 @@ function footprints(key:string,p:Point):Footprint[] {
   if(kindOf(key)==='rgb') return [{...p,r:2.68}];
   const rect=(w:number,h:number)=>p.turn && p.turn%2?{...p,w:h,h:w}:{...p,w,h};
   const kind=kindOf(key);
+  if(kind==='dfPlayer')return [rect(10.15,10.25)];
   if(isCarrier(kind)) {
     const {width,length}=headerBoards[kind];
     // Allow a header sleeve to sit against the bevel of the PCB edge.
@@ -330,6 +347,7 @@ function overlap(a:Footprint,b:Footprint) {
   return false;
 }
 const leadPatterns={
+  dfPlayer:dfPins.flatMap((row,side)=>row.map((_,i)=>[side*7,i])),
   nano:headerPins('nano').map(s=>[s.dx,s.dz]),
   nodeWifi:headerPins('nodeWifi').map(s=>[s.dx,s.dz]),
   espDev:headerPins('espDev').map(s=>[s.dx,s.dz]),
@@ -350,7 +368,7 @@ function mount(layout:Layout,key:string,point:Point,boardKey:string,turn:number,
   const board=layout.parts[boardKey];
   const kind=kindOf(key);
   if(!isMountable(kind)) return;
-  const esp=isCarrier(kind);
+  const esp=isCarrier(kind)||kind==='dfPlayer';
   // Always straddle the trench. Never discard jumpers to seat a wired module.
   if(esp) {
     if(layout.wires.some(w=>[w.a,w.b].some(id=>byId.get(id)?.part===key && !isIcsp(byId.get(id)!)))) return;
@@ -379,7 +397,9 @@ function mount(layout:Layout,key:string,point:Point,boardKey:string,turn:number,
       (p.holes.some(id=>pins.includes(id)) || footprints(other,p).some(otherShape=>
         shapes.some(shape=>overlap(shape,otherShape)))));
     if(overlaps) continue;
-    const parts={...layout.parts,[key]:{...componentValues(layout.parts[key]),...center,turn,...(board.deck?{deck:board.deck}:{}),holes:pins}};
+    const parts:Layout["parts"]={...layout.parts,[key]:{...componentValues(layout.parts[key]),...center,turn,...(board.deck?{deck:board.deck}:{}),holes:pins}};
+    if(kind==='dfPlayer')for(const [id,p] of Object.entries(parts))if(p.reader===key)
+      parts[id]={...p,...cardSeat(parts[key],key)};
     const trial={...layout,parts};
     if(layout.wires.some(w=>[w.a,w.b].some(id=>id.startsWith('BB') && !available(trial,byId.get(id)!)))) continue;
     return {...layout,parts,wires:layout.wires.filter(w=>[w.a,w.b].every(id=>byId.get(id)?.part!==key || isIcsp(byId.get(id)!)))};
@@ -392,6 +412,7 @@ function componentValues(part:Point|undefined) {
     ...(part?.gpio?{gpio:part.gpio}:{}),
     ...(part?.lcdAddress!==undefined?{lcdAddress:part.lcdAddress}:{}),
     ...(part?.loadPercent!==undefined?{loadPercent:part.loadPercent}:{}),
+    ...(part?.chargePercent!==undefined?{chargePercent:part.chargePercent}:{}),
     ...(part?.capacityMah!==undefined?{capacityMah:part.capacityMah}:{}),
     ...(part?.uf!==undefined?{uf:part.uf}:{}),
     ...(part?.rating!==undefined?{rating:part.rating}:{}),
@@ -402,6 +423,7 @@ function componentValues(part:Point|undefined) {
     ...(part?.setpoint!==undefined?{setpoint:part.setpoint}:{}),
     ...(part?.showInput!==undefined?{showInput:part.showInput}:{}),
     ...(part?.activeLow!==undefined?{activeLow:part.activeLow}:{}),
+    ...(part?.group?{group:part.group}:{}),
     ...(part?.wiper!==undefined?{wiper:part.wiper}:{}),
     ...(part?.ledColor!==undefined?{ledColor:part.ledColor}:{}),
     ...(part?.resistance!==undefined?{resistance:part.resistance}:{}),
@@ -417,6 +439,7 @@ export const deckTop=47;
 // share the tyre's 32.5 mm axis. The caster and wheels touch the ground.
 export function lift(key:string,p:Point) {
   const kind=kindOf(key);
+  if(p.reader)return (p.deck?deckTop:0)+(kindOf(p.reader)==='dfPlayer'?4.48:2.18);
   if(!p.deck)return kind==='ttMotor'&&(p.wheel||p.rearWheel)?21:kind==='spacer'?4.8:0;
   if(kind==='ttMotor'||kind==='motorBracket'||kind==='spacer')return 21;
   if(kind==='encoderDisc')return 20.9;
@@ -471,6 +494,11 @@ function wheelSeat(motor:Point,slot:typeof slots[number]) {
   return {...(motor.deck?{deck:motor.deck}:{}),...worldPoint(motor,{x:-22,z:rear?-24.5:24.5}),turn:((motor.turn??0)+(rear?2:0))%4};
 }
 
+function cardSeat(module:Point,id:string) {
+  const player=kindOf(id)==='dfPlayer';
+  return {...worldPoint(module,player?{x:0,z:5.98}:{x:-15.6,z:0}),turn:((module.turn??0)+(player?3:0))%4,deck:module.deck};
+}
+
 export function place(layout:Layout,key:string,point:Point,turn=layout.parts[key]?.turn??0,looseOnly=false):Layout|undefined {
   const part=kindOf(key);
   const old=layout.parts[key];
@@ -484,6 +512,7 @@ export function place(layout:Layout,key:string,point:Point,turn=layout.parts[key
     return Object.entries(next).every(([other,p])=>{
       if(other===id||skip.includes(other)||p.hidden||p.holes)return true;
       if(movingDeck&&p.deck===key)return true;
+      if(p.reader&&next[p.reader]?.holes&&byId.get(next[p.reader].holes![0])?.part===id)return true;
       if(at.deck===other)return true;
       if(at.deck&&p.deck===at.deck) {
         const bottom=lift(id,at)<deckTop;
@@ -493,6 +522,21 @@ export function place(layout:Layout,key:string,point:Point,turn=layout.parts[key
       const [ow,oh]=boundsOf(other,p.turn);
       return Math.abs(at.x-p.x)>=w+ow+1 || Math.abs(at.z-p.z)>=h+oh+1;
     });
+  }
+  // A card points contacts-first into the open end of the reader.
+  const inserted=Object.keys(next).find(k=>next[k].reader===key);
+  if(part==='microSd') {
+    for(const [reader,base] of Object.entries(next)){
+      if(!['dfPlayer','sdModule'].includes(kindOf(reader))||base.hidden)continue;
+      const local=localPoint(base,point);
+      if(kindOf(reader)==='dfPlayer'?Math.abs(local.x)>11||local.z< -9||local.z>18:
+        local.x< -30||local.x>9||Math.abs(local.z)>13)continue;
+      if(Object.entries(next).some(([id,p])=>p.reader===reader&&id!==key))return;
+      const seat=cardSeat(base,reader);
+      if(!clear(key,seat,reader,base.holes&&byId.get(base.holes[0])?.part))return;
+      next[key]={...seat,reader,cardId:old?.cardId??crypto.randomUUID(),group:old?.group};
+      return {...layout,parts:next};
+    }
   }
   if(part==='wheel'){
     for(const [id,p] of Object.entries(next))for(const slot of slots)if(p[slot]===key){
@@ -523,7 +567,13 @@ export function place(layout:Layout,key:string,point:Point,turn=layout.parts[key
       if(deckAt(layout,{x:moved.x+w*dx,z:moved.z+d*dz})!==frame)return;
     }
   }
-  if(!clear(key,moved,old?.wheel,old?.rearWheel))return;
+  if(!clear(key,moved,old?.wheel,old?.rearWheel,inserted))return;
+  if(part==='microSd')moved.cardId=old?.cardId??crypto.randomUUID();
+  if(inserted){
+    const at=cardSeat(moved,key);
+    if(!clear(inserted,at,key))return;
+    next[inserted]={...next[inserted],...at};
+  }
   next[key]=moved;
   for(const slot of slots){
     const attached=old?.[slot];
@@ -553,6 +603,8 @@ export function place(layout:Layout,key:string,point:Point,turn=layout.parts[key
       next[k]={...p,deck:moved.deck,x:point.x+offset.x,z:point.z+offset.z,turn:((p.turn??0)+delta+4)%4};
     }
   }
+  if(isBoard(part))for(const [id,p] of Object.entries(next))if(p.reader&&next[p.reader]?.holes)
+    next[id]={...p,...cardSeat(next[p.reader],p.reader)};
   return {...layout,parts:next,wires:[...layout.wires]};
 }
 
@@ -608,7 +660,7 @@ export function nudgePart(layout:Layout,key:string,arrow:string,azimuth=0):Layou
 export function rotatePart(layout:Layout,key:string,step=1) {
   const p=layout.parts[key];
   const turn=((p.turn??0)+step+4)%4;
-  if(p.holes && isCarrier(kindOf(key))) return snapMount(layout,key,p,((p.turn??0)+2)%4);
+  if(p.holes && (isCarrier(kindOf(key))||kindOf(key)==='dfPlayer')) return snapMount(layout,key,p,((p.turn??0)+2)%4);
   if(p.holes) return snapMount(layout,key,p,turn);
   return place(layout,key,p,turn);
 }
@@ -630,8 +682,12 @@ export function removePart(layout:Layout,key:string):Layout {
   }
   // A breadboard and the parts seated in it move and undo as a group.
   for(const [id,p] of Object.entries(next)) {
+    if(p.reader===key){next[id]={...next[id]};delete next[id].reader;}
     if(p.holes && byId.get(p.holes[0])?.part===key) removed.add(id);
     for(const slot of slots)if(p[slot]===key){next[id]={...p};delete next[id][slot];}
+  }
+  for(const [id,p] of Object.entries(next))if(p.reader&&removed.has(p.reader)){
+    next[id]={...p};delete next[id].reader;
   }
   for(const id of removed) {
     if(parts.includes(id as Part)) next[id]={x:0,z:0,hidden:true};
@@ -652,16 +708,40 @@ export function parseBench(value:unknown):Layout {
   const saved=value as Layout;
   try {
     if(!saved || !saved.parts || Array.isArray(saved.parts) || typeof saved.parts!=='object' || !Array.isArray(saved.wires)) return invalid();
+    if(saved.physics!==undefined){
+      const env=saved.physics;
+      if(!env||typeof env!=='object'||Array.isArray(env))return invalid();
+      for(const [name,value] of Object.entries(env)){
+        if(['losses','variation','bounce','sonar'].includes(name)){if(typeof value!=='boolean')return invalid();}
+        else if(!['light','grip','payload','traction'].includes(name)||typeof value!=='number'||!Number.isFinite(value)||value<0||
+          value>(name==='light'?100000:name==='payload'?500:100))return invalid();
+      }
+    }
     if([saved,...saved.wires].some(item=>item.flat!==undefined && typeof item.flat!=='boolean')) return invalid();
-    if(parts.some(k=>!saved.parts[k]) || Object.keys(saved.parts).some(k=>!/^(chassisTwo|chassisFour|caster|encoderDisc|motorBracket|spacer|nano|nodeWifi|espDev|nodeMcu|driver|ttMotor|wheel|capacitor|diode|ldr|battery|batteryPair|batteryTriple|batteryQuad|buck|relay|trimmer|activeBuzzer|passiveBuzzer|button|rgb|sonar|servo|lcd|uno|breadboard|halfboard|fullboard|led|resistor)([2-9]|[1-9]\d+)?$/.test(k))) return invalid();
+    if(parts.some(k=>!saved.parts[k]) || Object.keys(saved.parts).some(k=>!/^(dfPlayer|speaker|sdModule|microSd|chassisTwo|chassisFour|caster|encoderDisc|motorBracket|spacer|nano|nodeWifi|espDev|nodeMcu|driver|ttMotor|wheel|capacitor|diode|ldr|battery|batteryPair|batteryTriple|batteryQuad|buck|relay|trimmer|activeBuzzer|passiveBuzzer|button|rgb|sonar|servo|lcd|uno|breadboard|halfboard|fullboard|led|resistor)([2-9]|[1-9]\d+)?$/.test(k))) return invalid();
 
     const attached=new Set<string>();
+    const cards=new Set<string>();
     for(const key in saved.parts) {
       const p=saved.parts[key];
       const kind=kindOf(key);
+      if(kind==='microSd'){
+        if(typeof p.cardId!=='string'||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(p.cardId)||cards.has(p.cardId))return invalid();
+        cards.add(p.cardId);
+        if(p.reader!==undefined){
+          if(typeof p.reader!=='string'||!['dfPlayer','sdModule'].includes(kindOf(p.reader))||attached.has(p.reader))return invalid();
+          const base=saved.parts[p.reader];
+          if(!base||base.hidden||p.hidden)return invalid();
+          const seat=cardSeat(base,p.reader);
+          if(p.deck!==seat.deck||p.turn!==seat.turn||Math.hypot(seat.x-p.x,seat.z-p.z)>.01)return invalid();
+          attached.add(p.reader);
+        }
+      }else if(p.cardId!==undefined||p.reader!==undefined)return invalid();
+      if(p.chargePercent!==undefined&&(!isHolder(kind)||!Number.isFinite(p.chargePercent)||p.chargePercent<0||p.chargePercent>100))return invalid();
+      if(p.group!==undefined&&(typeof p.group!=='string'||!/^group[1-9][0-9]{0,7}$/.test(p.group)))return invalid();
       if(p.deck!==undefined&&(typeof p.deck!=='string'||!isChassis(p.deck)||isChassis(key)||
         !saved.parts[p.deck]||saved.parts[p.deck].hidden||p.hidden))return invalid();
-      if(isCarrier(kind)?!validSettings(kind,p):p.gpio!==undefined||p.usb!==undefined) return invalid();
+      if(isCarrier(kind)?!validSettings(kind,p):p.gpio!==undefined||(p.usb!==undefined&&(kind!=='uno'||typeof p.usb!=='boolean'))) return invalid();
       for(const slot of slots){
         const id=p[slot];
         if(id===undefined)continue;
@@ -695,8 +775,8 @@ export function parseBench(value:unknown):Layout {
       const board=byId.get(p.holes[0])?.part;
       if(!board || !isBoard(board) || p.holes.some(id=>!valid.has(id)||byId.get(id)?.part!==board)) return invalid();
       const kind=kindOf(key);
-      if(isCarrier(kind)) {
-        const row=headerPins(kind);
+      if(isCarrier(kind)||kind==='dfPlayer') {
+        const row=kind==='dfPlayer'?sockets.filter(s=>s.part===kind):headerPins(kind);
         if(p.holes.some((id,i)=>{
           const hole=byId.get(id)!;
           const a=worldPoint(saved.parts[board],hole),b=worldPoint(p,row[i]);

@@ -18,6 +18,10 @@ const ADAPTER: &str = include_str!("../../scripts/esp32-peripherals.c");
 pub const FLASH: &str = "Simulation.ino.merged.bin";
 pub const MAP: &str = "Simulation.ino.map";
 
+pub fn adapter_revision()->u64 {
+    [ADAPTER,RADIO,ESP_NOW,BLE_CLIENT].into_iter().flat_map(str::bytes)
+        .fold(0xcbf29ce484222325u64,|h,b|(h^b as u64).wrapping_mul(0x100000001b3))
+}
 pub fn flags() -> String {
     let names = ADAPTER
         .lines()

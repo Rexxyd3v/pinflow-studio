@@ -1,3 +1,12 @@
+import type {AudioLoad} from './speaker.ts';
+import {persistCard,pendingCardWrites} from './cardStorage.ts';
+import type {CardWrite} from './sdSpi.ts';
+import {PlayerAudio} from './dfAudio.ts';
+import type {PlayerEvent} from './dfSerial.ts';
+import sdHeader from './PinFlowSD.h?raw';
+import {SdBridge,radioQuery,radioReply} from './sdBridge.ts';
+const sdInclude=/^[ \t]*#[ \t]*include[ \t]*[<"]SD\.h[>"]/m;
+function simulationCode(code:string){return code.replace(sdInclude,()=>sdHeader);}
 import {RadioNetwork} from './radio.ts';
 import {SpiHub,spiBus,spiCommand,spiEvent,type SpiEvent} from './spi.ts';
 import {WireHub,wireCommand,wireEvent,type WireEvent} from './i2c.ts';
@@ -16,9 +25,9 @@ export type Simulation=ReturnType<typeof useSimulation>;
 
 type Session={
   key:string;board:BoardId;source:string;id:number;mounted:boolean;
-  worker?:Worker;cpu?:ReturnType<typeof espFirmware>;
+  players:Map<string,PlayerAudio>;audioLoad:Record<string,AudioLoad>;sd?:SdBridge;worker?:Worker;cpu?:ReturnType<typeof espFirmware>;
   state:Sample;history:Sample[];log:string;phase:string;
-  address?:number;wireInput?:string;lastInputs?:string;busy?:boolean;boot?:number;started?:number;
+  brownout?:number;address?:number;wireInput?:string;lastInputs?:string;busy?:boolean;boot?:number;started?:number;
 };
 type Packet=Sample & {text:string;bytes?:Uint8Array};
 let sequence=0;
@@ -89,7 +98,8 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
     spiHub.remove(s.key);setSpiStatus('');
     wireHub.remove(s.key);setWireStatus('');
     routes.current=routes.current.filter(r=>r.from!==s.key&&r.to!==s.key);
-    s.worker?.terminate();
+    for(const player of s.players.values())player.stop();
+    s.sd?.dispose();s.worker?.terminate();
     if(focusRef.current===s.key){
       setMonitor('');
     }
@@ -126,7 +136,7 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
       standby.set(s.key,id);
       void done.then(async()=>{
         if(standby.get(s.key)!==id||sessions.has(s.key))return;
-        await native.espBoot(id,s.key,s.board,s.source,'standby',()=>{});
+        await native.espBoot(id,s.key,s.board,simulationCode(s.source),'standby',()=>{});
         if(standby.get(s.key)!==id)await native.espStop(id);
       }).catch(()=>{if(standby.get(s.key)===id)standby.delete(s.key);});
     }
@@ -163,16 +173,17 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
   // All engines see the same electrical snapshot on a tick. Serial bytes
   // stay ordered per source. Slow QEMU exchanges never block another board.
   function measure(group:Session[]){
-    const {drives,lcd}=boardFrame(group);
+    const {drives,lcd,pwm}=boardFrame(group);
     const inputs=feedback.current;
     return solveDC(circuit.current,0,0,inputs?.failed,lcd,buttons.current,inputs?.distances,
-      inputs?.charge,undefined,undefined,undefined,drives);
+      inputs?.charge,undefined,undefined,undefined,drives,pwm);
   }
   const tick=useRef(()=>{});
   tick.current=()=>{
     const group=[...sessions.values()].filter(s=>s.worker||s.boot!==undefined);
     if(!group.length)return;
     if(group.some(s=>s.mounted&&!circuit.current.parts[s.key]))return;
+    for(const s of group)for(const [k,player] of s.players)s.audioLoad[k]=player.sample(feedback.current?.charge[(player.output??'')+':temp']);
     const result=measure(group);
     busRef.current=spiBus(result.spi);spiHub.expire();
     routes.current=result.routes;
@@ -196,12 +207,42 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
     }).find(Boolean);
     setLink(group.length<2?'':status?'UART · '+status:result.routes.length?'UART · '+result.routes.length+' active links':'UART · no link');
     for(const s of group){
+      s.sd?.check(result);
       if(s.worker){
         const view=result.ports.get(s.key)!;
-        const inputs={wiring:view.digital,bus:view.bus,targets:addresses.get(s.key)??[]};
+        for(const [k,player] of s.players)player.check(result.players.find(p=>p.key===k));
+        const players=result.players.flatMap(p=>p.routes.filter(r=>r.board===s.key));
+        const cards=[...result.storageCards].filter(([id])=>id.startsWith(s.key+':')).map(([id,card])=>[Number(id.split(':')[1]),card]);
+        const inputs={players,cards,wiring:view.digital,bus:view.bus,targets:addresses.get(s.key)??[]};
         const key=JSON.stringify(inputs);
         if(key!==s.lastInputs){s.worker.postMessage(inputs);s.lastInputs=key;}
       }else if(s.cpu&&!s.busy){
+        const power=result.esp.find(b=>b.key===s.key);
+        if(power&&!power.enabled){
+          if(s.brownout===undefined){
+            s.phase='Waiting for power or EN';
+            log(tabLabel(s.key)+' · '+s.phase+'\n');
+            s.started=undefined;
+            s.busy=true;
+            s.cpu=espFirmware(s.key);
+            s.state={ms:0,outputs:0,driven:0,esp:s.cpu.receive([]).esp};
+            air.remove(s.key);spiHub.remove(s.key);wireHub.remove(s.key);
+            s.wireInput=undefined;
+            void native.espStop(s.id).catch(()=>{}).finally(()=>{s.busy=false;});
+          }
+          s.brownout=performance.now();
+          continue;
+        }
+        if(s.brownout!==undefined){
+          if(performance.now()-s.brownout<150||power?.bootLow)continue;
+          s.brownout=undefined;
+          s.boot=undefined;
+          s.id=++sequence;
+          s.phase='Restarting after power recovery';
+          air.add(s.key,tabLabel(s.key));
+          void launch(s,sessions.size===1);
+          continue;
+        }
         const cpu=s.cpu;
         s.busy=true;
         void (async()=>{
@@ -211,7 +252,14 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
             const lines=await native.espExchange(s.id,outgoing);
             if(!alive(s))return;
             const {panic,...data}=cpu.receive(lines);
-            for(const line of lines)if(line.startsWith('radio '))air.receive(s.key,line.slice(6));
+            for(const line of lines)if(line.startsWith('radio ')){
+              const query=s.sd&&radioQuery(line);
+              if(s.sd&&query!==undefined){
+                const resultBytes=await s.sd.request(query,result);
+                if(!alive(s))return;
+                s.wireInput=(s.wireInput??'')+radioReply(resultBytes);
+              }else air.receive(s.key,line.slice(6));
+            }
             else if(line.startsWith('spi-')){
               const event=spiEvent(line);
               if(event)spiMessage(s,event);
@@ -270,7 +318,7 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
         if(!active())return;
         setPrepared(prev=>({...prev,[key]:'Preparing firmware…'}));
         try{
-          await native.espBoot(id,key,board,code,'prepare',()=>{},pending.size>1);
+          await native.espBoot(id,key,board,simulationCode(code),'prepare',()=>{},pending.size>1);
           if(!active())return;
           authorized.set(key,code);
           pending.delete(key);
@@ -291,11 +339,12 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
   async function launch(s:Session,solo:boolean){
     const {key,source,board}=s;
     const report=(line:string)=>{if(alive(s))log(line);};
+    if(s.cpu&&sdInclude.test(source))s.sd=new SdBridge(key,!!s.cpu,line=>report(line+'\n'));
     try{
       if(s.cpu){
         s.cpu.exchange(measure([...sessions.values()]),true);
         authorized.set(key,source);
-        await native.espBoot(s.id,key,board,source,'run',report,!solo);
+        await native.espBoot(s.id,key,board,simulationCode(source),'run',report,!solo);
         if(!alive(s)){await native.espStop(s.id);return;}
         s.boot=performance.now();s.phase='Booting ESP32…';
       }else{
@@ -314,18 +363,38 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
         if(!alive(s))return;
         if(!hex)throw new Error('Check Build output before running this sketch.');
         cache.set(key,{code:source,hex});
-        const inputs=measure([...sessions.values()]).ports.get(key)!;
+        const circuit=measure([...sessions.values()]);
+        const inputs=circuit.ports.get(key)!;
+        const players=circuit.players.flatMap(p=>p.routes.filter(r=>r.board===key));
         const worker=new Worker(new URL('./uno.worker.ts',import.meta.url),{type:'module'});
         s.worker=worker;
-        worker.onmessage=({data}:MessageEvent<Packet|{wire:WireEvent}|{spi:SpiEvent}>)=>{
+        worker.onmessage=({data}:MessageEvent<Packet|{save:CardWrite}|{player:PlayerEvent}|{wire:WireEvent}|{spi:SpiEvent}>)=>{
           if(!alive(s))return;
+          if('save' in data){
+            void persistCard(data.save).catch(e=>{if(alive(s))fail(s,e);else report(String(e));});
+            return;
+          }
+          if('player' in data){
+            const id=data.player.key;
+            let device=s.players.get(id);
+            if(!device){
+              device=new PlayerAudio((key,index)=>worker.postMessage({ended:{key,index}}),report);
+              s.players.set(id,device);
+            }
+            device.check(measure([...sessions.values()]).players.find(p=>p.key===id));
+            void device.receive(data.player);
+            return;
+          }
           if('spi' in data){spiMessage(s,data.spi);return;}
           if('wire' in data){wireMessage(s,data.wire);return;}
           s.started??=performance.now();s.phase='';
           accept(s,data);
         };
         worker.onerror=()=>fail(s,new Error('AVR firmware stopped.'));
-        worker.postMessage({hex,bus:inputs.bus,wiring:inputs.digital});
+        const cards=[...circuit.storageCards].filter(([id])=>id.startsWith(key+':')).map(([id,card])=>[Number(id.split(':')[1]),card]);
+        if(cards.length)await Promise.all(cards.map(([,id])=>pendingCardWrites(String(id))));
+        if(!alive(s))return;
+        worker.postMessage({hex,players,cards,bus:inputs.bus,wiring:inputs.digital});
       }
     }catch(e){fail(s,e);}
   }
@@ -341,7 +410,7 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
       }
       const cpu=isAvr(board)?undefined:espFirmware(key);
       const state:Sample={ms:0,outputs:0,driven:0,esp:cpu?.receive([]).esp};
-      const s:Session={key,board,source:sources[key],mounted:mounted(key),cpu,id:++sequence,
+      const s:Session={players:new Map(),audioLoad:{},key,board,source:sources[key],mounted:mounted(key),cpu,id:++sequence,
         history:[],state,log:'',phase:'Compiling '+tabLabel(key)+'…'};
       if(cpu){
         cancelPending(key);
@@ -358,7 +427,10 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
   const frame=boardFrame(ready);
   const probe=sessions.get(part);
   const probeState={running:!!probe?.started,qemu,samples:probe?.history??[],latest:probe?.history.at(-1)};
-  return {air,probeState,start,stop,stopBoard,resetBoard,stopAndPrepare,link,wireStatus,spiStatus,preparing,feedback,buttons,
+  const tracks:Record<string,string>={};
+  for(const s of list)for(const p of s.players.values())if(p.output&&p.track)tracks[p.output]=p.track;
+  function muteTracks(value:boolean){for(const s of sessions.values())for(const p of s.players.values())p.mute(value);}
+  return {tracks,muteTracks,air,probeState,start,stop,stopBoard,resetBoard,stopAndPrepare,link,wireStatus,spiStatus,preparing,feedback,buttons,
     phase:list.find(s=>s.phase)?.phase,unavailable,starting,running,error,clearError:()=>setError(''),
     focus,qemu,
     portFor:(key:string)=>{

@@ -42,6 +42,15 @@ export function installSpi(cpu:CPU,port:SpiPort,lowPins:()=>number[]){
     if((ddr&0x28)!==0x28){
       pending=0;cpu.addClockEvent(()=>spi.completeTransfer(255),spi.transferCycles);return;
     }
+    if(port.cards?.size){
+      const selected=[...port.cards].filter(([cs])=>low.includes(cs));
+      if(selected.length||byte===255&&low.length===0){
+        const result=selected.length===1&&!(cpu.data[SPCR]&0x2c)&&!(ddr&16)?selected[0][1](byte):255;
+        pending=0;
+        cpu.addClockEvent(()=>spi.completeTransfer(result),spi.transferCycles);
+        return;
+      }
+    }
     port.send({call:{...config(),id:pending,byte,low,hz:spi.spiFrequency}});
   };
   port.receive=command=>{

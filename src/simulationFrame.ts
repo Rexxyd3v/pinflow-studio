@@ -1,18 +1,19 @@
+import type {AudioLoad} from './speaker.ts';
 import type {EspDrive} from './espDrive.ts';
 import type {LcdFrames} from './lcd.ts';
 import {channelStride,type BoardDrive} from './boardSignals.ts';
 
 export type Sample = {baud?:number;pullups?:number;tx?:boolean;rx?:boolean;esp?:EspDrive;levels?:number[];loader?:boolean;ms:number;outputs:number;driven:number;servoPulseUs?:Record<number,number>;pwm?:Record<number,number>;tones?:Record<number,{hz:number;duty:number}>;lcd?:LcdFrames;listening?:boolean;queued?:number};
-export type FrameSource={key:string;address?:number;state:Sample};
+export type FrameSource={audioLoad?:Record<string,AudioLoad>;key:string;address?:number;state:Sample};
 
 export function boardFrame(sources:FrameSource[]){
   const drives:BoardDrive[]=[];
   const pwm:NonNullable<Sample['pwm']>={},tones:NonNullable<Sample['tones']>={},servoPulseUs:NonNullable<Sample['servoPulseUs']>={};
   const lcd:LcdFrames={};
-  for(const {key,state,address} of sources){
+  for(const {key,state,address,audioLoad} of sources){
     const {esp,outputs,driven,pullups,tx,rx}=state;
     const offset=drives.length*channelStride;
-    drives.push({key,address,esp,outputs,driven,pullups,tx,rx});
+    drives.push({key,address,...(audioLoad?{audioLoad}:{}),esp,outputs,driven,pullups,tx,rx});
     for(const [n,value] of Object.entries(state.pwm??{}))pwm[offset+Number(n)]=value;
     for(const [n,value] of Object.entries(state.tones??{}))tones[offset+Number(n)]=value;
     for(const [n,value] of Object.entries(state.servoPulseUs??{}))servoPulseUs[offset+Number(n)]=value;

@@ -1,9 +1,10 @@
+import type {AudioLoad} from './speaker.ts';
 import type {EspDrive} from './espDrive.ts';
 import {kindOf,pin} from './bench.ts';
 import {headerPins,isCarrier} from './espPins.ts';
 
 export type BoardDrive={
-  key:string; outputs:number; driven:number; pullups?:number; esp?:EspDrive;
+  audioLoad?:Record<string,AudioLoad>;key:string; outputs:number; driven:number; pullups?:number; esp?:EspDrive;
   tx?:boolean; rx?:boolean;address?:number;
 };
 export const channelStride=64;

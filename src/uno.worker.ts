@@ -1,3 +1,5 @@
+import {openCard} from './sdSpi.ts';
+import type {PlayerLink,PlayerEvent} from './dfSerial.ts';
 import type {SpiCommand,SpiPort} from './spi.ts';
 import type {AvrWire} from './avrWire.ts';
 import type {WireCommand} from './i2c.ts';
@@ -12,8 +14,17 @@ const usb:number[]=[];
 const decoder=new TextDecoder();
 const wire:AvrWire={targets:[],send:event=>self.postMessage({wire:event})};
 const spi:SpiPort={send:event=>self.postMessage({spi:event})};
-const inputs={wiring:emptyDigitalWiring,serial,wire,spi};
-self.onmessage = ({data}:MessageEvent<{spi?:SpiCommand;wire?:WireCommand;targets?:number[];hex?:string;bus?:LcdBus;wiring?:DigitalWiring;bytes?:Uint8Array;usb?:Uint8Array;command?:string}>)=>{
+const inputs={players:[] as PlayerLink[],player:(player:PlayerEvent)=>self.postMessage({player}),
+  finish:undefined as ((key:string,index:number)=>void)|undefined,wiring:emptyDigitalWiring,serial,wire,spi};
+let mounted: [number,string][]=[];
+const volumes=new Map<number,string>();
+let media: SpiPort['cards'];
+function updateCards(){
+  if(media)spi.cards=new Map([...media].filter(([cs])=>mounted.some(([n,id])=>cs===n&&volumes.get(n)===id)));
+}
+self.onmessage = async ({data}:MessageEvent<{cards?:[number,string][];players?:PlayerLink[];ended?:{key:string;index:number};spi?:SpiCommand;wire?:WireCommand;targets?:number[];hex?:string;bus?:LcdBus;wiring?:DigitalWiring;bytes?:Uint8Array;usb?:Uint8Array;command?:string}>)=>{
+  if(data.players)inputs.players=data.players;
+  if(data.ended)inputs.finish?.(data.ended.key,data.ended.index);
   if(data.spi)spi.receive?.(data.spi);
   if(data.targets)wire.targets=data.targets;
   if(data.wire)wire.receive?.(data.wire);
@@ -22,7 +33,18 @@ self.onmessage = ({data}:MessageEvent<{spi?:SpiCommand;wire?:WireCommand;targets
   if(data.command && serial.listening) serial.incoming.push(...new TextEncoder().encode(data.command));
   if(data.bus) network.update(data.bus);
   if(data.wiring) inputs.wiring=data.wiring;
+  if(data.cards){
+    mounted=data.cards;
+    updateCards();
+  }
   if(!data.hex) return;
+  if(data.cards?.length){
+    try{
+      for(const [cs,id] of data.cards)volumes.set(cs,id);
+      media=new Map(await Promise.all(data.cards.map(async ([cs,id])=>[cs,await openCard(id,save=>self.postMessage({save}))] as const)));
+      updateCards();
+    }catch{throw Error('Unable to mount the microSD image. Check local card storage.');}
+  }
   const pins={driven:0,pullups:0,tones:{},servoPulseUs:{} as Record<number,number>,pwm:{} as Record<number,number>};
   const hex=data.hex;
   let runFor = createUno(hex,pins,network,inputs);

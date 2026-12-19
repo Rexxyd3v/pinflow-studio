@@ -19,6 +19,7 @@
     "lucide-react": "^1.91.0",
     "react": "^19.2.0",
     "react-dom": "^19.2.0",
+    "read-excel-file": "^9.3.29",
     "three": "^0.181.2"
   },
   "devDependencies": {

@@ -7,14 +7,32 @@ use crate::esp_sdk::Workspace;
 struct Manifest {
     format:u32, version:String, target:String, headers:Vec<String>,
     data:String, workspace:String,
+    #[serde(default)] sketch:Option<String>,
+    #[serde(default)] adapter:Option<u64>,
     dependencies:BTreeMap<String,u64>, files:BTreeMap<String,u64>,
 }
 fn hash(path:&Path)->io::Result<u64>{
-    use std::io::Read;
+    use std::{io::Read,sync::{Mutex,OnceLock},time::SystemTime};
+    type Entry=(u64,SystemTime,u64);
+    static VERIFIED:OnceLock<Mutex<BTreeMap<PathBuf,Entry>>>=OnceLock::new();
+    let cache=VERIFIED.get_or_init(Default::default);
+    let metadata=fs::metadata(path)?;
+    let modified=metadata.modified()?;
+    if let Some((length,time,value))=cache.lock().unwrap().get(path).copied(){
+        if length==metadata.len()&&time==modified{return Ok(value)}
+    }
     let mut file=fs::File::open(path).map_err(|e|io::Error::new(e.kind(),format!("{}: {e}",path.display())))?;
     let mut hash=0xcbf29ce484222325u64;
     let mut buf=[0u8;65536];
     loop{let n=file.read(&mut buf)?;if n==0{break}for b in &buf[..n]{hash=(hash^(*b as u64)).wrapping_mul(0x100000001b3);}}
+    // Never cache a file replaced or modified while it was being read.
+    let after=fs::metadata(path)?;
+    if after.len()!=metadata.len()||after.modified()?!=modified {
+        return Err(io::Error::other("SDK input changed during verification"))
+    }
+    let mut entries=cache.lock().unwrap();
+    if entries.len()>16384{entries.clear();}
+    entries.insert(path.into(),(metadata.len(),modified,hash));
     Ok(hash)
 }
 fn walk(dir:&Path,files:&mut Vec<PathBuf>)->io::Result<()>{
@@ -60,13 +78,24 @@ pub fn export_for(source:&Path,destination:&Path,version:&str,simulation:bool)->
         || platform.file_name()!=Some(version.as_ref()))){return Err(io::Error::other("SDK platform or build flags mismatch"))}
     let mut m=Manifest{format:1,version:version.into(),target:target.into(),
         headers:serde_json::from_value(index["headers"].clone())?,data:data_text,
-        workspace:source.to_string_lossy().into_owned(),dependencies:BTreeMap::new(),files:BTreeMap::new()};
+        workspace:source.to_string_lossy().into_owned(),
+        sketch:if simulation{options["sketchLocation"].as_str().map(String::from)}else{None},
+        adapter:simulation.then(crate::esp_cache::adapter_revision),dependencies:BTreeMap::new(),files:BTreeMap::new()};
     let mut candidates=vec![];walk(&build.join("core"),&mut candidates)?;
     if simulation && build.join("libraries/Network").exists() {
         walk(&build.join("libraries/Network"),&mut candidates)?;
     } else if !simulation && build.join("libraries").exists(){walk(&build.join("libraries"),&mut candidates)?;}
     for name in ["build.options.json","includes.cache","libraries.cache","build_opt.h","file_opts","sdkconfig","partitions.csv","PinFlowSketch.ino.bootloader.bin"]{
         if build.join(name).is_file(){candidates.push(build.join(name));}
+    }
+    if simulation {
+        let sketch=PathBuf::from(m.sketch.as_ref().ok_or(io::Error::other("Missing sketch"))?);
+        if fs::read(sketch.join("PinFlowPeripherals.c"))?!=include_bytes!("../../scripts/esp32-peripherals.c"){
+            return Err(io::Error::other("QEMU adapter is outdated"));
+        }
+        for file in ["sketch/PinFlowPeripherals.c.o","sketch/PinFlowPeripherals.c.d"] {
+            if build.join(file).is_file(){candidates.push(build.join(file));}
+        }
     }
     let mut deps=vec![platform.join("platform.txt"),platform.join("boards.txt")];
     if simulation {
@@ -134,6 +163,7 @@ fn import_from(ws:&Workspace,cli:&Path,version:&str,bundle:&Path,data:&Path)->io
     let simulation=ws.sketch.ends_with("Simulation");
     let target=if simulation {crate::esp_cache::FQBN}else{"esp32:esp32:esp32"};
     if m.format!=1||m.target!=target||m.version!=version{return Ok(false)}
+    if simulation && m.adapter.is_some_and(|revision|revision!=crate::esp_cache::adapter_revision()){return Ok(false)}
     if simulation && (!crate::native_cache::default_layout(cli) || !simulation_platform(data,version)) {return Ok(false)}
     for (name,expected) in &m.dependencies{
         if !relative(name)||hash(&data.join(name)).ok()!=Some(*expected){return Ok(false)}
@@ -147,10 +177,20 @@ fn import_from(ws:&Workspace,cli:&Path,version:&str,bundle:&Path,data:&Path)->io
         let target=stage.path().join(name);
         fs::create_dir_all(target.parent().unwrap())?;
         if name.ends_with(".d"){
-            let text=remap(&remap(&remap(&fs::read_to_string(path)?,&format!("{}\\build",m.workspace),&ws.build.to_string_lossy()),&m.workspace,&ws.root.to_string_lossy()),&m.data,&data.to_string_lossy());
+            let source_text=fs::read_to_string(path)?;
+            let source_text=if simulation {
+                if let Some(sketch)=&m.sketch{remap(&source_text,sketch,&ws.sketch.to_string_lossy())}else{source_text}
+            }else{source_text};
+            let text=remap(&remap(&remap(&source_text,&format!("{}\\build",m.workspace),&ws.build.to_string_lossy()),&m.workspace,&ws.root.to_string_lossy()),&m.data,&data.to_string_lossy());
+            let text=if simulation {
+                if let Some(sketch)=&m.sketch {remap(&text,sketch,&ws.sketch.to_string_lossy())}else{text}
+            }else{text};
             fs::write(&target,text)?;
         }else if name.ends_with(".json")||name.ends_with(".cache"){
             let mut value:serde_json::Value=serde_json::from_slice(&fs::read(path)?)?;
+            if simulation {
+                if let Some(sketch)=&m.sketch{json_remap(&mut value,sketch,&ws.sketch.to_string_lossy());}
+            }
             json_remap(&mut value,&format!("{}\\build",m.workspace),&ws.build.to_string_lossy());
             json_remap(&mut value,&m.workspace,&ws.root.to_string_lossy());
             json_remap(&mut value,&m.data,&data.to_string_lossy());
@@ -313,7 +353,7 @@ mod tests {
         fs::write(data.join("lib/Header.h"),"original").unwrap();
         let bundle=temp.path().join("bundle");
         fs::create_dir_all(bundle.join("build/core")).unwrap();
-        let mut m=Manifest{format:1,version:"3".into(),target:"esp32:esp32:esp32".into(),headers:vec!["Header.h".into()],
+        let mut m=Manifest{sketch:None,adapter:None,format:1,version:"3".into(),target:"esp32:esp32:esp32".into(),headers:vec!["Header.h".into()],
             data:"C:/old-data".into(),workspace:"C:/old-workspace".into(),dependencies:BTreeMap::new(),files:BTreeMap::new()};
         m.dependencies.insert("lib/Header.h".into(),hash(&data.join("lib/Header.h")).unwrap());
         for (name,bytes) in [

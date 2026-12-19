@@ -1,6 +1,6 @@
-//! cargo run --example esp-performance -- <output> <cli> <adapted.ino>
-//! Or use --export <isolated factory root> <bundle> after a clean QEMU build.
-#![allow(dead_code)]
+// cargo run --example esp-performance -- <output> <cli> <adapted.ino>
+// Or use --export <isolated factory root> <bundle> after a clean QEMU build.
+
 #[path = "../src-tauri/src/compiler.rs"]
 mod compiler;
 #[path = "../src-tauri/src/esp_cache.rs"]
@@ -20,7 +20,7 @@ use std::{
     time::Instant,
 };
 
-fn main() {
+pub fn main() {
     let args = std::env::args_os()
         .skip(1)
         .map(PathBuf::from)
@@ -49,7 +49,7 @@ fn main() {
     let orig = fs::read_to_string(&args[2]).unwrap();
     let build = |key: &str, tag: &str, batch: bool| {
         let root = esp_cache::board_path(base, "esp32", key).unwrap();
-        let source = format!("{orig}\nconst char *boardTag=\"{tag}\";\n");
+        let source = format!("#define ROLE_TEXT \"ROLE?{tag}\"\n{}",orig.replace("\"ROLE?\"","ROLE_TEXT"));
         let mut built = false;
         let log = |s: &str| print!("{key} {s}");
         let now = Instant::now();

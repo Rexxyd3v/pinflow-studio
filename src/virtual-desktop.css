@@ -89,7 +89,7 @@
 .phone-clock{position:absolute;inset:11% 0 auto;flex-direction:column;gap:4px;font-size:14px;font-weight:500;text-shadow:0 1px 6px #1237}
 .phone-clock time{font-size:clamp(42px,18cqw,74px);font-weight:300;line-height:1.2;letter-spacing:-2px}
 .home-dock{position:absolute;inset:auto 12px 12px;justify-content:space-around;background:#ecffff1c;border:1px solid #fff3;border-radius:22px;padding:9px 0;backdrop-filter:blur(16px)}
-.web-pane .home-dock button{display:flex;flex-direction:column;width:25%;height:auto;padding:4px 0;gap:6px;font-size:clamp(10px,2.9cqw,12px);font-weight:500;white-space:nowrap}
+.web-pane .home-dock button{display:flex;flex-direction:column;width:20%;height:auto;padding:4px 0;gap:6px;font-size:clamp(10px,2.9cqw,12px);font-weight:500;white-space:nowrap}
 .home-dock .app-glyph,.home-dock .desk-chrome{width:clamp(36px,13cqw,50px)}
 .phone-nav{height:48px;justify-content:space-evenly;padding-bottom:7px}
 .web-pane .phone-nav button{width:22%;height:32px}

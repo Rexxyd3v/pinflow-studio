@@ -1,3 +1,5 @@
+import {CardFiles} from './CardFiles';
+import type {Layout} from './bench';
 import {VirtualDesktop,DesktopSettings,DesktopDevices,useDesktop} from './VirtualDesktop';
 import {wifiPage,type WifiPage} from './wifiPage';
 import {WifiView,type WifiNavigation} from './WifiView';
@@ -47,7 +49,7 @@ function VirtualSite({air,visit,location,navigation}:{
   </div>;
 }
 
-export function WebPreview({hidden,minimize,close,board,sim}:{hidden:boolean;minimize:()=>void;close:()=>void;board:string;sim:Simulation}) {
+export function WebPreview({layout,hidden,minimize,close,board,sim}:{layout:Layout;hidden:boolean;minimize:()=>void;close:()=>void;board:string;sim:Simulation}) {
   const workspace=useDesktop();
   const {tab,openApp}=workspace;
   const [phone,setPhone]=useState(false);
@@ -205,6 +207,7 @@ export function WebPreview({hidden,minimize,close,board,sim}:{hidden:boolean;min
     </div>
     <VirtualDesktop phone={phone} back={()=>navigate('back')} state={workspace} air={sim.air} theme={theme} close={closeWindow}
       subtitle={local?.page?.title|| (address?new URL(address).host:'New tab')}>
+        {tab==='Files'&&<CardFiles layout={layout}/>}
         {tab==='Settings'&&<DesktopSettings air={sim.air} open={openApp} theme={theme} setTheme={setTheme} changed={changed}/>}
         {tab==='Devices'&&<DesktopDevices air={sim.air} open={openApp} changed={changed}/>}
         {desktop&&<div hidden={tab!=='Wi-Fi'} className="radio-view"><WifiPanel air={sim.air} open={openVirtual}/></div>}

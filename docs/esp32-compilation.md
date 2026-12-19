@@ -124,3 +124,16 @@ Use scripts/benchmark-esp-boot.ts with the example executable, merged image
 and PICSimLab folder to compare process startup with standby resume. Set
 PINFLOW_QEMU_TEST to that executable for the radio and peripheral tests.
 PINFLOW_PYTHON_BRIDGE=1 selects the legacy bridge in the app.
+
+The QEMU SDK also includes the C peripheral adapter object when exported from
+a matching factory build. Adapter and radio header revisions are recorded in
+its manifest. The importer relocates source paths before workspace paths in
+dependency files and discovery caches. A mismatched adapter revision rejects
+that SDK. A changed sketch is always compiled and linked. File verification
+is reused within a process only while file size and modification time match.
+
+Build queue cancellation checks now wake periodically even if no active
+compiler exits. The esp-speed example runs the release build for measurement
+and changes a Serial string that is present in the firmware. Debug harness
+measurements include unoptimized host-side verification and should not be
+used as release performance figures.

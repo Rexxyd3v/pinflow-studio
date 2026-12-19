@@ -713,10 +713,10 @@ export function App() {
         <button className="quiet" aria-label="Dismiss" onClick={()=>error?setError(''):sim.clearError()}><X /></button></div>}
 
       <div className="web-layout" hidden={!benchOpen}>{benchOpen && <Suspense fallback={<div style={{flex:1}}>Loading circuit…</div>}>
-        <Bench openSketch={switchSketch} key={projectEpoch} layout={layout} setLayout={editCircuit} drives={scene.drives.length?scene.drives:undefined} avrKey={mainAvr?.key} pullups={mainAvr?.pullups} tx={mainAvr?.tx} rx={mainAvr?.rx} esp={mainEsp} buttons={sim.buttons} feedback={sim.feedback} tones={scene.tones} pwm={scene.pwm} servoPulseUs={scene.servoPulseUs} frames={scene.lcd} loadExample={loadExample} outputs={mainAvr?.outputs??0} driven={mainAvr?.driven??0} running={active} dc={dc}
+        <Bench tracks={sim.tracks} muteTracks={sim.muteTracks} openSketch={switchSketch} key={projectEpoch} layout={layout} setLayout={editCircuit} drives={scene.drives.length?scene.drives:undefined} avrKey={mainAvr?.key} pullups={mainAvr?.pullups} tx={mainAvr?.tx} rx={mainAvr?.rx} esp={mainEsp} buttons={sim.buttons} feedback={sim.feedback} tones={scene.tones} pwm={scene.pwm} servoPulseUs={scene.servoPulseUs} frames={scene.lcd} loadExample={loadExample} outputs={mainAvr?.outputs??0} driven={mainAvr?.driven??0} running={active} dc={dc}
           power={()=>setDC(!dc)} reportDigital={setDigital} reportIssue={setCircuitIssue} library={showLibrary&&!webOpen} inspector={showInspector&&!webOpen}/>
       </Suspense>}
-        {preview!=='closed' && <WebPreview key={projectEpoch}
+        {preview!=='closed' && <WebPreview layout={layout} key={projectEpoch}
           hidden={!benchOpen || !webOpen || librariesOpen || pairOpen}
           minimize={()=>setPreview('minimized')} sim={sim} board={tabLabel(runKey)} close={()=>setPreview('closed')}/>}
       </div>

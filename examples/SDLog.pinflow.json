@@ -1,0 +1,186 @@
+{
+  "formatVersion": 1,
+  "name": "SD read and append",
+  "board": "uno",
+  "boardConfiguration": {
+    "fqbn": "arduino:avr:uno"
+  },
+  "workspace": {
+    "blocks": {
+      "languageVersion": 0,
+      "blocks": [
+        {
+          "type": "pf_cpp_sketch",
+          "x": 30,
+          "y": 25,
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "pf_cpp_raw",
+                "fields": {
+                  "CODE": "// Uno / classic Nano, SD SPI reader. CS D10, MOSI D11, MISO D12, SCK D13.\n#include <SPI.h>\n#include <SD.h>\n\n"
+                },
+                "next": {
+                  "block": {
+                    "type": "pf_cpp_function",
+                    "fields": {
+                      "NAME": "setup",
+                      "HEAD": "void setup() {"
+                    },
+                    "inputs": {
+                      "DO": {
+                        "block": {
+                          "type": "pf_cpp_call",
+                          "fields": {
+                            "BEFORE": "\n  ",
+                            "NAME": "Serial.begin",
+                            "SPACE": "",
+                            "ARGS": "115200",
+                            "AFTER": ";"
+                          },
+                          "next": {
+                            "block": {
+                              "type": "pf_cpp_raw",
+                              "fields": {
+                                "CODE": "\n  if (!SD.begin(10)) {\n    Serial.println(\"Card unavailable\");\n    return;\n  }\n  for (byte i = 0; i < 2; ++i) {\n    File log = SD.open(\"LOG.TXT\", FILE_WRITE);\n    if (!log) {\n      Serial.println(\"Open failed\");\n      return;\n    }\n    log.println(i == 0 ? \"Start\" : \"Sample\");\n    log.close();\n  }\n  File log = SD.open(\"LOG.TXT\", FILE_READ);"
+                              },
+                              "next": {
+                                "block": {
+                                  "type": "pf_cpp_raw",
+                                  "fields": {
+                                    "CODE": "\n  while (log && log.available()) Serial.write(log.read());"
+                                  },
+                                  "next": {
+                                    "block": {
+                                      "type": "pf_cpp_call",
+                                      "fields": {
+                                        "BEFORE": "\n  ",
+                                        "NAME": "log.close",
+                                        "SPACE": "",
+                                        "ARGS": "",
+                                        "AFTER": ";\n"
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "next": {
+                      "block": {
+                        "type": "pf_cpp_raw",
+                        "fields": {
+                          "CODE": "\n\n"
+                        },
+                        "next": {
+                          "block": {
+                            "type": "pf_cpp_function",
+                            "fields": {
+                              "NAME": "loop",
+                              "HEAD": "void loop() {"
+                            },
+                            "next": {
+                              "block": {
+                                "type": "pf_cpp_raw",
+                                "fields": {
+                                  "CODE": "\n\n"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "pinConfiguration": {},
+  "requiredLibraries": [
+    "SPI",
+    "SD"
+  ],
+  "metadata": {
+    "createdAt": "2026-12-19T10:00:35.919Z",
+    "updatedAt": "2026-12-19T10:00:35.919Z"
+  },
+  "circuit": {
+    "parts": {
+      "uno": {
+        "x": 36,
+        "z": 0,
+        "turn": 2
+      },
+      "breadboard": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "resistor": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "led": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "sdModule": {
+        "x": -45,
+        "z": 0,
+        "turn": 0
+      },
+      "microSd": {
+        "x": -60.6,
+        "z": 0,
+        "turn": 0,
+        "reader": "sdModule",
+        "cardId": "81f713b8-e81c-4706-aef3-75bf439d616e"
+      }
+    },
+    "wires": [
+      {
+        "a": "5V",
+        "b": "SD VCC",
+        "color": "#dc3434"
+      },
+      {
+        "a": "GND 1",
+        "b": "SD GND",
+        "color": "#28292b"
+      },
+      {
+        "a": "D10",
+        "b": "SD CS",
+        "color": "#078867"
+      },
+      {
+        "a": "D11",
+        "b": "SD MOSI",
+        "color": "#ea9d13"
+      },
+      {
+        "a": "D12",
+        "b": "SD MISO",
+        "color": "#276bd4"
+      },
+      {
+        "a": "D13",
+        "b": "SD SCK",
+        "color": "#a240a4"
+      }
+    ],
+    "flat": true
+  },
+  "code": "// Uno / classic Nano, SD SPI reader. CS D10, MOSI D11, MISO D12, SCK D13.\n#include <SPI.h>\n#include <SD.h>\n\nvoid setup() {\n  Serial.begin(115200);\n  if (!SD.begin(10)) {\n    Serial.println(\"Card unavailable\");\n    return;\n  }\n  for (byte i = 0; i < 2; ++i) {\n    File log = SD.open(\"LOG.TXT\", FILE_WRITE);\n    if (!log) {\n      Serial.println(\"Open failed\");\n      return;\n    }\n    log.println(i == 0 ? \"Start\" : \"Sample\");\n    log.close();\n  }\n  File log = SD.open(\"LOG.TXT\", FILE_READ);\n  while (log && log.available()) Serial.write(log.read());\n  log.close();\n}\n\nvoid loop() {}\n\n",
+  "view": "circuit"
+}

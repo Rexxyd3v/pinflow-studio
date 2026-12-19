@@ -103,3 +103,16 @@ test('L9110S D1 follows each supply independently without any control signal',()
   layout.wires.splice(1,1);
   assert.equal(solveDC(layout).devices[0].indicatorMa,0);
 });
+
+test('sustained L9110S output short heats the bridge and opens its drive stage',()=>{
+  const {layout,drive}=rig('uno');
+  layout.wires=layout.wires.filter(w=>!w.b.startsWith('TT '));
+  layout.wires.push({a:'DRV A1',b:'DRV A2',color:'#ef4433'});
+  const step=(state:Record<string,number>)=>solveDC(layout,0,0,undefined,{},undefined,{},state,10,undefined,undefined,[drive]);
+  const hot=step({});
+  assert.equal(hot.charges['driver:burned'],1);
+  const after=step(hot.charges).devices.find(d=>d.key==='driver')!;
+  assert.match(after.issue,/overheating/);
+  assert.ok(after.ma<10);
+  assert.deepEqual(after.channels,[0,0]);
+});

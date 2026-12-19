@@ -7,7 +7,7 @@ export type Tones=Record<number,{hz:number;duty:number}>;
 // resistance models DC loading. AC response and loudness are approximate.
 export function buzzerStates(result:Circuit,running:boolean,tones:Tones,phase:(pin:number,high:boolean)=>Circuit) {
   return result.buzzers.map((device,index)=>{
-    const {key,active,bypassed,pins}=device;
+    const {key,speaker,active,bypassed,pins}=device;
     const changing=pins.filter(pin=>tones[pin]);
     const pin=changing[0];
     let volts=running?device.volts:0;
@@ -15,6 +15,7 @@ export function buzzerStates(result:Circuit,running:boolean,tones:Tones,phase:(p
     let issue='',hz=0,level=0;
     if(!running) issue='Off';
     else if(result.fault) issue='Supply fault';
+    else if(device.rms)issue=''; // Audio comes from the decoded media.
     else if(bypassed) issue='Both leads on the same net';
     else if(changing.length>1) issue='Multiple changing signals';
     else if(pin!==undefined) {
@@ -25,6 +26,13 @@ export function buzzerStates(result:Circuit,running:boolean,tones:Tones,phase:(p
       if(hi.fault || lo.fault) issue='Supply fault';
       else if(volts<.01) issue='No signal across leads';
       else if(active) issue='Use steady DC';
+      else if(speaker){
+        const wave=tones[pin];
+        hz=wave.hz;
+        level=Math.min(1,volts/.35)*Math.sin(Math.PI*wave.duty);
+        if(hz<20||hz>20000){level=0;issue='Outside audible range';}
+        else if(pins.length&&ma>20)issue='High load - limit drive current';
+      }
       else {
         const wave=tones[pin];
         hz=wave.hz;
@@ -41,6 +49,6 @@ export function buzzerStates(result:Circuit,running:boolean,tones:Tones,phase:(p
     else if(volts<4) issue='Low supply · Needs 4–7 V';
     else if(volts>7) issue='Overvoltage';
     else {hz=2300;level=Math.min(1,volts/5);}
-    return {key,active,volts,ma,issue,hz,level,ac:pin!==undefined,overload:pins.length>0 && ma>20.01};
+    return {rms:device.rms,watts:device.watts,impedance:device.impedance,key,speaker,active,volts,ma,issue,hz,level,ac:pin!==undefined,overload:pins.length>0 && ma>20.01};
   });
 }

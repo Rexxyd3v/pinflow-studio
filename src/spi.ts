@@ -6,7 +6,7 @@ export type SpiCall=Pins & {id:number;byte:number;low:number[];hz:number};
 export type SpiByte={id:number;byte:number};
 export type SpiEvent={target:SpiTarget|null}|{call:SpiCall}|{reply:SpiByte};
 export type SpiCommand={shift:SpiByte}|{result:SpiByte};
-export type SpiPort={send:(event:SpiEvent)=>void;receive?:(command:SpiCommand)=>void};
+export type SpiPort={cards?:Map<number,(byte:number)=>number>;send:(event:SpiEvent)=>void;receive?:(command:SpiCommand)=>void};
 type Terminal=ReturnType<typeof signals>;
 type Resistor={a:string;b:string;ohms:number};
 type Route={issue:string;to?:string;reverse?:boolean;noReturn?:boolean};

@@ -31,3 +31,7 @@ path = "../tests/native-radio-bridge.rs"
 [[example]]
 name = "esp-performance"
 path = "../tests/esp-performance.rs"
+
+[[example]]
+name = "esp-speed"
+path = "../tests/esp-speed.rs"
