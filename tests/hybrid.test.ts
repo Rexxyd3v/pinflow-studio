@@ -1,10 +1,10 @@
 import {readFileSync} from 'node:fs';
-import {parseProject,serializeProject} from '../src/projects.ts';
+import {parseProject,serializeProject} from '../src/app/projects.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {colors,emptyBench} from '../src/bench.ts';
-import {baudMatches,combined,partner} from '../src/hybrid.ts';
-import {espFirmware} from '../src/espFirmware.ts';
+import {colors,emptyBench} from '../src/circuit/bench.ts';
+import {baudMatches,combined,partner} from '../src/simulation/hybrid.ts';
+import {espFirmware} from '../src/boards/esp/espFirmware.ts';
 
 
 for(const key of ['espDev','nodeMcu'])for(const avr of ['uno','nano']){

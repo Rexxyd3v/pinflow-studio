@@ -47,22 +47,24 @@ pub fn main() {
     let base = &args[0];
     let cli = &args[1];
     let orig = fs::read_to_string(&args[2]).unwrap();
+    let single = std::env::var("PINFLOW_BENCH_BOARD").ok();
     let build = |key: &str, tag: &str, batch: bool| {
-        let root = esp_cache::board_path(base, "esp32", key).unwrap();
-        let source = format!("#define ROLE_TEXT \"ROLE?{tag}\"\n{}",orig.replace("\"ROLE?\"","ROLE_TEXT"));
+        let board = if key.starts_with("nodeMcu") {"nodemcu"} else {"esp32"};
+        let root = esp_cache::board_path(base, board, key).unwrap();
+        let source = if single.is_some() {orig.clone()} else {format!("#define ROLE_TEXT \"ROLE?{tag}\"\n{}",orig.replace("\"ROLE?\"","ROLE_TEXT"))};
         let mut built = false;
         let log = |s: &str| print!("{key} {s}");
         let now = Instant::now();
         esp_cache::prepare(
             &root,
             cli,
-            "esp32",
+            board,
             &source,
             |_, _| {
                 built = true;
                 let slot = compiler::simulation(false, batch, || {}).unwrap();
                 let options = esp_cache::build_args(&root, cli, slot.jobs, log)?;
-                let status = std::process::Command::new(cli)
+                let status = native_cache::command(cli,&root)
                     .args(options)
                     .status()
                     .unwrap();
@@ -77,6 +79,10 @@ pub fn main() {
         println!("{key} {tag} built={built} elapsed={:?}", now.elapsed());
         built
     };
+    if let Some(key) = &single {
+        build(key, "single", false);
+        return;
+    }
     build("espDev", "A", false);
     build("espDev2", "B", false);
     assert!(!build("espDev", "A", false));

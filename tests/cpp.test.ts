@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as Blockly from 'blockly';
-import '../src/blocks.ts';
-import {cppWorkspace,importedBlockTypes} from '../src/cppImport.ts';
-import {generate} from '../src/generator.ts';
-import {createProject,parseProject,restoreProject} from '../src/projects.ts';
+import '../src/editor/blocks.ts';
+import {cppWorkspace,importedBlockTypes} from '../src/editor/cppImport.ts';
+import {generate} from '../src/editor/generator.ts';
+import {createProject,parseProject,restoreProject} from '../src/app/projects.ts';
 
 const source=`#include <LiquidCrystal_I2C.h>
 LiquidCrystal_I2C lcd(0x27, 16, 2);

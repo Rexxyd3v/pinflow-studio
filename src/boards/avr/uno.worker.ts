@@ -1,0 +1,106 @@
+import {openCard} from '../../storage/sdSpi.ts';
+import type {PlayerLink,PlayerEvent} from '../../audio/dfSerial.ts';
+import type {SpiCommand,SpiPort} from '../../simulation/spi.ts';
+import type {AvrWire} from './avrWire.ts';
+import type {WireCommand} from '../../simulation/i2c.ts';
+import { createUno, runUsbSlice, type UnoSerial } from './uno.ts';
+
+import { brownoutGuard, emptyDigitalWiring, type DigitalWiring } from '../../electronics/digital.ts';
+import {LcdNetwork,type LcdBus} from '../../electronics/lcd.ts';
+
+const network=new LcdNetwork();
+const serial:UnoSerial={incoming:[],outgoing:[],listening:false};
+const usb:number[]=[];
+const decoder=new TextDecoder();
+const wire:AvrWire={targets:[],send:event=>self.postMessage({wire:event})};
+const spi:SpiPort={send:event=>self.postMessage({spi:event})};
+const inputs={players:[] as PlayerLink[],player:(player:PlayerEvent)=>self.postMessage({player}),
+  finish:undefined as ((key:string,index:number,cmd?:number)=>void)|undefined,wiring:emptyDigitalWiring,serial,wire,spi};
+// Only keep images while their physical card is present. A late IndexedDB
+// read must never replace the next card inserted at the same CS pin.
+const slots=new Map<number,{id:string;ready:Promise<void>}>();
+const media:NonNullable<SpiPort['cards']>=new Map();
+spi.cards=media;
+async function updateCards(cards:[number,string][]){
+  const selected=new Map(cards);
+  for(const [pin,slot] of slots)if(selected.get(pin)!==slot.id){
+    slots.delete(pin);media.delete(pin);
+  }
+  await Promise.all(cards.map(([pin,id])=>{
+    const current=slots.get(pin);
+    if(current?.id===id)return current.ready;
+    const slot={id,ready:Promise.resolve()};
+    slots.set(pin,slot);
+    slot.ready=openCard(id,save=>self.postMessage({save})).then(image=>{
+      if(slots.get(pin)===slot)media.set(pin,image);
+    }).catch(error=>{
+      if(slots.get(pin)!==slot)return;
+      slots.delete(pin);throw error;
+    });
+    return slot.ready;
+  }));
+}
+self.onmessage = async ({data}:MessageEvent<{cards?:[number,string][];players?:PlayerLink[];ended?:{key:string;index:number;cmd?:number};spi?:SpiCommand;wire?:WireCommand;targets?:number[];hex?:string;bus?:LcdBus;wiring?:DigitalWiring;bytes?:Uint8Array;usb?:Uint8Array;command?:string}>)=>{
+  if(data.players)inputs.players=data.players;
+  if(data.ended)inputs.finish?.(data.ended.key,data.ended.index,data.ended.cmd);
+  if(data.spi)spi.receive?.(data.spi);
+  if(data.targets)wire.targets=data.targets;
+  if(data.wire)wire.receive?.(data.wire);
+  if(data.usb && serial.listening && usb.length+data.usb.length<=4096) usb.push(...data.usb);
+  if(data.bytes && serial.listening && serial.incoming.length+data.bytes.length<=4096) serial.incoming.push(...data.bytes);
+  if(data.bus) network.update(data.bus);
+  if(data.wiring) inputs.wiring=data.wiring;
+  if(data.cards){
+    try{await updateCards(data.cards);}
+    catch(error){self.postMessage({error:'Unable to mount microSD. '+String(error)});return;}
+  }
+  // A command sent together with a hot-swap must observe the replacement.
+  if(data.command && serial.listening)serial.incoming.push(...new TextEncoder().encode(data.command));
+  if(!data.hex)return;
+  const pins={driven:0,pullups:0,tones:{},servoPulseUs:{} as Record<number,number>,pwm:{} as Record<number,number>};
+  const hex=data.hex;
+  let runFor = createUno(hex,pins,network,inputs);
+  const holdReset=brownoutGuard();
+  let reset=false;
+  let last = performance.now();
+  let previous = -1;
+  let ms = 0;
+  let lastSent = 0;
+  // Cap catch-up work after suspension, and keep CPU emulation off the editor thread.
+  setInterval(() => {
+    const now = performance.now();
+    const delta = Math.min(now - last, 32);
+    if(holdReset(inputs.wiring,delta)) {
+      if(!reset) {
+        for(const card of media.values())card.reset?.();
+        spi.receive=undefined;spi.send({target:null});
+        wire.receive=undefined;wire.send({address:0});
+        usb.length=serial.incoming.length=serial.outgoing.length=0;
+        serial.listening=false;
+        self.postMessage({outputs:0,driven:0,pullups:0,pwm:{},servoPulseUs:{},tones:{},ms:0,text:'',lcd:network.frames()});
+      }
+      reset=true;
+      last=now;
+      return;
+    }
+    if(reset) {
+      runFor=createUno(hex,pins,network,inputs);
+      reset=false;ms=lastSent=0;previous=-1;
+    }
+    ms += delta;
+    const before=serial.incoming.length+usb.length;
+    const outputs=usb.length?runUsbSlice(runFor,delta,serial,usb):runFor(delta);
+    const rx=before>serial.incoming.length+usb.length;
+    last = now;
+    const animated=Object.keys(pins.tones).length || Object.keys(pins.servoPulseUs).length || Object.keys(pins.pwm).length;
+    if (outputs !== previous || rx || ms - lastSent >= (animated?32:100)) {
+      const bytes=Uint8Array.from(serial.outgoing);
+      const text=bytes.length?decoder.decode(bytes,{stream:true}):'';
+      serial.outgoing.length=0;
+      self.postMessage({ outputs, ms,tx:!!text,rx, driven:pins.driven,pullups:pins.pullups,servoPulseUs:pins.servoPulseUs,pwm:pins.pwm,tones:pins.tones,lcd:network.frames(),
+        text,bytes,baud:serial.baud,listening:serial.listening,queued:serial.incoming.length+usb.length });
+      lastSent = ms;
+      previous = outputs;
+    }
+  }, 12);
+};

@@ -2,10 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFileSync } from 'node:fs';
 import * as Blockly from 'blockly';
-import { blockTypes, numberBlock } from '../src/blocks.ts';
-import { generate } from '../src/generator.ts';
-import type { BoardId } from '../src/boards.ts';
-import { createProject, parseProject, restoreProject } from '../src/projects.ts';
+import { blockTypes, numberBlock } from '../src/editor/blocks.ts';
+import { generate } from '../src/editor/generator.ts';
+import type { BoardId } from '../src/boards/boards.ts';
+import { createProject, parseProject, restoreProject } from '../src/app/projects.ts';
 
 const sample = readFileSync(new URL('../examples/uno-led-blink.pinflow.json', import.meta.url), 'utf8');
 type BlockState = Parameters<typeof Blockly.serialization.blocks.append>[0];

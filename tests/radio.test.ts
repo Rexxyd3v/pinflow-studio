@@ -1,10 +1,10 @@
-import {solveDC} from '../src/dc.ts';
-import {boardFrame} from '../src/simulationFrame.ts';
+import {solveDC} from '../src/electronics/dc.ts';
+import {boardFrame} from '../src/simulation/simulationFrame.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {RadioNetwork,packet,simulationSource} from '../src/radio.ts';
+import {RadioNetwork,packet,simulationSource} from '../src/preview/radio/radio.ts';
 import {readFileSync} from 'node:fs';
-import {parseProject} from '../src/projects.ts';
+import {parseProject} from '../src/app/projects.ts';
 
 function setup(){
   const air=new RadioNetwork();

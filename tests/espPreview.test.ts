@@ -1,10 +1,10 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {readFileSync} from 'node:fs';
-import {parseProject} from '../src/projects.ts';
-import {emptyBench,colors,lcdExample} from '../src/bench.ts';
-import {espSketch,withDrive} from '../src/espSketch.ts';
-import {solveDC} from '../src/dc.ts';
+import {parseProject} from '../src/app/projects.ts';
+import {emptyBench,colors,lcdExample} from '../src/circuit/bench.ts';
+import {espSketch,withDrive} from '../src/boards/esp/espSketch.ts';
+import {solveDC} from '../src/electronics/dc.ts';
 import {boardFixture} from './espBoardFixture.ts';
 
 for(const key of ['espDev','nodeMcu','nodeWifi'] as const){

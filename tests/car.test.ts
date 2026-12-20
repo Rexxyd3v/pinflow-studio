@@ -1,8 +1,8 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {carExample,driveSpeed,fitDrivetrain} from '../src/car.ts';
-import {emptyBench,place,rotatePart,removePart,parseBench,deckAt,socketPoint,byId,getSockets,kindOf} from '../src/bench.ts';
-import {solveDC} from '../src/dc.ts';
+import {carExample,driveSpeed,fitDrivetrain} from '../src/robotics/car.ts';
+import {emptyBench,place,rotatePart,removePart,parseBench,deckAt,socketPoint,byId,getSockets,kindOf} from '../src/circuit/bench.ts';
+import {solveDC} from '../src/electronics/dc.ts';
 
 for(const name of ['carTwo','carFour'] as const){
   const four=name==='carFour';

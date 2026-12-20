@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {RadioNetwork} from '../src/radio.ts';
+import {RadioNetwork} from '../src/preview/radio/radio.ts';
 const [, ,image,runtime,executable]=process.argv;
 assert.ok(image&&runtime&&executable);
 const helper=spawn(executable,[],{stdio:['pipe','pipe','inherit']});

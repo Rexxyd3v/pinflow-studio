@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {ServoPulses,servoTarget,stepServo} from '../src/servo.ts';
-import {getSockets,removePart,rotatePart,socketPoint,byId,type Layout} from '../src/bench.ts';
-import {solveDC} from '../src/dc.ts';
+import {ServoPulses,servoTarget,stepServo} from '../src/electronics/servo.ts';
+import {getSockets,removePart,rotatePart,socketPoint,byId,type Layout} from '../src/circuit/bench.ts';
+import {solveDC} from '../src/electronics/dc.ts';
 
 test('servo pulse decoding distinguishes travel, detach and ordinary PWM',()=>{
   const pulses=new ServoPulses();

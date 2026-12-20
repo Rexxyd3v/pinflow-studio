@@ -185,9 +185,10 @@ fn boot(
             })?;
             let jobs = permit.jobs;
             let _ = output.send(format!("ESP32 simulation · {jobs} compiler jobs\n"));
-            let args = esp_cache::build_args(&root, &cli, jobs, |line| {
+            let mut args = esp_cache::build_args(&root, &cli, jobs, |line| {
                 let _ = output.send(line.into());
             })?;
+            args.splice(1..1, ["--build-cache-path".into(),root.join("cli-cache").into_os_string()]);
             let status = run(
                 &cli,
                 &args.iter().map(|s| s.as_os_str()).collect::<Vec<_>>(),
@@ -203,6 +204,8 @@ fn boot(
         },
     )?;
     if action == Action::Prepare {
+        // Only a validated, successfully compiled image may be pre-booted.
+        *last_run = token;
         return Ok(());
     }
     let standby = action == Action::Standby;
@@ -240,7 +243,7 @@ fn boot(
         if native && file == esp_cache::MAP {
             continue;
         }
-        fs::copy(root.join("build").join(file), dir.path().join(file))
+        fs::copy(esp_cache::build_dir(&root).join(file), dir.path().join(file))
             .map_err(|e| e.to_string())?;
     }
     let _ = output.send("Booting ESP32 firmware…\n".into());

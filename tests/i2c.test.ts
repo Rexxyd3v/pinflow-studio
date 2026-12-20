@@ -1,10 +1,10 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {parseProject} from '../src/projects.ts';
-import {solveDC} from '../src/dc.ts';
-import {WireHub,wireCommand,wireEvent,type WireCommand} from '../src/i2c.ts';
-import type {BoardDrive} from '../src/boardSignals.ts';
+import {parseProject} from '../src/app/projects.ts';
+import {solveDC} from '../src/electronics/dc.ts';
+import {WireHub,wireCommand,wireEvent,type WireCommand} from '../src/simulation/i2c.ts';
+import type {BoardDrive} from '../src/boards/boardSignals.ts';
 
 function setup(variant='avr'){
   const l=parseProject(readFileSync('examples/i2c-'+variant+'.pinflow.json','utf8')).circuit!;

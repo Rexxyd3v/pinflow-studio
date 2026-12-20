@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { available, initial, nudgePart, rotatePart, worldPoint, byId, removePart, snapMount, nextId, place, getSockets, type Layout, net, colors } from '../src/bench.ts';
-import {solveDC} from '../src/dc.ts';
+import { available, initial, nudgePart, rotatePart, worldPoint, byId, removePart, snapMount, nextId, place, getSockets, type Layout, net, colors } from '../src/circuit/bench.ts';
+import {solveDC} from '../src/electronics/dc.ts';
 
 function ledSource(layout:Layout,key='led') {
   const led=solveDC(layout,0x3fff).readings.find(l=>l.key===key);

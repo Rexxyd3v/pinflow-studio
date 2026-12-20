@@ -1,0 +1,53 @@
+.pf-intro {
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  overflow: hidden;
+  background: var(--nav);
+  color: var(--hi);
+  user-select: none;
+  animation: pf-dismiss 240ms 1520ms ease-in both;
+}
+.pf-intro[open] { display: grid; place-items: center; }
+.pf-intro:focus-visible { outline: none; }
+.pf-intro::backdrop { background: transparent; }
+
+.pf-brand {
+  --logo-size: 1.6em;
+  display: flex;
+  align-items: center;
+  gap: .38em;
+  font: 600 clamp(22px, 5vw, 42px)/1.2 'IBM Plex Sans', 'Segoe UI', sans-serif;
+  letter-spacing: -.04em;
+  white-space: nowrap;
+  animation: pf-slide 540ms 480ms cubic-bezier(.65, 0, .2, 1) both;
+}
+.pf-brand img {
+  width: var(--logo-size);
+  height: var(--logo-size);
+  animation: pf-appear 300ms ease-out both;
+}
+.pf-brand span {
+  animation: pf-reveal 470ms 630ms cubic-bezier(.4, 0, .2, 1) both;
+}
+
+/* Center the logo alone first, then center the complete wordmark. */
+@keyframes pf-slide {
+  from { transform: translateX(calc(50% - var(--logo-size) / 2)); }
+  to { transform: translateX(0); }
+}
+@keyframes pf-appear {
+  from { opacity: 0; transform: scale(.94); }
+  to { opacity: 1; transform: scale(1); }
+}
+@keyframes pf-reveal {
+  from { opacity: 0; clip-path: inset(0 100% 0 0); }
+  to { opacity: 1; clip-path: inset(0); }
+}
+@keyframes pf-dismiss { to { opacity: 0; } }

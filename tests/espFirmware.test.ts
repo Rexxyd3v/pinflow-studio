@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {espFirmware} from '../src/espFirmware.ts';
-import {emptyBench} from '../src/bench.ts';
+import {espFirmware} from '../src/boards/esp/espFirmware.ts';
+import {emptyBench} from '../src/circuit/bench.ts';
 
 for(const key of ['espDev','nodeMcu']) test(key+' firmware GPIO and UART bridge',()=>{
   const board=emptyBench();
@@ -21,8 +21,8 @@ for(const key of ['espDev','nodeMcu']) test(key+' firmware GPIO and UART bridge'
   assert.throws(()=>cpu.circuit(board,new Set()),/power/);
 });
 
-import {hasLegacyEsp} from '../src/bench.ts';
-import {supportedBoards} from '../src/boards.ts';
+import {hasLegacyEsp} from '../src/circuit/bench.ts';
+import {supportedBoards} from '../src/boards/boards.ts';
 test('Only AVR and ESP32 targets are available and legacy detection ignores hidden parts',()=>{
   assert.deepEqual(supportedBoards,['uno','nano','esp32','nodemcu']);
   const l=emptyBench();

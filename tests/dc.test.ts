@@ -1,8 +1,8 @@
-import {formatResistance,parseResistance,resistanceBands} from '../src/componentValues.ts';
+import {formatResistance,parseResistance,resistanceBands} from '../src/electronics/componentValues.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {boardHoles, colors, getSockets, initial, net, powerExample, rotatePart, type Layout} from '../src/bench.ts';
-import {solveDC} from '../src/dc.ts';
+import {boardHoles, colors, getSockets, initial, net, powerExample, rotatePart, type Layout} from '../src/circuit/bench.ts';
+import {solveDC} from '../src/electronics/dc.ts';
 
 function circuit(...wires:string[][]):Layout {
   return {parts:{uno:{x:-40,z:0},led:{x:50,z:0},resistor:{x:10,z:0}},

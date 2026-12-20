@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {colors,emptyBench,parseBench} from '../src/bench.ts';
-import {solveDC} from '../src/dc.ts';
-import {boardFrame,type FrameSource} from '../src/simulationFrame.ts';
-import {espFirmware} from '../src/espFirmware.ts';
+import {colors,emptyBench,parseBench} from '../src/circuit/bench.ts';
+import {solveDC} from '../src/electronics/dc.ts';
+import {boardFrame,type FrameSource} from '../src/simulation/simulationFrame.ts';
+import {espFirmware} from '../src/boards/esp/espFirmware.ts';
 
 function setup(keys:string[]){
   const l=emptyBench();

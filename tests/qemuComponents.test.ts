@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {boardFixture} from './espBoardFixture.ts';
-import {espFirmware} from '../src/espFirmware.ts';
-import {withDrive} from '../src/espSketch.ts';
-import {solveDC} from '../src/dc.ts';
-import {colors,emptyBench} from '../src/bench.ts';
+import {espFirmware} from '../src/boards/esp/espFirmware.ts';
+import {withDrive} from '../src/boards/esp/espSketch.ts';
+import {solveDC} from '../src/electronics/dc.ts';
+import {colors,emptyBench} from '../src/circuit/bench.ts';
 
 for(const key of ['espDev','nodeMcu'] as const){
   test(key+' ESP32 GPIO routing keeps RGB, servo and buzzers independent',()=>{

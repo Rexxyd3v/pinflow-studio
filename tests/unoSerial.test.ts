@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import {CPU,usart0Config} from 'avr8js';
-import {createUnoUart} from '../src/uno.ts';
+import {createUnoUart} from '../src/boards/avr/uno.ts';
 
 const {UCSRA,UCSRB,UDR,rxCompleteInterrupt}=usart0Config;
 

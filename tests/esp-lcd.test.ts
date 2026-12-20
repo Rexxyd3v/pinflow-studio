@@ -2,11 +2,11 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import * as Blockly from 'blockly';
-import {lcdExample,parseBench} from '../src/bench.ts';
-import {espSketch} from '../src/espSketch.ts';
-import {solveDC} from '../src/dc.ts';
-import {generate} from '../src/generator.ts';
-import {parseProject,restoreProject} from '../src/projects.ts';
+import {lcdExample,parseBench} from '../src/circuit/bench.ts';
+import {espSketch} from '../src/boards/esp/espSketch.ts';
+import {solveDC} from '../src/electronics/dc.ts';
+import {generate} from '../src/editor/generator.ts';
+import {parseProject,restoreProject} from '../src/app/projects.ts';
 
 const code=`#include <Wire.h>
 #include <LiquidCrystal_I2C.h>

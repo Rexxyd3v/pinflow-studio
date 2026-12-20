@@ -1,9 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {parseProject} from '../src/projects.ts';
-import {RadioNetwork,packet,simulationSource} from '../src/radio.ts';
-import {wifiPage,hasPageScript} from '../src/wifiPage.ts';
+import {parseProject} from '../src/app/projects.ts';
+import {RadioNetwork,packet,simulationSource} from '../src/preview/radio/radio.ts';
+import {wifiPage,hasPageScript} from '../src/preview/radio/wifiPage.ts';
 
 function fixture(){
   const air=new RadioNetwork();

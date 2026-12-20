@@ -14,6 +14,7 @@
       {
         "label": "main",
         "title": "PinFlow Studio",
+        "maximized": true,
         "width": 1200,
         "height": 800,
         "minWidth": 740,

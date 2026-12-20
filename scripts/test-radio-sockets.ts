@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
 import {setTimeout as sleep} from 'node:timers/promises';
-import {RadioNetwork} from '../src/radio.ts';
+import {RadioNetwork} from '../src/preview/radio/radio.ts';
 const [, ,image,runtime]=process.argv;
 assert.ok(image&&runtime,'Pass the NetworkSockets test firmware and PICSimLab runtime');
 const air=new RadioNetwork(),children:ReturnType<typeof spawn>[]=[],text=new Map<string,string>();

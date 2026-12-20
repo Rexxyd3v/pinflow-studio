@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {buzzerPins,getSockets,initial,snapMount,rotatePart,removePart,type Layout} from '../src/bench.ts';
-import {solveDC} from '../src/dc.ts';
-import {buzzerStates,type Tones} from '../src/buzzer.ts';
+import {buzzerPins,getSockets,initial,snapMount,rotatePart,removePart,type Layout} from '../src/circuit/bench.ts';
+import {solveDC} from '../src/electronics/dc.ts';
+import {buzzerStates,type Tones} from '../src/electronics/buzzer.ts';
 
 const wire=(a:string,b:string)=>({a,b,color:'#202020'});
 const pos={x:0,z:0};

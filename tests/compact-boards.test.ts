@@ -1,12 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {emptyBench,byId,getSockets,available,snapMount,rotatePart,nudgePart,removePart,parseBench,lcdExample,jumperSeat,colors} from '../src/bench.ts';
-import {solveDC} from '../src/dc.ts';
-import {headerPins} from '../src/espPins.ts';
-import {espSketch,withDrive} from '../src/espSketch.ts';
-import {boards,pinError} from '../src/boards.ts';
-import {parseProject,serializeProject} from '../src/projects.ts';
+import {emptyBench,byId,getSockets,available,snapMount,rotatePart,nudgePart,removePart,parseBench,lcdExample,jumperSeat,colors} from '../src/circuit/bench.ts';
+import {solveDC} from '../src/electronics/dc.ts';
+import {headerPins} from '../src/boards/esp/espPins.ts';
+import {espSketch,withDrive} from '../src/boards/esp/espSketch.ts';
+import {boards,pinError} from '../src/boards/boards.ts';
+import {parseProject,serializeProject} from '../src/app/projects.ts';
 
 const pos={x:0,z:0};
 const wire=(a:string,b:string)=>({a,b,color:colors.Red});

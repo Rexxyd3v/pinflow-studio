@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {RadioNetwork,packet,simulationSource} from '../src/radio.ts';
+import {RadioNetwork,packet,simulationSource} from '../src/preview/radio/radio.ts';
 function setup(){
   const air=new RadioNetwork();for(const key of ['a','b','c'])air.add(key,key);
   const emit=(key:string,s:string)=>air.receive(key,packet(s));

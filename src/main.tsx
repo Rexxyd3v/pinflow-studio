@@ -1,5 +1,8 @@
 import { createRoot } from 'react-dom/client';
 import { App } from './App.tsx';
-import './style.css';
+import './styles/style.css';
+import './styles/studio.css';
+import { Startup } from './app/Startup.tsx';
 
-createRoot(document.getElementById('root')!).render(<App />);
+document.documentElement.dataset.theme = localStorage.getItem('pinflow.theme') === 'dark' ? 'dark' : 'light';
+createRoot(document.getElementById('root')!).render(<><App /><Startup /></>);

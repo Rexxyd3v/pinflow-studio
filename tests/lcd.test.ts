@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {lcdExample,rotatePart,socketPoint,byId} from '../src/bench.ts';
-import {solveDC} from '../src/dc.ts';
-import {Lcd1602,LcdNetwork} from '../src/lcd.ts';
+import {lcdExample,rotatePart,socketPoint,byId} from '../src/circuit/bench.ts';
+import {solveDC} from '../src/electronics/dc.ts';
+import {Lcd1602,LcdNetwork} from '../src/electronics/lcd.ts';
 
 test('LCD needs supply and a correctly wired Uno I2C bus',()=>{
   const l=lcdExample();

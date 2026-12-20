@@ -15,6 +15,10 @@ const BLE_CLIENT: &str = include_str!("../../scripts/PinFlowBLEClient.h");
 const SHIMS:&[&str]=&["WiFi","WiFiUdp","WiFiClient","WiFiClientSecure","WiFiServer","WiFiMulti","WebServer","HTTPClient","BluetoothSerial",
     "BLEDevice","BLEServer","BLECharacteristic","BLEUtils","BLE2902","BLEClient","BLEScan","BLEAdvertisedDevice","BLERemoteService","BLERemoteCharacteristic","BLEUUID","BLEAddress"];
 const ADAPTER: &str = include_str!("../../scripts/esp32-peripherals.c");
+const UART: &str = include_str!("../../scripts/esp32-uart.c");
+// Use the platform event declarations without pulling in its unused native
+// TCP stack. Other layouts fall back to Arduino library discovery.
+const EVENT_HEADER: &str = "#if __has_include(<../../libraries/Network/src/NetworkEvents.h>)\n#include <../../libraries/Network/src/NetworkEvents.h>\n#else\n#include <NetworkEvents.h>\n#endif";
 pub const FLASH: &str = "Simulation.ino.merged.bin";
 pub const MAP: &str = "Simulation.ino.map";
 
@@ -32,6 +36,10 @@ pub fn flags() -> String {
         "compiler.c.elf.extra_flags=-Wl,--wrap={}",
         names.join(",--wrap=")
     )
+}
+// Link-only hooks. The packaged core and peripheral object remain unchanged.
+pub fn runtime_flags() -> String {
+    flags()+",--wrap=uartBegin,--wrap=uartEnd"
 }
 
 pub(crate) fn replace_if_changed(path: &Path, bytes: &[u8]) -> io::Result<()> {
@@ -149,7 +157,7 @@ pub fn cached_mailbox(root:&Path,token:&str)->Result<u64,String>{
             }
         }
     }
-    let address=mailbox(&root.join("build").join(MAP))?;
+    let address=mailbox(&build_dir(root).join(MAP))?;
     if !token.is_empty(){let _=fs::write(file,format!("{token} {address}"));}
     Ok(address)
 }
@@ -170,13 +178,21 @@ pub fn board_path(base:&Path,board:&str,key:&str)->Result<PathBuf,String>{
     Ok(base.join("boards").join(key))
 }
 
+pub fn build_dir(root:&Path)->PathBuf{
+    crate::native_cache::sketch_path(root,&root.join("Simulation")).unwrap_or_else(||root.join("build"))
+}
+
 pub fn build_args(root:&Path,cli:&Path,jobs:usize,log:impl Fn(&str))->Result<Vec<std::ffi::OsString>,String>{
     let ws=crate::esp_sdk::Workspace::simulation(root).map_err(|e|e.to_string())?;
     let mut args=vec!["compile".into(),"--jobs".into(),jobs.to_string().into(),"--fqbn".into(),FQBN.into(),
-        "--build-property".into(),flags().into(),"--build-path".into(),ws.build.clone().into_os_string()];
+        "--build-property".into(),runtime_flags().into()];
+    // A custom --build-path disables Arduino CLI's reusable core archive.
+    // Keep DIO artifacts private to the board and separate from real uploads.
+    if !ws.native_cache(){args.extend(["--build-path".into(),ws.build.clone().into_os_string()]);}
     // Only accept the exact simulation target. A missing bundle is a normal CLI build.
     if crate::native_cache::default_layout(cli) {
-        if crate::sdk_bundle::import(&ws,cli,"3.3.12").unwrap_or(false) {
+        if crate::sdk_bundle::import(&ws,cli,"3.3.12").unwrap_or_else(|e|{log(&format!("SDK unavailable: {e}. Using installed core.\n"));false}) {
+            if ws.native_cache(){crate::native_cache::seed(root,&ws.build,FQBN).map_err(|e|e.to_string())?;}
             log("Loaded verified ESP32 QEMU SDK\n");
         }
         if let Ok(Some(properties))=crate::sdk_bundle::prepare_files(&ws,"3.3.12"){
@@ -189,7 +205,8 @@ pub fn build_args(root:&Path,cli:&Path,jobs:usize,log:impl Fn(&str))->Result<Vec
 
 fn fingerprint(build: &Path, cli: &Path, board: &str, source: &str) -> io::Result<String> {
     let mut h = DefaultHasher::new();
-    ("v6", FQBN, ADAPTER, RADIO, ESP_NOW, BLE_CLIENT, SHIMS, board, source, dependencies(build, cli)?).hash(&mut h);
+    ("v7", FQBN, ADAPTER, RADIO, ESP_NOW, BLE_CLIENT, SHIMS, board, source, dependencies(build, cli)?).hash(&mut h);
+    (UART, EVENT_HEADER, runtime_flags()).hash(&mut h);
     for name in [FLASH, MAP] {
         let file = build.join(name);
         if fs::metadata(&file)?.len() == 0 {
@@ -209,7 +226,7 @@ pub fn prepare(
     log: impl Fn(&str),
 ) -> Result<String, String> {
     let started = Instant::now();
-    let build = root.join("build");
+    let build = build_dir(root);
     let sketch = root.join("Simulation");
     let marker = root.join("complete");
     let io_err = |e: io::Error| format!("ESP32 simulation cache: {e}");
@@ -227,13 +244,14 @@ pub fn prepare(
     // A failed or interrupted compile must never make a partial image bootable.
     fs::write(&marker, b"").map_err(io_err)?;
     replace_if_changed(&sketch.join("Simulation.ino"), source.as_bytes()).map_err(io_err)?;
-    replace_if_changed(&sketch.join("PinFlowRadio.h"), RADIO.as_bytes()).map_err(io_err)?;
+    let radio=RADIO.replace("#include <NetworkEvents.h>", EVENT_HEADER);
+    replace_if_changed(&sketch.join("PinFlowRadio.h"), radio.as_bytes()).map_err(io_err)?;
     replace_if_changed(&sketch.join("PinFlowESPNow.h"), ESP_NOW.as_bytes()).map_err(io_err)?;
     replace_if_changed(&sketch.join("PinFlowBLEClient.h"), BLE_CLIENT.as_bytes()).map_err(io_err)?;
     // The sketch include directory is also passed to library compilation. These
     // adapters let libraries use Client/UDP without loading the real Wi-Fi driver.
     for name in SHIMS {replace_if_changed(&sketch.join(format!("{name}.h")),b"#pragma once\n#include \"PinFlowRadio.h\"\n").map_err(io_err)?;}
-    replace_if_changed(&sketch.join("PinFlowPeripherals.c"), ADAPTER.as_bytes()).map_err(io_err)?;
+    replace_if_changed(&sketch.join("PinFlowPeripherals.c"), format!("{ADAPTER}\n{UART}").as_bytes()).map_err(io_err)?;
     log("Compiling ESP32 simulation firmware…\n");
     compile(&sketch, &build)?;
     if !build.join(FLASH).is_file() || !build.join(MAP).is_file() {
@@ -318,7 +336,7 @@ mod tests {
         run("nodemcu", "b", true, false);
         fs::write(header, "changed header").unwrap();
         run("nodemcu", "b", true, false);
-        fs::remove_file(root.join("build").join(MAP)).unwrap();
+        fs::remove_file(build_dir(root).join(MAP)).unwrap();
         run("nodemcu", "b", true, false);
         run("nodemcu", "bad", true, true);
         run("nodemcu", "b", true, false);

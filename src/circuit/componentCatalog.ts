@@ -1,0 +1,83 @@
+import type { Part } from './bench.ts';
+export type Item=Part|'wire';
+export const categories=[
+  {name:'Microcontrollers', icon:'Cpu', items:['uno','nano','espDev','nodeMcu']},
+  {name:'Breadboards & wires', icon:'Cable', items:['breadboard','halfboard','fullboard','wire']},
+  {name:'Basic components', icon:'Component', items:['resistor','capacitor','diode','led','rgb']},
+  {name:'Inputs & sensors', icon:'Radio', items:['button','sonar','ldr','trimmer']},
+  {name:'Motors & drivers', icon:'Gauge', items:['servo','ttMotor','driver']},
+  {name:'Power & relays', icon:'Zap', items:['battery','batteryPair','batteryTriple','batteryQuad','buck','relay']},
+  {name:'Audio & displays', icon:'Volume2', items:['activeBuzzer','passiveBuzzer','lcd','speaker','dfPlayer']},
+  {name:'Storage', icon:'HardDrive', items:['microSd','sdModule']},
+  {name:'Chassis & wheels', icon:'CarFront', items:['chassisTwo','chassisFour','wheel','caster','encoderDisc','motorBracket','spacer']},
+] as const;
+export const names={
+  nodeWifi:'Legacy ESP8266',
+  uno:'Arduino Uno R3',
+  nano:'Arduino Nano',
+  espDev:'ESP32 DevKit V1',
+  nodeMcu:'NodeMCU ESP-32S',
+  breadboard:'Mini · 170',
+  halfboard:'Half · 400',
+  fullboard:'Full · 830',
+  wire:'Jumper wire',
+  resistor:'Resistor',
+  capacitor:'Capacitor',
+  diode:'Diode',
+  led:'LED',
+  rgb:'RGB LED',
+  button:'Pushbutton',
+  sonar:'HC-SR04',
+  ldr:'Photoresistor',
+  trimmer:'Trimmer',
+  servo:'SG90 servo',
+  ttMotor:'TT gearmotor',
+  driver:'L9110S driver',
+  battery:'1-cell holder',
+  batteryPair:'2-cell holder',
+  batteryTriple:'3-cell holder',
+  batteryQuad:'4-cell holder',
+  buck:'LM2596 buck',
+  relay:'Relay module',
+  activeBuzzer:'Active buzzer',
+  passiveBuzzer:'Passive buzzer',
+  lcd:'16×2 LCD',
+  speaker:'Speaker',
+  dfPlayer:'DFPlayer Mini',
+  microSd:'microSD card',
+  sdModule:'microSD reader',
+  chassisTwo:'2WD chassis',
+  chassisFour:'4WD chassis',
+  wheel:'TT wheel',
+  caster:'Caster',
+  encoderDisc:'Encoder disc',
+  motorBracket:'Motor bracket',
+  spacer:'Spacer',
+} satisfies Record<Item,string>;
+export const partName=(item:Item)=>names[item];
+export const categoryOf=(item:Item)=>categories.find(c=>(c.items as readonly Item[]).includes(item))!;
+export const allParts=categories.flatMap<Item>(c=>[...c.items]);
+export const thumbnail=(item:Item)=>item==='wire'?new URL('../../PinFlow-3D/jumper-wires.png',import.meta.url).href:'/parts/'+item+'.png';
+
+const aliases:Partial<Record<Item,string>>={uno:'atmega328p',sonar:'ultrasonic',ldr:'ldr gl5528',wheel:'65 mm',spacer:'brass standoff',speaker:'mini speaker',lcd:'16x2 i²c',relay:'5v 12v',trimmer:'potentiometer',sdModule:'microsd module'};
+const keywords:Partial<Record<Item,string>>={
+    nano:'arduino nano atmega328p classic mini usb',
+    espDev:'esp-32 doit esp32 devkit v1 30 pin',nodeMcu:'node mcu esp32 wroom esp32s 38 pin',
+    diode:'schottky rectifier 1n5820 1n5821 1n5817 1n5818 1n5819 1n4001 1n4004 1n4007 silicon',capacitor:'electrolytic 160v polarized 1uf',ldr:'photoresistor light sensor',
+    dfPlayer:'amplifier mp3 decoder sd card audio DFR0299',speaker:'audio sound 8 ohm',microSd:'sd card 4 gb files storage mp3',sdModule:'sd card reader spi adapter',
+    chassisTwo:'robot car clear acrylic 2 wheel',chassisFour:'robot car clear acrylic 4 wheel',caster:'ball wheel roller robot car',encoderDisc:'black wheel speed robot car',spacer:'rod hex pillar robot car',motorBracket:'motor mount holder robot car',
+    ttMotor:'dc gearbox gearmotor robot',driver:'h bridge dual dc motor',wheel:'tt tyre tire',buck:'step down voltage regulator dc dc converter',relay:'songle switch srd spdt hong wei jqc3f 12v'
+  };
+
+export function matches(item:Item,query:string){
+  const fields=[partName(item),categoryOf(item).name,item,aliases[item],keywords[item]];
+  if(item.startsWith('battery'))fields.push('18650 slot battery holder li-ion');
+  if(item==='trimmer')fields.push('trimmer 10 kΩ trimpot pot 10k 10 k ohm 103 variable resistor');
+  if(item==='servo')fields.push('motor micro 9g 180 deg');
+  if(item==='lcd')fields.push('i2c 1602 16x2 display');
+  if(item.includes('board'))fields.push('breadboard');
+  if(item==='halfboard'||item==='fullboard')fields.push('power rails');
+  if(item==='fullboard')fields.push('long');
+  const haystack=fields.join(' ').toLowerCase();
+  return query.trim().toLowerCase().split(/\s+/).every(word=>haystack.includes(word));
+}

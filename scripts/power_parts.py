@@ -1,5 +1,5 @@
 """PinFlow passives and power modules. Python 3.11 + bpy 4.3. Dimensions in mm.
-Z is up, Y points towards the rear. Pin positions correspond to src/bench.ts.
+Z is up, Y points towards the rear. Pin positions correspond to src/circuit/bench.ts.
 """
 import sys
 from math import sin,cos,pi,atan2,hypot

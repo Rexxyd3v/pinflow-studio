@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {browserAddress} from '../src/webProject.ts';
+import {browserAddress} from '../src/preview/webProject.ts';
 
 test('Browser opens public, loopback and LAN addresses',()=>{
   assert.equal(browserAddress(' example.org/app?q=1#led '),'https://example.org/app?q=1#led');

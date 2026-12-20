@@ -174,12 +174,23 @@
       "servo4": {
         "x": 9.329999999999998,
         "z": 52
+      },
+      "batteryPair": {
+        "x": 165,
+        "z": 34,
+        "turn": 0
+      },
+      "buck": {
+        "x": 119,
+        "z": 113,
+        "turn": 0,
+        "setpoint": 5
       }
     },
     "wires": [
       {
-        "a": "5V",
-        "b": "BBH T+1",
+        "a": "BUCK OUT+",
+        "b": "BBH T+25",
         "color": "#e43738"
       },
       {
@@ -245,6 +256,21 @@
       {
         "a": "BBH T-3",
         "b": "SERVO4 GND",
+        "color": "#303239"
+      },
+      {
+        "a": "BUCK OUT−",
+        "b": "BBH T-25",
+        "color": "#303239"
+      },
+      {
+        "a": "PAIR +",
+        "b": "BUCK IN+",
+        "color": "#e43738"
+      },
+      {
+        "a": "PAIR −",
+        "b": "BUCK IN−",
         "color": "#303239"
       }
     ],

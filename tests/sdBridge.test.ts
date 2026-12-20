@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {emptyBench,place,getSockets} from '../src/bench.ts';
-import {signals} from '../src/boardSignals.ts';
-import {solveDC} from '../src/dc.ts';
-import {radioQuery,radioReply} from '../src/sdBridge.ts';
-import {espFirmware} from '../src/espFirmware.ts';
+import {emptyBench,place,getSockets} from '../src/circuit/bench.ts';
+import {signals} from '../src/boards/boardSignals.ts';
+import {solveDC} from '../src/electronics/dc.ts';
+import {radioQuery,radioReply} from '../src/storage/sdBridge.ts';
+import {espFirmware} from '../src/boards/esp/espFirmware.ts';
 
 for(const key of ['uno','nano','espDev','nodeMcu']){
   test(key+' SD card requires correct SPI, power and selected CS',()=>{

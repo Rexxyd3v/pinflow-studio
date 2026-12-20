@@ -1,9 +1,9 @@
-import {speakerLoad} from '../src/speaker.ts';
+import {speakerLoad} from '../src/electronics/speaker.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {emptyBench,jumperSeat,parseBench,place,rotatePart,snapMount,sockets,worldPoint} from '../src/bench.ts';
-import {solveDC} from '../src/dc.ts';
+import {emptyBench,jumperSeat,parseBench,place,rotatePart,snapMount,sockets,worldPoint} from '../src/circuit/bench.ts';
+import {solveDC} from '../src/electronics/dc.ts';
 
 test('DFPlayer Mini has two downward rows, VCC at upper left with the slot facing forward',()=>{
   const pins=sockets.filter(s=>s.part==='dfPlayer');

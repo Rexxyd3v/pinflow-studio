@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { ledProfiles } from '../src/componentValues.ts';
-import { solveDC } from '../src/dc.ts';
-import { rgbLight } from '../src/rgbLight.ts';
+import { ledProfiles } from '../src/electronics/componentValues.ts';
+import { solveDC } from '../src/electronics/dc.ts';
+import { rgbLight } from '../src/circuit/scene/rgbLight.ts';
 
 // Use a real solution for three 220 ohm branches to include the differences
 // between red, green and blue forward voltages.

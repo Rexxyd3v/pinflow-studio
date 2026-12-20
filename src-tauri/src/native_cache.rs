@@ -48,6 +48,16 @@ pub fn command(cli:&Path,root:&Path)->Command{
     #[cfg(windows)]{use std::os::windows::process::CommandExt;cmd.creation_flags(0x08000000);}
     cmd
 }
+// Arduino CLI identifies each sketch directory in its private cache by path.
+pub fn sketch_path(root:&Path,sketch:&Path)->Option<PathBuf>{
+    #[cfg(windows)]
+    if root.is_absolute(){
+        let path=sketch.to_string_lossy().replace('/',"\\");
+        let key=md5(path.as_bytes())?;
+        return Some(root.join("cli-cache").join("sketches").join(key.to_uppercase()));
+    }
+    None
+}
 pub fn locate(cli:&Path,root:&Path,sketch:&Path,fqbn:&str)->io::Result<PathBuf>{
     if !cli.extension().is_some_and(|e|e=="exe"){return Err(io::Error::other("CLI unavailable"))}
     let record=root.join("build-location");
@@ -55,13 +65,9 @@ pub fn locate(cli:&Path,root:&Path,sketch:&Path,fqbn:&str)->io::Result<PathBuf>{
         let path=PathBuf::from(text);
         if path.starts_with(root.join("cli-cache")){return Ok(path)}
     }
-    #[cfg(windows)]{
-        let path=sketch.to_string_lossy().replace('/',"\\");
-        if let Some(key)=md5(path.as_bytes()){
-            let build=root.join("cli-cache").join("sketches").join(key.to_uppercase());
-            fs::write(record,build.to_string_lossy().as_bytes())?;
-            return Ok(build);
-        }
+    if let Some(build)=sketch_path(root,sketch){
+        fs::write(record,build.to_string_lossy().as_bytes())?;
+        return Ok(build);
     }
     let ino=sketch.join("PinFlowSketch.ino");
     if !ino.exists(){fs::write(&ino,"void setup(){}\nvoid loop(){}\n")?;}

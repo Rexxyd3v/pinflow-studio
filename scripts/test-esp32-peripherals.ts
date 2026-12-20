@@ -4,11 +4,11 @@ import {spawn} from 'node:child_process';
 import {createInterface} from 'node:readline';
 import {setTimeout as sleep} from 'node:timers/promises';
 import assert from 'node:assert/strict';
-import {espFirmware} from '../src/espFirmware.ts';
-import {withDrive} from '../src/espSketch.ts';
-import {solveDC} from '../src/dc.ts';
+import {espFirmware} from '../src/boards/esp/espFirmware.ts';
+import {withDrive} from '../src/boards/esp/espSketch.ts';
+import {solveDC} from '../src/electronics/dc.ts';
 import {boardFixture} from '../tests/espBoardFixture.ts';
-import {buzzerStates} from '../src/buzzer.ts';
+import {buzzerStates} from '../src/electronics/buzzer.ts';
 
 const [, ,image,runtime]=process.argv;
 for(const key of ['espDev','nodeMcu'] as const){

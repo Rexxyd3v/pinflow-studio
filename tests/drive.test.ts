@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {emptyBench,place,rotatePart,removePart,parseBench,getSockets,jumperSeat,byId,type Layout} from '../src/bench.ts';
-import {solveDC} from '../src/dc.ts';
-import {signals,type BoardDrive} from '../src/boardSignals.ts';
+import {emptyBench,place,rotatePart,removePart,parseBench,getSockets,jumperSeat,byId,type Layout} from '../src/circuit/bench.ts';
+import {solveDC} from '../src/electronics/dc.ts';
+import {signals,type BoardDrive} from '../src/boards/boardSignals.ts';
 
 function rig(key:string,reverse=false){
   const layout=emptyBench();

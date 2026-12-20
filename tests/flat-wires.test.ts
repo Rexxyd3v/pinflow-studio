@@ -2,9 +2,9 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import { Vector3 } from 'three';
-import { getSockets,initial,place,rotatePart,setWireHeight,type Layout } from '../src/bench.ts';
-import { flatRouter } from '../src/flatWires.ts';
-import { solveDC } from '../src/dc.ts';
+import { getSockets,initial,place,rotatePart,setWireHeight,type Layout } from '../src/circuit/bench.ts';
+import { flatRouter } from '../src/circuit/flatWires.ts';
+import { solveDC } from '../src/electronics/dc.ts';
 
 test('mounted GL5528 has long leads, embedded tips and clearance for a wire crossing its head',()=>{
   const bytes=readFileSync(new URL('../PinFlow-3D/ldr-gl5528.glb',import.meta.url));
@@ -69,4 +69,17 @@ test('flat wire detours around LEDs, honours manual waypoints and bridges crossi
   cross(wire,a,b);
   const bridge=cross({...wire,bends:[{x:0,z:0}]},new Vector3(0,4,-23),new Vector3(0,4,23));
   assert.ok(bridge.points[bridge.knots[0]].y>2.5);
+});
+
+test('restored flat lanes give a dragged jumper the same crossing clearance as a full reroute',()=>{
+  const layout={parts:{},wires:[]};
+  const route=flatRouter(layout);
+  const wire={a:'',b:'',color:'blue'};
+  const prefix=route(wire,new Vector3(-36,12,0),new Vector3(36,12,0));
+  const a=new Vector3(0,12,-36),b=new Vector3(0,12,36);
+  const expected=route(wire,a,b);
+  const preview=flatRouter(layout);
+  assert.notDeepEqual(flatRouter(layout)(wire,a,b),expected);
+  preview.reserve(prefix.points);
+  assert.deepEqual(preview(wire,a,b),expected);
 });

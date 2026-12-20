@@ -169,9 +169,14 @@ fn import_from(ws:&Workspace,cli:&Path,version:&str,bundle:&Path,data:&Path)->io
         if !relative(name)||hash(&data.join(name)).ok()!=Some(*expected){return Ok(false)}
     }
     if !m.files.contains_key("core/core.a"){return Ok(false)}
+    // The per-board CLI cache consumes the archive, not its individual
+    // compiler objects. Only unpack artifacts that will actually be used.
+    let needed=|name:&str| !simulation || !name.starts_with("sketch/") &&
+        (!ws.native_cache() || !name.starts_with("core/") || name=="core/core.a");
     let stage=tempfile::tempdir_in(&ws.root)?;
     for (name,expected) in &m.files{
         if !relative(name){return Ok(false)}
+        if !needed(name){continue}
         let path=bundle.join("build").join(name);
         if hash(&path)?!=*expected{return Ok(false)}
         let target=stage.path().join(name);
@@ -207,7 +212,7 @@ fn import_from(ws:&Workspace,cli:&Path,version:&str,bundle:&Path,data:&Path)->io
         }else{fs::copy(path,&target)?;}
     }
     // Libraries are checked above. Refresh objects after all dependency copies.
-    for name in m.files.keys().filter(|n|n.ends_with(".o")||n.ends_with(".a")){
+    for name in m.files.keys().filter(|n|needed(n)&&(n.ends_with(".o")||n.ends_with(".a"))){
         fs::OpenOptions::new().write(true).open(stage.path().join(name))?
             .set_modified(std::time::SystemTime::now())?;
     }
@@ -299,7 +304,7 @@ fn prepare_verified_files(ws:&Workspace,version:&str)->io::Result<Option<Vec<Str
     if options["fqbn"]!=target{return Ok(None)}
     let properties=(1..=8).map(|n|format!("recipe.hooks.prebuild.{n}.pattern=")).collect::<Vec<_>>();
     let original=if simulation {crate::esp_cache::flags()}else{String::new()};
-    let key=if simulation {format!("{original},{}",properties.join(","))}else{properties.join(",")};
+    let key=if simulation {format!("{},{}",crate::esp_cache::runtime_flags(),properties.join(","))}else{properties.join(",")};
     if options["customBuildProperties"].as_str().is_some_and(|s|s!=original&&s!=key){return Ok(None)}
     fs::write(ws.build.join("file_opts"),b"")?;
     options["customBuildProperties"]=serde_json::json!(key);

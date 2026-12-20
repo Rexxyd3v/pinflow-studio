@@ -54,14 +54,14 @@ Inspect the current repository and run the relevant tests. Check what has change
 
 | Area | Existing integration points | What to check |
 | --- | --- | --- |
-| Workspace | `src/App.tsx`, `src/Bench.tsx`, `src/bench.css`, `src/style.css` | Board selector, simulation lifecycle, layout, resizing, shortcuts and themes |
-| Hardware model | `src/bench.ts`, `src/benchScene.ts`, `src/dc.ts`, `src/digital.ts`, `src/servo.ts` | Pin identity, breadboard nets, power, timing, faults, motion |
-| Board profiles | `src/boards.ts`, `src/espPins.ts`, `src/espCircuit.ts` | Board IDs, instance keys, pin aliases, limits and reset |
-| Firmware | `src/useSimulation.ts`, `src/uno.ts`, `src/uno.worker.ts`, `src/espSketch.ts` | AVR execution, ESP interpreter coverage, serial queues and input sampling |
-| Editor | `src/Code.tsx`, `src/blocks.ts`, `src/generator.ts`, `src/cppImport.ts`, `src/LibraryManager.tsx` | Generated code, fallback blocks, dependencies and diagnostics |
-| Desktop | `src/SerialMonitor.tsx`, `src/desktop.ts`, `src-tauri/src/hardware.rs`, `src-tauri/src/toolchain.rs` | Port ownership, byte transport, compile, upload and errors |
+| Workspace | `src/App.tsx`, `src/circuit/Bench.tsx`, `src/circuit/bench.css`, `src/styles/style.css` | Board selector, simulation lifecycle, layout, resizing, shortcuts and themes |
+| Hardware model | `src/circuit/bench.ts`, `src/circuit/scene/benchScene.ts`, `src/electronics/dc.ts`, `src/electronics/digital.ts`, `src/electronics/servo.ts` | Pin identity, breadboard nets, power, timing, faults, motion |
+| Board profiles | `src/boards/boards.ts`, `src/boards/esp/espPins.ts`, `src/boards/esp/espCircuit.ts` | Board IDs, instance keys, pin aliases, limits and reset |
+| Firmware | `src/simulation/useSimulation.ts`, `src/boards/avr/uno.ts`, `src/boards/avr/uno.worker.ts`, `src/boards/esp/espSketch.ts` | AVR execution, ESP interpreter coverage, serial queues and input sampling |
+| Editor | `src/editor/Code.tsx`, `src/editor/blocks.ts`, `src/editor/generator.ts`, `src/editor/cppImport.ts`, `src/editor/LibraryManager.tsx` | Generated code, fallback blocks, dependencies and diagnostics |
+| Desktop | `src/simulation/SerialMonitor.tsx`, `src/app/desktop.ts`, `src-tauri/src/hardware.rs`, `src-tauri/src/toolchain.rs` | Port ownership, byte transport, compile, upload and errors |
 | Isolation | `src-tauri/tauri.conf.json`, `src-tauri/capabilities/`, `src-tauri/src/main.rs` | CSP, application commands and which webviews can call them |
-| Persistence | `src/projects.ts`, `src-tauri/src/projects.rs`, `src/ProjectMenu.tsx` | Open, save, recovery, exports, file version and size enforcement |
+| Persistence | `src/app/projects.ts`, `src-tauri/src/projects.rs`, `src/app/ProjectMenu.tsx` | Open, save, recovery, exports, file version and size enforcement |
 | Verification | `tests/`, `examples/`, `scripts/verify-firmware.ts`, `package.json` | Available test commands, fixtures and packaging workflow |
 
 Account for the following starting conditions and recheck them before relying on them.

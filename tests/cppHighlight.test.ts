@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {cppHighlight} from '../src/cppHighlight.ts';
+import {cppHighlight} from '../src/editor/cppHighlight.ts';
 
 test('Arduino token colors recognize library calls, includes and multiline comments',()=>{
   const source='#include <Wire.h>\n/* 123\nlcd.print(HIGH); */\nvoid setup() {\n lcd.print("text 42");\n long duty = map(0x27, 0, 255, -1, 0b11);\n}';

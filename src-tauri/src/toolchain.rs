@@ -228,17 +228,31 @@ pub async fn toolchain_status() -> Result<ToolchainStatus, String> {
     }).await.map_err(|error| error.to_string())?
 }
 
-fn stream(reader: impl Read + Send + 'static, output: Channel<String>) -> thread::JoinHandle<()> {
+fn upload_failure(line:&str)->bool {
+    let text=line.to_ascii_lowercase();
+    ["a fatal error occurred", "a fatal esptool.py error occurred", "wrong boot mode detected",
+     "timed out waiting for packet header", "failed to connect to esp", "could not open port",
+     "serialexception:", "write timeout", "failed uploading:", "error during upload:",
+     "avrdude: verification error", "avrdude: initialization failed"].iter().any(|s|text.contains(s))
+}
+
+fn stream(reader: impl Read + Send + 'static, output: Channel<String>, upload:bool) -> thread::JoinHandle<Option<String>> {
     thread::spawn(move || {
         let mut buffered = BufReader::new(reader);
+        let mut failure=None;
         let mut line = Vec::new();
         while let Ok(amount) = buffered.read_until(b'\n', &mut line) {
             if amount == 0 {
                 break;
             }
-            let _ = output.send(String::from_utf8_lossy(&line).into_owned());
+            let text=String::from_utf8_lossy(&line).into_owned();
+            if upload && failure.is_none() && upload_failure(&text) {
+                failure=Some(text.trim().chars().take(500).collect());
+            }
+            let _ = output.send(text);
             line.clear();
         }
+        failure
     })
 }
 
@@ -259,8 +273,9 @@ pub(crate) fn run(cli: &Path, args: &[&OsStr], output: &Channel<String>) -> Resu
         .stderr(Stdio::piped())
         .spawn()
         .map_err(|error| format!("Could not start Arduino CLI. {error}"))?;
-    let stdout = stream(child.stdout.take().expect("piped stdout"), output.clone());
-    let stderr = stream(child.stderr.take().expect("piped stderr"), output.clone());
+    let upload=args.first().is_some_and(|a| *a==OsStr::new("upload"));
+    let stdout = stream(child.stdout.take().expect("piped stdout"), output.clone(),upload);
+    let stderr = stream(child.stderr.take().expect("piped stderr"), output.clone(),upload);
     #[cfg(windows)]
     let mut group = {
         use std::os::windows::io::AsRawHandle;
@@ -282,9 +297,21 @@ pub(crate) fn run(cli: &Path, args: &[&OsStr], output: &Channel<String>) -> Resu
         }
         thread::sleep(std::time::Duration::from_millis(80));
     };
-    let _ = stdout.join();
-    let _ = stderr.join();
+    let out=stdout.join().map_err(|_|"CLI output reader failed")?;
+    let err=stderr.join().map_err(|_|"CLI error reader failed")?;
+    if result.as_ref().is_ok_and(|status|status.success()) {
+        if let Some(reason)=err.or(out){return Err(format!("Upload failed. {reason}"))}
+    }
     result.map_err(|error| format!("Could not wait for Arduino CLI. {error}"))
+}
+
+#[test]
+fn rejects_terminal_upload_errors_without_rejecting_retries(){
+    assert!(upload_failure("A fatal esptool.py error occurred: Timed out waiting for packet header"));
+    assert!(upload_failure("Wrong boot mode detected (0x13)!"));
+    assert!(upload_failure("SerialException: Write timeout"));
+    assert!(!upload_failure("Connecting........_____....."));
+    assert!(!upload_failure("Hash of data verified. Hard resetting via RTS pin..."));
 }
 
 #[tauri::command]
@@ -429,6 +456,7 @@ pub async fn upload_sketch(
     app: AppHandle,
     board: Board,
     port: String,
+    old_bootloader: Option<bool>,
     build_id: u32,
     output: Channel<String>,
 ) -> Result<(), String> {
@@ -447,9 +475,12 @@ pub async fn upload_sketch(
         if state.close_serial()? {
             let _ = output.send("Serial Monitor disconnected for upload.\n".into());
         }
-        let _ = output.send(format!("Uploading {} on {port}…\n", board.fqbn()));
+        let profile = if board == Board::Nano && old_bootloader.unwrap_or(false) {
+            "arduino:avr:nano:cpu=atmega328old"
+        } else { board.fqbn() };
+        let _ = output.send(format!("Uploading {profile} on {port}...\n"));
         let status = run(&build.cli, &[
-            "upload".as_ref(), "--fqbn".as_ref(), board.fqbn().as_ref(), "--port".as_ref(), port.as_ref(),
+            "upload".as_ref(), "--fqbn".as_ref(), profile.as_ref(), "--port".as_ref(), port.as_ref(),
             "--input-dir".as_ref(), firmware.as_os_str(), sketch.as_os_str(),
         ], &output)?;
         if !status.success() {

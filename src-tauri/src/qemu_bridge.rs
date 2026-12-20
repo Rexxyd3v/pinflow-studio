@@ -28,6 +28,7 @@ fn wide(path: &Path) -> Vec<u16> {
 }
 
 static EVENTS: OnceLock<SyncSender<String>> = OnceLock::new();
+static UART_ROUTES: OnceLock<&'static [AtomicU32]> = OnceLock::new();
 fn event(line: String) {
     if let Some(tx) = EVENTS.get() {
         let _ = tx.try_send(line);
@@ -57,6 +58,11 @@ extern "C" fn spi(_: u8, _: u16) -> u8 {
 extern "C" fn uart(port: u8, value: u8) {
     if port == 0 {
         event(format!("serial {value:02x}"))
+    } else if let Some(route) = UART_ROUTES.get().and_then(|r| r.get((port-1) as usize)) {
+        let pins=route.load(Ordering::Acquire);
+        if pins & 0x10000 != 0 {
+            event(format!("uart {port} {} {} {value:02x}",(pins>>8)&255,pins&255));
+        }
     }
 }
 extern "C" fn rmt(_: u8, _: u32, _: u32) {}
@@ -195,11 +201,19 @@ impl Mailbox {
             }
             "start" => {}
             data => {
-                let bytes = decode(data, 128)?;
+                let (port,payload) = if data=="uart" {
+                    let port=n(parts.next()?)?;
+                    if !(1..=2).contains(&port) {return None}
+                    let rx=n(parts.next()?)?;
+                    let tx=n(parts.next()?)?;
+                    if rx>=40 || tx>=34 || self.read(247+port as usize)!=(0x10000 | (rx<<8) | tx){return None}
+                    (port as i32,parts.next()?)
+                }else{(0,data)};
+                let bytes = decode(payload, 128)?;
                 if !bytes.is_empty() {
                     unsafe {
                         (self.lock)(c"pinflow-uart".as_ptr(), 0);
-                        (self.receive)(0, bytes.as_ptr(), bytes.len() as i32);
+                        (self.receive)(port, bytes.as_ptr(), bytes.len() as i32);
                         (self.unlock)();
                     }
                 }
@@ -506,6 +520,7 @@ pub fn run() -> Result<(), String> {
             ),
             set_pin: bind!("qemu_picsimlab_set_pin", unsafe extern "C" fn(i32, i32)),
         };
+        let _ = UART_ROUTES.set(&bridge.words[248..250]);
         let (input, rx) = sync_channel(1024);
         thread::spawn(move || {
             for line in io::stdin().lock().lines().map_while(Result::ok) {

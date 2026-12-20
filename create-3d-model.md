@@ -19,12 +19,12 @@ Before editing, inspect the current component models, scene rendering, component
 Useful starting points in this repository include the following files. Verify their current contents because the implementation may change.
 
 - `PinFlow-3D/` for GLB assets and component thumbnails.
-- `src/Bench.tsx` for the circuit palette, settings, and interactions.
-- `src/bench.ts` for component types, positions, sockets, breadboards, wiring, and saved layouts.
-- `src/benchScene.ts` for model loading, materials, animation, picking, and wire attachment.
-- `src/dc.ts`, `src/digital.ts`, `src/uno.ts`, and `src/useSimulation.ts` for circuit and firmware behavior.
-- `src/lcd.ts`, `src/servo.ts`, `src/rgbLight.ts`, and `src/componentValues.ts` for examples of component behavior.
-- `src/blocks.ts`, `src/cppImport.ts`, and `src/generator.ts` when programming support is needed.
+- `src/circuit/Bench.tsx` for the circuit palette, settings, and interactions.
+- `src/circuit/bench.ts` for component types, positions, sockets, breadboards, wiring, and saved layouts.
+- `src/circuit/scene/benchScene.ts` for model loading, materials, animation, picking, and wire attachment.
+- `src/electronics/dc.ts`, `src/electronics/digital.ts`, `src/boards/avr/uno.ts`, and `src/simulation/useSimulation.ts` for circuit and firmware behavior.
+- `src/electronics/lcd.ts`, `src/electronics/servo.ts`, `src/circuit/scene/rgbLight.ts`, and `src/electronics/componentValues.ts` for examples of component behavior.
+- `src/editor/blocks.ts`, `src/editor/cppImport.ts`, and `src/editor/generator.ts` when programming support is needed.
 - `tests/` and `scripts/` for existing verification workflows.
 
 Integrate the component into the Circuit tab and existing workflows. Preserve project compatibility, existing components, and unrelated user edits. Add narrowly scoped migrations when saved projects need new defaults.

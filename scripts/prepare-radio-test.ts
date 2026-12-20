@@ -1,6 +1,6 @@
 // node scripts/prepare-radio-test.ts NetworkExtended [output folder]
 import {readFileSync,writeFileSync,copyFileSync,mkdirSync,existsSync} from 'node:fs';
-import {simulationSource} from '../src/radio.ts';
+import {simulationSource} from '../src/preview/radio/radio.ts';
 const name=process.argv[2]??'NetworkExtended';
 if(!/^[A-Za-z0-9]+$/.test(name))throw new Error('Invalid fixture name');
 const folder=process.argv[3]??'.verification/'+name;

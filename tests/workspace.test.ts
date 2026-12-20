@@ -1,10 +1,29 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {carExample} from '../src/car.ts';
-import {selectionSet,transformSelection,duplicateSelection,groupSelection} from '../src/selection.ts';
-import {parseBench,emptyBench,place,byId} from '../src/bench.ts';
-import {initialPose,moveRobot} from '../src/robotMotion.ts';
-import {routeSearch} from '../src/routeSearch.ts';
+import {carExample} from '../src/robotics/car.ts';
+import {selectionSet,transformSelection,duplicateSelection,groupSelection} from '../src/circuit/selection.ts';
+import {parseBench,emptyBench,place,byId} from '../src/circuit/bench.ts';
+import {initialPose,moveRobot} from '../src/robotics/robotMotion.ts';
+import {routeSearch} from '../src/circuit/routeSearch.ts';
+
+test('Distant parts, seated LEDs and bends move and restore together',()=>{
+  let l=place(emptyBench(),'breadboard',{x:1300,z:-2200})!;
+  l=place(l,'led',{x:1300,z:-2210.16})!;
+  l.wires=[{a:'BB A1',b:'BB J1',color:'#123456',bends:[{x:1250,z:-2180}]}];
+  const moved=transformSelection(l,['breadboard'],-3300,5200)!;
+  const saved=parseBench(JSON.parse(JSON.stringify(moved)));
+  assert.equal(saved.parts.breadboard.x,-2000);
+  assert.equal(saved.parts.led.z,l.parts.led.z+5200);
+  assert.deepEqual(saved.wires[0].bends,[{x:-2050,z:3020}]);
+  assert.equal(place(saved,'uno',{x:-2000,z:3000}),undefined);
+  assert.ok(place(saved,'uno',{x:-2150,z:3000}));
+});
+
+test('Auto routing detours around components far from the origin',()=>{
+  const path=routeSearch({x:1940,z:-3000},{x:2060,z:-3000},p=>
+    Math.abs(p.x-2000)<20&&Math.abs(p.z+3000)<24?1000:0)!;
+  assert.ok(path.some(p=>Math.abs(p.z+3000)>=24));
+});
 
 test('Group and duplicate a wired assembly without sharing terminals',()=>{
   const circuit=carExample('carTwo').circuit;

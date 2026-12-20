@@ -1,9 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {available,byId,colors,emptyBench,initial,nudgePart,parseBench,place,removePart,rotatePart,type Layout} from '../src/bench.ts';
-import {solveDC} from '../src/dc.ts';
-import {parseProject,serializeProject} from '../src/projects.ts';
+import {available,byId,colors,emptyBench,initial,nudgePart,parseBench,place,removePart,rotatePart,type Layout} from '../src/circuit/bench.ts';
+import {solveDC} from '../src/electronics/dc.ts';
+import {parseProject,serializeProject} from '../src/app/projects.ts';
 
 function divider(wiper:number):Layout {
   const layout=emptyBench();
@@ -80,7 +80,7 @@ test('full file round trip preserves sketch, blocks, parts, bends and flat/raise
 });
 
 test('opening a legacy file or clearing the canvas preserves a recoverable circuit',async t=>{
-  const {rememberBench,recoveryBench,restoreBench}=await import('../src/bench.ts');
+  const {rememberBench,recoveryBench,restoreBench}=await import('../src/circuit/bench.ts');
   const storage=new Map<string,string>();
   const previous=Object.getOwnPropertyDescriptor(globalThis,'localStorage');
   Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{

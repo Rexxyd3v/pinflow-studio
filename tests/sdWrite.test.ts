@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {fatVolume,sdSpi} from '../src/sdSpi.ts';
+import {fatVolume,sdSpi} from '../src/storage/sdSpi.ts';
 
 const root=32+2*1024;
 const first=root+64;

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {RadioNetwork,packet} from '../src/radio.ts';
+import {RadioNetwork,packet} from '../src/preview/radio/radio.ts';
 const turn=()=>new Promise<void>(resolve=>setImmediate(resolve));
 const hex=(s:string)=>Buffer.from(s).toString('hex');
 function setup(air=new RadioNetwork()){

@@ -2,9 +2,9 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {available,byId,colors,emptyBench,getSockets,holderSlots,jumperSeat,parseBench,place,removePart,
-  rotatePart,socketPoint,terminals,type Layout,type PowerPart} from '../src/bench.ts';
-import {solveDC} from '../src/dc.ts';
-import {parseProject,serializeProject} from '../src/projects.ts';
+  rotatePart,socketPoint,terminals,type Layout,type PowerPart} from '../src/circuit/bench.ts';
+import {solveDC} from '../src/electronics/dc.ts';
+import {parseProject,serializeProject} from '../src/app/projects.ts';
 
 function layout(keys:string[],pairs:string[][]):Layout {
   const l=emptyBench();

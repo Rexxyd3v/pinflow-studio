@@ -1,12 +1,12 @@
 import {CPU,spiConfig,portBConfig} from 'avr8js';
-import {installSpi} from '../src/avrSpi.ts';
+import {installSpi} from '../src/boards/avr/avrSpi.ts';
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {parseProject} from '../src/projects.ts';
-import {solveDC} from '../src/dc.ts';
-import {SpiHub,spiBus,spiCommand,spiEvent,type SpiCall,type SpiCommand,type SpiTarget} from '../src/spi.ts';
-import type {BoardDrive} from '../src/boardSignals.ts';
+import {parseProject} from '../src/app/projects.ts';
+import {solveDC} from '../src/electronics/dc.ts';
+import {SpiHub,spiBus,spiCommand,spiEvent,type SpiCall,type SpiCommand,type SpiTarget} from '../src/simulation/spi.ts';
+import type {BoardDrive} from '../src/boards/boardSignals.ts';
 
 const avr={sck:13,mosi:11,miso:12,cs:10,mode:0,lsb:false};
 const esp={sck:18,mosi:23,miso:19,cs:5,mode:0,lsb:false};
@@ -103,7 +103,7 @@ test('QEMU SPI messages decode custom pins, mode and CS above GPIO31',()=>{
 test('AVR target holds the original MISO byte while firmware loads the next response',()=>{
   const cpu=new CPU(new Uint16Array(64));
   const replies:number[]=[];
-  const port:import('../src/spi.ts').SpiPort={send:e=>{if('reply' in e)replies.push(e.reply.byte);}};
+  const port:import('../src/simulation/spi.ts').SpiPort={send:e=>{if('reply' in e)replies.push(e.reply.byte);}};
   installSpi(cpu,port,()=>[]);
   cpu.data[portBConfig.DDR]=0x10;
   cpu.writeData(spiConfig.SPCR,0x40);

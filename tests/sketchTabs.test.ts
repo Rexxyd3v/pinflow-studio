@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {parseProject,serializeProject} from '../src/projects.ts';
-import {boardFor,tabKeys,tabLabel} from '../src/sketchTabs.ts';
-import {emptyBench} from '../src/bench.ts';
+import {parseProject,serializeProject} from '../src/app/projects.ts';
+import {boardFor,tabKeys,tabLabel} from '../src/editor/sketchTabs.ts';
+import {emptyBench} from '../src/circuit/bench.ts';
 
 test('tabs distinguish controller instances and skip breadboards, hidden parts and sensors',()=>{
   const layout=emptyBench();

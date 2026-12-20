@@ -1,10 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {place,emptyBench,getSockets,parseBench,removePart} from '../src/bench.ts';
-import {duplicateSelection} from '../src/selection.ts';
-import {solveDC} from '../src/dc.ts';
-import {buzzerStates} from '../src/buzzer.ts';
-import {csvRows,planUpload,cardCapacity} from '../src/cardStorage.ts';
+import {place,emptyBench,getSockets,parseBench,removePart} from '../src/circuit/bench.ts';
+import {duplicateSelection} from '../src/circuit/selection.ts';
+import {solveDC} from '../src/electronics/dc.ts';
+import {buzzerStates} from '../src/electronics/buzzer.ts';
+import {csvRows,planUpload,cardCapacity} from '../src/storage/cardStorage.ts';
 
 test('card insertion, motion, duplication and ejection retain separate volumes',()=>{
   const board=place(emptyBench(),'sdModule',{x:0,z:0})!;

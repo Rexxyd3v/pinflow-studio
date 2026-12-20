@@ -1,5 +1,5 @@
-import {emptyBench,colors} from '../src/bench.ts';
-import {espPins} from '../src/espPins.ts';
+import {emptyBench,colors} from '../src/circuit/bench.ts';
+import {espPins} from '../src/boards/esp/espPins.ts';
 
 // Netlist fixture, with shared rail connections represented directly.
 export function boardFixture(key:'espDev'|'nodeMcu') {

@@ -3,9 +3,10 @@ import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {runInNewContext} from 'node:vm';
 import {webcrypto} from 'node:crypto';
-import {robotCircuit} from '../src/robotArm.ts';
-import {solveDC} from '../src/dc.ts';
-import {parseBench} from '../src/bench.ts';
+import {runUsbSlice,type UnoSerial} from '../src/boards/avr/uno.ts';
+import {robotCircuit} from '../src/robotics/robotArm.ts';
+import {solveDC} from '../src/electronics/dc.ts';
+import {parseBench} from '../src/circuit/bench.ts';
 
 for(const nano of [false,true])test((nano?'Nano':'Uno')+' robot arm maps four separately powered signals',()=>{
   const layout=parseBench(robotCircuit(nano));
@@ -57,9 +58,9 @@ test('Denying a website leaves the port closed',async()=>{
   assert.equal((await serial.getPorts()).length,0);
 });
 
-import {espRobot} from '../src/espRobot.ts';
-import {espSketch,withDrive} from '../src/espSketch.ts';
-import {servoTarget} from '../src/servo.ts';
+import {espRobot} from '../src/boards/esp/espRobot.ts';
+import {espSketch,withDrive} from '../src/boards/esp/espSketch.ts';
+import {servoTarget} from '../src/electronics/servo.ts';
 
 for(const board of ['esp32','nodemcu','esp8266'] as const){
   test(board+' virtual web port exchanges robot arm commands and drives four wired servos',async()=>{
@@ -149,4 +150,23 @@ test('canceling an extra port request leaves existing grants active',async()=>{
   exchange({...packet,answer:'deny'});
   await assert.rejects(extra);
   assert.equal((await serial.getPorts())[0],existing);
+});
+
+test('virtual AVR USB advances queued writes within a slow frame without advancing extra simulated time',()=>{
+  for(const baud of [9600,115200]){
+    const serial:UnoSerial={incoming:[],outgoing:[],listening:true,baud};
+    const payload=Array.from({length:256},(_,i)=>i),usb=payload.slice();
+    const received:number[]=[];
+    let elapsed=0;
+    const final=runUsbSlice(dt=>{
+      elapsed+=dt;
+      assert.ok(serial.incoming.length<=32);
+      received.push(...serial.incoming.splice(0));
+      return received.length;
+    },32,serial,usb);
+    assert.ok(Math.abs(elapsed-32)<1e-6);
+    assert.equal(final,received.length);
+    assert.equal(baud===9600,received.length===32);
+    assert.deepEqual([...received,...usb],payload);
+  }
 });

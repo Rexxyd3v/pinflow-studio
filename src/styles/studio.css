@@ -1,0 +1,97 @@
+:root {
+  font-family:'IBM Plex Sans','Segoe UI',sans-serif;
+  --workplane:var(--canvas) radial-gradient(circle,var(--grid) .85px,transparent 1px) 0 0 / 22px 22px;
+  --float-shadow:0 2px 6px var(--shadow);
+}
+:root[data-theme=light] {
+  --canvas:#f6f8f7; --grid:#c4cfcb; --tile:#f5f7f7; --well:#eff4f2;
+  --nav:#fff; --line:#e0e5e4; --edge:#ccd5d2; --text:#192220; --hi:#192220;
+  --icon:#46514f; --muted:#586361; --mint:#006d50; --pine:#e3f5ed;
+  --focus:#007c59; --primary:#007c59; --shadow:#132f2912;
+}
+button:focus-visible, select:focus-visible {outline:2px solid var(--focus);outline-offset:-2px}
+.topbar {min-height:60px; padding-block:7px;}
+.identity strong,.identity strong span {color:var(--hi);font-weight:600;letter-spacing:-.025em}
+.project,.topbar .modes,.topbar .action-group {background:none;border:none;padding:0;box-shadow:none}
+.project {border-left:1px solid var(--line);border-radius:0;padding-left:8px}
+.project .file-name {font-size:15px}
+.topbar .modes button {height:38px;min-width:102px;color:var(--text);font-size:15px;gap:8px}
+.topbar .modes button .lucide {width:17px;height:17px}
+:root .topbar .modes button[aria-pressed=true],:root .topbar .modes button[aria-pressed=true]:enabled:hover,
+footer button:is([aria-pressed=true],[aria-expanded=true]):not(:last-child),.side-item[aria-pressed=true] {
+  color:var(--mint);background:var(--pine);box-shadow:none
+}
+.topbar .actions {gap:16px}
+.topbar .actions .primary {min-height:38px;font-size:15px;padding-inline:16px;border-radius:7px}
+.topbar .actions .primary[data-running=true] {color:white;background:#b53733}
+.topbar .actions .primary[data-running=true]:hover {background:#982621}
+.topbar .action-group {border-right:1px solid var(--line);border-radius:0;padding-right:10px}
+.topbar .action-group button {font-size:14px;gap:7px}
+footer {min-height:38px;gap:5px;padding-inline:12px;background:var(--panel)}
+footer>button {flex-shrink:0}
+.inspector details>section>h2:first-child {display:none}
+.serial-toolbar .close-serial {order:10;margin-left:auto;padding:4px}
+.serial-monitor>.serial-toolbar>strong {font-size:15px;margin-right:12px}
+.editor-bar .zoom {margin-right:68px}
+footer button {font-weight:500;gap:7px}
+footer .status {border-left:1px solid var(--line);margin-left:7px;padding-left:16px;color:var(--mint)}
+footer .status .dot {background:var(--mint)}
+footer .health:not(.problem) {font-size:0;gap:0;color:var(--mint)}
+footer .hardware .core {display:inline-flex}
+.workspace {--library-width:clamp(205px,18.3vw,250px);--inspector-width:clamp(245px,19.2vw,270px)}
+.library h2,.inspector>h2,.bench-list .inspector-heading {font-size:18px;font-weight:600;min-height:54px;display:flex;align-items:center;justify-content:space-between}
+.library .search input {height:38px;border:1px solid var(--line);border-radius:7px;background:var(--tile);font-size:14px}
+.library .search:focus-within input {outline:2px solid var(--focus);outline-offset:-2px}
+.library .search kbd {border:1px solid var(--line);padding:1px 5px;border-radius:4px;color:var(--muted);background:var(--panel)}
+.workspace>.library .side-item {min-height:37px;font-size:14px}
+.inspector>h2 {padding:0 17px;font-size:16px}
+.inspector .circuit-thumbnail {background:var(--workplane);margin:0 16px 12px;padding:4px;border-color:var(--line);min-height:72px}
+.circuit-thumbnail img {width:100%;height:auto}
+.inspector .servo-links h3 {font-size:15px;min-height:40px}
+.inspector .servo-links div {display:flex;align-items:center;gap:9px;border-bottom:1px solid var(--line);height:44px}
+.servo-links code {margin-left:auto;background:var(--tile);padding:4px 10px;border-radius:5px}
+.inspector details {margin:12px 0}
+.inspector summary {cursor:pointer;padding:10px 17px;font-weight:600}
+.inspector details[open] summary {border-bottom:1px solid var(--line)}
+.inspector .inspect-board {margin:auto 16px 16px;background:var(--panel);min-height:38px}
+.stage {container:editor/inline-size}
+.source-bar,.editor-bar {height:53px;min-height:53px;background:var(--panel)}
+.source-bar button,.editor-bar .view-code {background:var(--panel);font-size:14px}
+.source-bar .sketch-tabs button[aria-selected=true] {color:var(--hi);background:var(--panel)}
+.source-bar .sketch-tabs button[aria-selected=true] svg,.editor-bar>svg {color:var(--mint)}
+.source-foot {padding:7px 16px;font-size:13px}
+.blockly-host {inset:53px 0 0}
+.editor-bar .history {margin-left:auto}
+.editor-target {color:var(--muted);border-left:1px solid var(--line);padding-left:14px;white-space:nowrap}
+.editor-bar .view-code {border:1px solid var(--edge);padding-inline:12px}
+.editor-bar .zoom {position:absolute;right:18px;bottom:24px;z-index:2;background:var(--panel);border:1px solid var(--line);padding:5px;border-radius:9px;box-shadow:var(--float-shadow)}
+.block-editor {background:var(--workplane)}
+.preview-head {min-height:54px;background:var(--panel)}
+.preview-head strong {font-size:16px;white-space:nowrap;padding-inline:8px}
+.preview-head .preview-switch {margin-inline:auto;background:transparent;border:none;box-shadow:none}
+.preview-head .preview-switch button[aria-pressed=true] {color:var(--mint);background:var(--pine);box-shadow:none}
+.serial-monitor .serial-toolbar {padding:6px 14px;gap:9px}
+.serial-monitor .console-body {background:var(--canvas);font:13px/1.65 var(--mono)}
+@container editor (max-width:725px) {
+  .editor-target,.editor-bar .count {display:none}
+  .source-bar button:not([role=tab]) {font-size:0;gap:0;padding:6px}
+}
+@media(max-width:1200px) {
+  .topbar .modes button {min-width:0;padding-inline:11px}
+  .topbar .actions {gap:6px}
+  footer {padding-inline:6px;gap:2px}
+  .hardware label {margin-left:0;padding-left:4px}
+  .hardware select {max-width:139px}
+}
+@media(max-width:1040px) {
+  footer button span,.identity strong {display:none}
+  .topbar .action-group button span,.actions .primary span {display:none}
+  .topbar .modes button {font-size:14px;padding-inline:8px}
+  .hardware select {max-width:115px}
+}
+@media(max-width:840px){
+  .topbar .actions .primary {padding-inline:8px}
+  footer .status code,footer .status .dot {display:none}
+.hardware select {max-width:95px}
+  footer button {padding-inline:4px}
+}

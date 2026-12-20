@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import {boundsOf,getSockets,place,rgbWireGuide,rotatePart,socketPoint,type Layout} from '../src/bench.ts';
-import {solveDC} from '../src/dc.ts';
-import {echoDuration} from '../src/digital.ts';
+import {boundsOf,getSockets,place,rgbWireGuide,rotatePart,socketPoint,type Layout} from '../src/circuit/bench.ts';
+import {solveDC} from '../src/electronics/dc.ts';
+import {echoDuration} from '../src/electronics/digital.ts';
 
 const wire=(a:string,b:string)=>({a,b,color:'#273745'});
 

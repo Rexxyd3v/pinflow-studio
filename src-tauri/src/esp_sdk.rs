@@ -50,7 +50,7 @@ impl Workspace {
         let lock = fs::OpenOptions::new().create(true).truncate(false).read(true)
             .write(true).open(root.join("compile.lock"))?;
         lock.try_lock().map_err(io::Error::from)?;
-        Ok(Self { _lock: lock, root: root.into(), sketch: root.join("Simulation"), build: root.join("build") })
+        Ok(Self { _lock: lock, root: root.into(), sketch: root.join("Simulation"), build: esp_cache::build_dir(root) })
     }
 
     pub fn open(base: &Path, fqbn: &str, version: &str, cli: &Path) -> io::Result<Self> {

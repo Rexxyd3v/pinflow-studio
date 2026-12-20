@@ -24,4 +24,4 @@ The ESP sketch preview interprets a bounded subset of Arduino C++ including pin 
 
 ## Reproduction
 
-Run `py -3.11 scripts/compact_boards.py` with the same Blender Python 4.3 environment and font as the other board scripts. The geometry and the circuit share header coordinates from `src/espPins.ts`. The exporter writes self-contained GLBs and renders the matching palette thumbnails in `PinFlow-3D`. Run `node --test --test-isolation=none tests/*.test.ts` to check header geometry, placement, saved layouts and electrical behavior.
+Run `py -3.11 scripts/compact_boards.py` with the same Blender Python 4.3 environment and font as the other board scripts. The geometry and the circuit share header coordinates from `src/boards/esp/espPins.ts`. The exporter writes self-contained GLBs and renders the matching palette thumbnails in `PinFlow-3D`. Run `node --test --test-isolation=none tests/*.test.ts` to check header geometry, placement, saved layouts and electrical behavior.

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {armCargo,pickups} from '../src/armCargo.ts';
-import {armPose} from '../src/robotArm.ts';
+import {armCargo,pickups} from '../src/robotics/armCargo.ts';
+import {armPose} from '../src/robotics/robotArm.ts';
 
 test('each sample carton can be picked, carried, dropped and reset',()=>{
   for(const [index,base] of pickups.entries()){

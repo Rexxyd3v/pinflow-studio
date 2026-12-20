@@ -4,7 +4,7 @@ from math import pi, atan2, hypot, sin, cos
 from power_parts import (p, bpy, mat, box, cyl, lathe, ring, label, wire, finish,
                          steel, silk, gold, silver, rubber, absblack, ceramic)
 
-spec = (p.root.parent/'src/espPins.ts').read_text(encoding='utf-8')
+spec = (p.root.parent/'src/boards/esp/espPins.ts').read_text(encoding='utf-8')
 boards = json.loads(spec.split('espBoards = ')[1].split(' as const')[0])
 mask=mat('Graphite solder resist','0B0C10',.07,.69)
 track=mat('Buried copper','29292D',.11,.54)

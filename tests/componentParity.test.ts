@@ -1,9 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {colors,emptyBench,lcdExample,parseBench} from '../src/bench.ts';
-import {solveDC} from '../src/dc.ts';
-import {espSketch} from '../src/espSketch.ts';
-import {servoTarget} from '../src/servo.ts';
+import {colors,emptyBench,lcdExample,parseBench} from '../src/circuit/bench.ts';
+import {solveDC} from '../src/electronics/dc.ts';
+import {espSketch} from '../src/boards/esp/espSketch.ts';
+import {servoTarget} from '../src/electronics/servo.ts';
 import {boardFixture} from './espBoardFixture.ts';
 
 function circuit(keys:string[],wires:string[][]){

@@ -1,43 +1,44 @@
-import {carExample} from './car.ts';
+import {carExample} from './robotics/car.ts';
 import wirelessExample from '../examples/esp32-wireless.pinflow.json';
 import * as Blockly from 'blockly';
-import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import type { ChangeEvent } from 'react';
 import spiExample from '../examples/spi-hybrid.pinflow.json';
 import wireExample from '../examples/i2c-esp.pinflow.json';
 import hybridExample from '../examples/hybrid-uno-esp32.pinflow.json';
 import lcdProject from '../examples/uno-lcd.pinflow.json';
 import blink from '../examples/uno-led-blink.pinflow.json';
-import {armCircuit,armSketch} from './robotArm';
-import {WebPreview} from './WebPreview';
+import {armCircuit,armSketch,armKeys,jointNames} from './robotics/robotArm';
+import {WebPreview} from './preview/WebPreview';
 
-import {blankSketch,boardFor,defaultKey,tabKeys,tabLabel} from './sketchTabs.ts';
-import {partner,boardKey,pairingSketch} from './hybrid.ts';
-import {isEsp} from './espPins.ts';
+import {blankSketch,boardFor,defaultKey,tabKeys,tabLabel} from './editor/sketchTabs.ts';
+import {partner,boardKey,pairingSketch} from './simulation/hybrid.ts';
+import {isEsp} from './boards/esp/espPins.ts';
 import nanoBlink from '../examples/arduino-nano-blink.pinflow.json';
 import devKitBlink from '../examples/esp32-devkit-blink.pinflow.json';
 import nodeBlink from '../examples/nodemcu-32s-blink.pinflow.json';
-import { boards,isAvr,supportedBoards } from './boards.ts';
-import type { BoardId } from './boards.ts';
-import { desktop, message, native } from './desktop.ts';
-import type { Build, Port, Toolchain } from './desktop.ts';
-import { BlockLibrary, Editor, fitBlocks } from './Editor.tsx';
-import { CodeLibrary, Source } from './Code.tsx';
-import { LibraryManager } from './LibraryManager.tsx';
-import { ProjectMenu } from './ProjectMenu.tsx';
-import { Appearance, OutputDivider } from './Workbench.tsx';
-import { Inspector } from './Circuit.tsx';
-import { useSimulation, elapsed } from './useSimulation.ts';
-import {useEspPreparation} from './useEspPreparation';
-import { LibraryBig, CircuitBoard, Blocks, Check, ChevronDown, ChevronUp, CircleCheck, CodeXml, Cpu, Link2, PanelLeft, PanelRight, Play, RefreshCw, Square, Terminal, Upload, X } from 'lucide-react';
-import {cppWorkspace,cppLibraries} from './cppImport.ts';
-import { generate } from './generator.ts';
-import { createProject, maxProjectBytes, parseProject, projectFilename, restoreProject, serializeProject } from './projects.ts';
-import type { Project } from './projects.ts';
-import { hasLegacyEsp, emptyBench, initial, lcdExample, restoreBench, recoveryBench, rememberBench, partCount, kindOf, type Layout } from './bench';
-import { SerialMonitor } from './SerialMonitor.tsx';
+import { boards,isAvr,supportedBoards } from './boards/boards.ts';
+import type { BoardId } from './boards/boards.ts';
+import { desktop, message, native } from './app/desktop.ts';
+import type { Build, Port, Toolchain } from './app/desktop.ts';
+import { BlockLibrary, Editor, fitBlocks } from './editor/Editor.tsx';
+import { CodeLibrary, Source } from './editor/Code.tsx';
+import { LibraryManager } from './editor/LibraryManager.tsx';
+import { ProjectMenu } from './app/ProjectMenu.tsx';
+import { Appearance, OutputDivider } from './app/Workbench.tsx';
+import { Inspector } from './circuit/Circuit.tsx';
+import { useSimulation, elapsed } from './simulation/useSimulation.ts';
+import {useEspPreparation} from './boards/esp/useEspPreparation';
+import { Globe, ArrowUpRight, Gauge, LibraryBig, CircuitBoard, Blocks, Check, ChevronDown, ChevronUp, CircleCheck, CodeXml, Cpu, Link2, PanelLeft, PanelRight, Play, RefreshCw, Square, Terminal, Upload, X } from 'lucide-react';
+import {cppWorkspace,cppLibraries} from './editor/cppImport.ts';
+import { generate } from './editor/generator.ts';
+import { createProject, maxProjectBytes, parseProject, projectFilename, restoreProject, serializeProject } from './app/projects.ts';
+import type { Project } from './app/projects.ts';
+import { blankProject, saveSession, startSession } from './app/session.ts';
+import { hasLegacyEsp, emptyBench, pin as socketId, initial, lcdExample, recoveryBench, rememberBench, partCount, kindOf, type Layout } from './circuit/bench';
+import { SerialMonitor } from './simulation/SerialMonitor.tsx';
 
-const Bench = lazy(()=>import('./Bench.tsx'));
+const Bench = lazy(()=>import('./circuit/Bench.tsx'));
 
 const tabs = [
   ['build', 'Build output'], ['serial', 'Serial monitor'], ['upload', 'Upload logs'],
@@ -79,28 +80,31 @@ function BoardOutput({text}:{text:string}){
 }
 
 export function App() {
+  const [session] = useState(startSession);
+  const boot = session.project;
   const canvas = useRef<Blockly.WorkspaceSvg | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const changeCounter = useRef(0);
-  const created = useRef(new Date().toISOString());
+  const created = useRef(boot.metadata.createdAt);
   const [librariesOpen,setLibrariesOpen]=useState(false);
   const [draft,setDraft]=useState<string>();
 
   const [preview,setPreview]=useState<'closed'|'visible'|'minimized'>('closed');
   const webOpen=preview==='visible';
-  const [layout, setLayout] = useState(restoreBench);
+  const [oldBootloader,setOldBootloader]=useState(false);
+  const [layout, setLayout] = useState(boot.circuit);
   const [legacy,setLegacy]=useState<{backup?:Layout}>();
   const [projectEpoch, setProjectEpoch] = useState(0);
   const [revision, setRevision] = useState(0);
-  const [name, setName] = useState(blink.name);
-  const [part,setPart]=useState<string>(()=>boardKey(layout,'uno')??'uno');
-  const [sketches,setSketches]=useState<NonNullable<Project['sketches']>>({});
+  const [name, setName] = useState(boot.name);
+  const [part,setPart]=useState<string>(()=>boot.activePart??boardKey(layout,boot.board)??defaultKey(boot.board));
+  const [sketches,setSketches]=useState<NonNullable<Project['sketches']>>(boot.sketches??{});
   const [pairOpen,setPairOpen]=useState(false);
-  const [hybrid,setHybrid]=useState<Project['hybrid']>();
+  const [hybrid,setHybrid]=useState<Project['hybrid']>(boot.hybrid);
   const pairDialog=useRef<HTMLDialogElement>(null);
-  const [board, setBoard] = useState<BoardId>('uno');
+  const [board, setBoard] = useState<BoardId>(boot.board);
   const [file, setFile] = useState<string | null>(null);
-  const [dirty, setDirty] = useState(false);
+  const [dirty, setDirty] = useState(session.dirty);
   const [fileBusy, setFileBusy] = useState(false);
   const [ports, setPorts] = useState<Port[]>([]);
   const [port, setPort] = useState('');
@@ -110,19 +114,27 @@ export function App() {
   const [toolBusy, setToolBusy] = useState(false);
   const [toolError, setToolError] = useState('');
   const [tab, setTab] = useState<Tab>('build');
-  const [mode, setMode] = useState<Mode>('blocks');
-  const [collapsed, collapse] = useState(()=>window.innerHeight < 630);
+  const [mode, setMode] = useState<Mode>(boot.view);
+  const [collapsed, collapse] = useState(true);
   const [showInspector, toggleInspector] = useState(()=>window.innerWidth>=1020);
   const [showLibrary, toggleLibrary] = useState(true);
-  const [pin, setPin] = useState('13');
+  const [pin, setPin] = useState(isAvr(boot.board)?'13':'2');
   const benchOpen=mode==='circuit';
+  const [panel,setPanel]=useState<'library'|'all'|'part'|''>('library');
+  const [snapshot,setSnapshot]=useState<{epoch:number;image:string}>();
+  useEffect(()=>{setPanel('library')},[projectEpoch]);
+  function changePanel(next:typeof panel){
+    if(webOpen&&next==='part')return;
+    if(webOpen&&next)setPreview('minimized');
+    setPanel(previous=>next===''&&previous==='part'?'library':next);
+  }
   const [circuitSerial,showCircuitSerial]=useState(false);
   const [circuitIssue,setCircuitIssue]=useState('');
   const [dc,setDC]=useState(false);
   const [digital,setDigital]=useState(false);
   useEffect(()=>{setDC(false)},[benchOpen,board]);
   const [status, setStatus] = useState('');
-  const [error, setError] = useState('');
+  const [error, setError] = useState(session.warning??'');
   const [buildLog, setBuildLog] = useState('');
   const [uploadLog, setUploadLog] = useState('');
   const [busy, setBusy] = useState<'compile' | 'upload' | ''>('');
@@ -149,7 +161,8 @@ export function App() {
     canvas.current = workspace;
     Blockly.Events.disable();
     try {
-      restoreProject(workspace, blinkProject());
+      restoreProject(workspace, boot);
+      if (boot.code !== undefined && boot.code !== generate(workspace,boot.board).code) setDraft(boot.code);
     } finally {
       Blockly.Events.enable();
     }
@@ -158,7 +171,7 @@ export function App() {
     workspace.addChangeListener((event) => {
       if (!event.isUiEvent && event.type !== Blockly.Events.FINISHED_LOADING) changed();
     });
-  }, [changed]);
+  }, [changed, boot]);
 
   const generated=useMemo(()=>canvas.current?generate(canvas.current,board):undefined,[board,revision]);
   const result=useMemo(()=>draft===undefined?generated:{
@@ -241,8 +254,9 @@ export function App() {
     const key = (event: KeyboardEvent) => {
       if ((mode === 'blocks' || mode === 'circuit') && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
-        toggleLibrary(true);
-        requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.library input[type=search]')?.select());
+        if(benchOpen)changePanel('library');
+        else toggleLibrary(true);
+        requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.library:not([hidden]) input[type=search]')?.select());
         return;
       }
       if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase()!=='s') return;
@@ -289,14 +303,6 @@ export function App() {
     refreshToolchain();
   }, [refreshPorts, refreshToolchain]);
 
-  useEffect(() => {
-    if (!desktop && dirty) {
-      const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); };
-      window.addEventListener('beforeunload', warn);
-      return () => window.removeEventListener('beforeunload', warn);
-    }
-  }, [dirty]);
-
   function editCircuit(next:Layout) {
     setLegacy(undefined);
     const carriers=Object.keys(next.parts).filter(k=>!next.parts[k].hidden&&isEsp(kindOf(k)));
@@ -313,9 +319,9 @@ export function App() {
   }
 
   useEffect(()=>{
-    // Never cache a built-in fallback as if it were the user's design.
-    if(layout!==initial || projectEpoch>0) rememberBench(layout);
-  },[layout,projectEpoch]);
+    // Keep the old circuit-only backup available for explicit recovery.
+    if(layout!==boot.circuit || projectEpoch>0) rememberBench(layout);
+  },[layout,projectEpoch,boot]);
 
   function load(project: Project, path: string | null, text: string) {
     if(project.board==='esp8266'||hasLegacyEsp(project.circuit))
@@ -376,12 +382,16 @@ export function App() {
   }
 
   function newProject() {
-    if (mayReplace()) load({...createProject('Untitled', board),circuit:emptyBench()}, null, 'New project');
+    if (mayReplace()) load(blankProject(board), null, 'New project');
   }
 
-  function loadExample(example: "carTwo"|"carFour"|"arm"|"lcd"|"espDev"|"nodeMcu"|"espLcd"|"nodeLcd"|"nano"|"nanoLcd") {
+  function loadExample(example: "blink"|"carTwo"|"carFour"|"arm"|"lcd"|"espDev"|"nodeMcu"|"espLcd"|"nodeLcd"|"nano"|"nanoLcd") {
     if(fileBusy || busy || sim.starting || !mayReplace()) return false;
     try {
+      if(example==='blink'){
+        load({...blinkProject(),circuit:initial}, null, 'Opened Uno LED Blink example');
+        return true;
+      }
       if(example==='carTwo'||example==='carFour'){
         const {name,code,circuit}=carExample(example);
         load({...createProject(name,'uno',cppWorkspace(code)),code,circuit,view:'circuit'},null,name+' · Run simulation to drive');
@@ -430,13 +440,13 @@ export function App() {
     }catch(e){setError(message(e));}
   }
 
-  function openExample() {
+  function recoverCircuit() {
     if (!mayReplace()) return;
-    try {
-      load({...blinkProject(),circuit:initial}, null, 'Opened Uno LED Blink example');
-    } catch (failure) {
-      setError(message(failure));
-    }
+    const circuit = recoveryBench();
+    if (!circuit) return;
+    const id = Object.keys(circuit.parts).find(key=>!circuit.parts[key].hidden && boardFor(key));
+    load({...blankProject(id ? boardFor(id) : undefined),name:'Recovered circuit',circuit}, null, 'Recovered wiring only');
+    changed();
   }
 
   async function openProject() {
@@ -505,6 +515,46 @@ export function App() {
     setMode(next);
   }
 
+  function snapshotProject(workspace: Blockly.WorkspaceSvg) {
+    const generation=generate(workspace,board);
+    const project={
+      ...createProject(name,board,Blockly.serialization.workspaces.save(workspace),generation,created.current),
+      circuit:layout,activePart:currentKey,sketches,
+      hybrid:hybrid&&pairKey?{...hybrid,key:pairKey,code:sourceFor(pairKey)}:undefined,
+      code:draft ?? generation.code,
+      view:mode,
+    };
+    if(draft!==undefined) project.requiredLibraries=cppLibraries(draft);
+    return project;
+  }
+
+  // A WebView may close without an unload event. Commit edits synchronously,
+  // and capture any queued Blockly changes when leaving the page.
+  useLayoutEffect(() => {
+    const workspace = canvas.current;
+    if (!workspace || !revision || (session.warning && !changeCounter.current)) return;
+    const persist = () => {
+      try {
+        saveSession(snapshotProject(workspace), dirty);
+        return true;
+      } catch (failure) {
+        setError('Autosave failed. Save your project manually. ' + message(failure));
+        return false;
+      }
+    };
+    persist();
+    const closing = (event: BeforeUnloadEvent) => {
+      if (!persist() && dirty) event.preventDefault();
+    };
+    const hidden = () => { if (document.hidden) persist(); };
+    window.addEventListener('beforeunload', closing);
+    document.addEventListener('visibilitychange', hidden);
+    return () => {
+      window.removeEventListener('beforeunload', closing);
+      document.removeEventListener('visibilitychange', hidden);
+    };
+  }, [revision,layout,mode,board,currentKey,sketches,hybrid,draft,name,dirty,projectEpoch,session]);
+
   async function save(as: boolean) {
     const workspace = canvas.current;
     if (!workspace) return;
@@ -512,15 +562,7 @@ export function App() {
     setFileBusy(true);
     const counter = changeCounter.current;
     try {
-      const generation=generate(workspace,board);
-      const project={
-        ...createProject(name,board,Blockly.serialization.workspaces.save(workspace),generation,created.current),
-        circuit:layout,activePart:currentKey,sketches,
-        hybrid:hybrid&&pairKey?{...hybrid,key:pairKey,code:sourceFor(pairKey)}:undefined,
-        code:draft ?? generation.code,
-        view:mode,
-      };
-      if(draft!==undefined) project.requiredLibraries=cppLibraries(draft);
+      const project=snapshotProject(workspace);
       const contents = serializeProject(project);
       const filename = projectFilename(project.name);
       const summary=partCount(layout)+' parts · '+layout.wires.length+' wires';
@@ -620,7 +662,7 @@ export function App() {
         setConnected(false);
         setUploadLog('Serial Monitor disconnected for upload.\n');
       }
-      await native.upload(board, port, ready.id, (line) => setUploadLog((previous) => capped(previous, line)));
+      await native.upload(board, port, ready.id, (line) => setUploadLog((previous) => capped(previous, line)),board==='nano'&&oldBootloader);
       setUploadLog((previous) => capped(previous, '\nUpload succeeded.\n'));
       setStatus(`Upload succeeded on ${port}`);
     } catch (failure) {
@@ -667,7 +709,7 @@ export function App() {
           <img className="logo" src="/pinflow.svg" alt="" width="29" height="29" />
           <strong>PinFlow <span>Studio</span></strong>
           <ProjectMenu name={name} rename={v=>{setName(v);changed();}} dirty={dirty} locked={locked}
-            create={newProject} open={openProject} example={openExample} hybridExample={()=>openHybridExample()} wireExample={()=>openHybridExample('I²C')} wirelessExample={openWirelessExample} spiExample={()=>openHybridExample('SPI')} save={save} />
+            create={newProject} open={openProject} recover={!partCount(layout)?recoverCircuit:undefined} example={()=>loadExample('blink')} hybridExample={()=>openHybridExample()} wireExample={()=>openHybridExample('I²C')} wirelessExample={openWirelessExample} spiExample={()=>openHybridExample('SPI')} save={save} />
           <input ref={fileInput} type="file" accept=".json,application/json" onChange={openBrowserFile} hidden />
         </div>
         <nav className="modes" aria-label="Workspace">
@@ -676,15 +718,13 @@ export function App() {
         </nav>
         <div className="actions">
           <div className="action-group">
-            <button aria-label="Arduino Library Manager" title={desktop?'Arduino Library Manager':'Open the Windows app to manage Arduino libraries'}
-              disabled={!desktop||locked||sim.starting} onClick={()=>setLibrariesOpen(true)}><LibraryBig/><span>Libraries</span></button>
             <button onClick={compile} disabled={!desktop||locked||sim.starting} title={desktop?'Compile sketch':'Compile in Windows app'} aria-label="Compile">
               <Check /><span>{busy==='compile'?'Compiling…':'Compile'}</span></button>
             {busy==='compile'&&<button onClick={()=>{cancelRequested.current=true;void native.cancelCompile().catch(e=>setError(message(e)));}} aria-label="Cancel compilation">Cancel</button>}
             <button onClick={upload} disabled={!desktop||locked||!canUpload||sim.starting} aria-label="Upload" title={canUpload?'Compile current code and upload to '+port:desktop?'Select a port and enter valid code':'Open the Windows app to upload'}
               ><Upload /><span>{busy==='upload'?'Uploading…':'Upload'}</span></button>
           </div>
-          <button className="primary" onClick={toggleRun}
+          <button className="primary" data-running={active||sim.starting} onClick={toggleRun}
             title={active||sim.starting?'Stop simulation':peer?'Run both board sketches':powerOnly?'Simulate DC power without compiling':sim.unavailable || (sim.qemu?'Run ESP32 firmware':'Run AVR firmware')}
             aria-label={active||sim.starting?'Stop simulation':'Run simulation'}
             disabled={!sim.starting && !active && ((!powerOnly && !!sim.unavailable)||locked)}>
@@ -714,7 +754,8 @@ export function App() {
 
       <div className="web-layout" hidden={!benchOpen}>{benchOpen && <Suspense fallback={<div style={{flex:1}}>Loading circuit…</div>}>
         <Bench tracks={sim.tracks} muteTracks={sim.muteTracks} openSketch={switchSketch} key={projectEpoch} layout={layout} setLayout={editCircuit} drives={scene.drives.length?scene.drives:undefined} avrKey={mainAvr?.key} pullups={mainAvr?.pullups} tx={mainAvr?.tx} rx={mainAvr?.rx} esp={mainEsp} buttons={sim.buttons} feedback={sim.feedback} tones={scene.tones} pwm={scene.pwm} servoPulseUs={scene.servoPulseUs} frames={scene.lcd} loadExample={loadExample} outputs={mainAvr?.outputs??0} driven={mainAvr?.driven??0} running={active} dc={dc}
-          power={()=>setDC(!dc)} reportDigital={setDigital} reportIssue={setCircuitIssue} library={showLibrary&&!webOpen} inspector={showInspector&&!webOpen}/>
+          power={()=>setDC(!dc)} reportDigital={setDigital} reportIssue={setCircuitIssue} library={panel==='library'&&!webOpen} inspector={webOpen||panel==='library'?'':panel} onPanel={changePanel}
+          onSnapshot={image=>setSnapshot({image,epoch:projectEpoch})}/>
       </Suspense>}
         {preview!=='closed' && <WebPreview layout={layout} key={projectEpoch}
           hidden={!benchOpen || !webOpen || librariesOpen || pairOpen}
@@ -727,7 +768,7 @@ export function App() {
         </aside>
         <div className="work-area">
           <section className="stage" aria-label="Editor" hidden={benchOpen}>
-            <Editor onReady={onReady} active={mode==='blocks'} revision={revision} />
+            <Editor project={name} board={tabLabel(currentKey)} viewCode={()=>openMode('code')} onReady={onReady} active={mode==='blocks'} revision={revision} />
             {mode==='code' && <Source key={currentKey} sketchKeys={keys} current={currentKey} select={switchSketch}
               running={sim.keys} locked={locked} reset={()=>sim.resetBoard(currentKey)}
               run={runTab} disabled={!desktop||locked||dc||!result?.code?.trim()||!mountedKeys.includes(currentKey)}
@@ -757,10 +798,24 @@ export function App() {
             <div className="panel" role="tabpanel" id="panel-upload" hidden={benchOpen||collapsed||tab!=='upload'} aria-labelledby="tab-upload">
               <pre className="console-body" tabIndex={0}>{uploadLog || 'Compile your sketch and select a serial port to upload.'}</pre>
             </div>
-            <SerialMonitor sim={sim} circuit={benchOpen} hidden={benchOpen?!circuitSerial:collapsed || tab!=='serial'} lock={!!busy} port={port} connected={connected} setConnected={setConnected} />
+            <SerialMonitor sim={sim} circuit={benchOpen} close={()=>showCircuitSerial(false)} hidden={benchOpen?!circuitSerial:collapsed || tab!=='serial'} lock={!!busy} port={port} connected={connected} setConnected={setConnected} />
           </section>
         </div>
-        {!benchOpen && showInspector && <aside className="inspector"><Inspector probe={probe} /></aside>}
+        {!benchOpen && showInspector && <aside className="inspector">
+          <h2>Circuit<button title="Open circuit" aria-label="Open circuit" onClick={()=>openMode('circuit')}><ArrowUpRight/></button></h2>
+          <button className="circuit-thumbnail" onClick={()=>openMode('circuit')}>
+            {snapshot?.epoch===projectEpoch&&snapshot.image?<img src={snapshot.image} alt="Return to circuit"/>:<><CircuitBoard/>{partCount(layout)} parts · {layout.wires.length} wires</>}
+          </button>
+          {layout.arm&&<section className="servo-links"><h3>Servo connections</h3>
+            {armKeys.map((id,i)=>{
+              const sig=socketId(id,'SERVO SIG');
+              const link=layout.wires.find(w=>w.a===sig||w.b===sig);
+              return <div key={id}><Gauge/>{jointNames[i]}<code>{link?(link.a===sig?link.b:link.a):'Open'}</code></div>
+            })}
+          </section>}
+          <details key={String(active)} open={active||undefined}><summary>Pin monitor</summary><Inspector probe={probe}/></details>
+          <button className="inspect-board" onClick={()=>{changePanel('all');openMode('circuit')}}><Cpu/>Inspect circuit</button>
+        </aside>}
       </div>
 
       <dialog onClose={()=>setPairOpen(false)} ref={pairDialog} className="pair-dialog">
@@ -807,32 +862,37 @@ export function App() {
         <button className="primary" onClick={()=>pairDialog.current?.close()}>Done</button>
       </dialog>
       <footer>
-        <button title="Toggle library" aria-label="Toggle library" aria-pressed={showLibrary} onClick={()=>{
-          canvas.current?.getToolbox()?.clearSelection();
-          toggleLibrary(!showLibrary);
-        }}><PanelLeft /></button>
-        {benchOpen && <button aria-pressed={webOpen}
-          title={webOpen?'Minimize Web Preview':preview==='minimized'?'Restore Web Preview':'Open Web Preview'}
-          onClick={()=>setPreview(webOpen?'minimized':'visible')}>Web Preview</button>}
-        {benchOpen && <button id="circuit-serial" aria-expanded={circuitSerial} aria-controls="panel-serial"
-          onClick={()=>showCircuitSerial(open=>!open)}><Terminal/>Serial monitor{circuitSerial?<ChevronDown/>:<ChevronUp/>}</button>}
+        {!benchOpen&&<button title="Toggle library" aria-label="Toggle library" aria-pressed={showLibrary} onClick={()=>{
+          canvas.current?.getToolbox()?.clearSelection();toggleLibrary(!showLibrary);
+        }}><PanelLeft /></button>}
+        <button id="circuit-serial" aria-label="Serial monitor" aria-expanded={benchOpen?circuitSerial:!collapsed&&tab==='serial'} aria-controls="panel-serial"
+          onClick={()=>{if(benchOpen)showCircuitSerial(open=>!open);else{setTab('serial');collapse(tab==='serial'&&!collapsed)}}}><Terminal/><span>Serial monitor</span></button>
+        <button aria-pressed={benchOpen&&webOpen} aria-label="Web Preview"
+          title={benchOpen&&webOpen?'Minimize Web Preview':preview==='minimized'?'Restore Web Preview':'Open Web Preview'}
+          onClick={()=>{if(!benchOpen)openMode('circuit');setPreview(benchOpen&&webOpen?'minimized':'visible')}}><Globe/><span>Web preview</span></button>
+            <button aria-label="Arduino Library Manager" title={desktop?'Arduino Library Manager':'Open the Windows app to manage Arduino libraries'}
+              disabled={!desktop||locked||sim.starting} onClick={()=>setLibrariesOpen(true)}><LibraryBig/><span>Libraries</span></button>
         {(mountedKeys.length>1||hybrid)&&<button aria-pressed={sim.keys.length>1} title="Manage board simulations" onClick={()=>{setPairOpen(true);pairDialog.current?.showModal();}}><Link2/>Hybrid</button>}
         <div className="status" role="status" title={status || sim.unavailable || 'Ready'}>
           <i className={active?'dot lit':'dot'} />
           <span className="truncate">{dc?'DC simulation · No code':sim.keys.length>1?sim.runningKeys.length+'/'+sim.keys.length+' running · '+(sim.link||sim.phase):sim.running&&keys.length>1?tabLabel(runKey)+' running':sim.latest?.esp?'ESP32 firmware · QEMU':sim.running?'Simulation running':sim.starting?sim.phase||'Preparing simulation…':sim.preparing||sdk.status||status||'Ready'}</span>
           {sim.latest && (!showInspector || mode === 'circuit') && <code>{elapsed(sim.latest.ms)}</code>}
         </div>
-        <button className={'health '+(issue||errors.length?'problem':'')} onClick={()=>{if(issue){toggleInspector(true);return;}if(benchOpen)openBlocks();setTab('build');collapse(false);}}>
+        <button className={'health '+(issue||errors.length?'problem':'')} onClick={()=>{if(issue){changePanel("all");openMode("circuit");return;}if(benchOpen)openBlocks();setTab('build');collapse(false);}}>
           <CircleCheck />{issue?'Circuit fault':errors.length?errors.length+(errors.length===1?' error':' errors'):'No errors'}</button>
         <div className="hardware">
-          <button className="core" title={(toolError||toolchain?.version||'')+' · Check toolchain'} disabled={!desktop||locked||toolBusy}
-            onClick={()=>{setTab('build');collapse(false);refreshToolchain();}}>{coreLabel}</button>
+          {desktop&&<button className="core" aria-label="Check toolchain" title={coreLabel+' · '+(toolError||toolchain?.version||'Check toolchain')} disabled={locked||toolBusy}
+            onClick={()=>{if(benchOpen)openMode('code');setTab('build');collapse(false);refreshToolchain();}}><Check/></button>}
           <label><Cpu /><select aria-label="Board" value={board} disabled={locked||!!peer||sim.starting} onChange={e=>{
             const id=e.target.value as BoardId;
             const key=boardKey(layout,id)??defaultKey(id);
             if(keys.includes(key)||keys.length>1)switchSketch(key,mode);
             else {setPart(key);setBoard(id);setPin(isAvr(id)?'13':'2');setStatus('');setBuildLog('');setUploadLog('');changed();}
           }}>{supportedBoards.map(id=><option key={id} value={id}>{boards[id].name}</option>)}</select></label>
+          {board==='nano'&&<label title="Nano upload profile"><select aria-label="Nano bootloader" disabled={locked}
+            value={oldBootloader?'old':'standard'} onChange={e=>setOldBootloader(e.target.value==='old')}>
+            <option value="standard">ATmega328P</option><option value="old">Old bootloader</option>
+          </select></label>}
           <label><Link2 /><select aria-label="Port" value={port} disabled={!desktop||locked||connected||portBusy||!ports.length}
             title={selectedPort?.detail ?? (desktop?'Connect a board with a USB data cable and refresh ports.':'Open PinFlow Studio for Windows to use USB.')}
             onChange={e=>setPort(e.target.value)}>
@@ -842,7 +902,7 @@ export function App() {
           <button title="Refresh ports" aria-label="Refresh ports" onClick={refreshPorts} disabled={!desktop||locked||connected||portBusy}>
             <RefreshCw className={portBusy?'spin':''} /></button>
           <Appearance />
-          <button title="Toggle inspector" aria-label="Toggle inspector" aria-pressed={showInspector} onClick={()=>toggleInspector(!showInspector)}><PanelRight /></button>
+          <button title="Toggle inspector" aria-label="Toggle inspector" aria-pressed={benchOpen?!webOpen&&(panel==='part'||panel==='all'):showInspector} onClick={()=>benchOpen?changePanel(!webOpen&&(panel==='all'||panel==='part')?'library':'all'):toggleInspector(!showInspector)}><PanelRight /></button>
         </div>
       </footer>
     </main>

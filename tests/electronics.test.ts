@@ -1,9 +1,9 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {emptyBench,parseBench,type Layout} from '../src/bench.ts';
-import {solveDC} from '../src/dc.ts';
-import {cellVoltage,initialCapacity,motorThermal} from '../src/electronics.ts';
-import {advanceMotor} from '../src/powerParts.ts';
+import {emptyBench,parseBench,type Layout} from '../src/circuit/bench.ts';
+import {solveDC} from '../src/electronics/dc.ts';
+import {cellVoltage,initialCapacity,motorThermal} from '../src/electronics/electronics.ts';
+import {advanceMotor} from '../src/electronics/powerParts.ts';
 const at={x:0,z:0};
 function fixture(parts:Layout['parts'],wires:string[][]):Layout{
  return {parts,wires:wires.map(([a,b])=>({a,b,color:'#123456'}))};
