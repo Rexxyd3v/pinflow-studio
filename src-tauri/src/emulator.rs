@@ -23,7 +23,7 @@ struct Machine {
     token: String,
     child: Child,
     input: SyncSender<Vec<u8>>,
-    events: Receiver<String>,
+    events: std::sync::Arc<Mutex<Receiver<String>>>,
     _dir: tempfile::TempDir,
 }
 impl Drop for Machine {
@@ -103,7 +103,7 @@ pub async fn esp_boot(
     if source.is_empty() || source.len() > 2 * 1024 * 1024 {
         return Err("Invalid sketch size".into());
     }
-    if !matches!(board.as_str(), "esp32" | "nodemcu") {
+    if !matches!(board.as_str(), "esp32" | "nodemcu" | "wroom32u" | "esp32cam") {
         return Err("Expected ESP32 board".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
@@ -183,7 +183,9 @@ fn boot(
             let permit = compiler::simulation(action != Action::Run, batch, || {
                 let _ = output.send("Waiting for the compiler…\n".into());
             })?;
-            let jobs = permit.jobs;
+            let running=state.0.lock().map_err(|_| "Emulator unavailable")?
+                .values().filter(|m| !m.standby).count();
+            let jobs = compiler::live_jobs(permit.jobs,running);
             let _ = output.send(format!("ESP32 simulation · {jobs} compiler jobs\n"));
             let mut args = esp_cache::build_args(&root, &cli, jobs, |line| {
                 let _ = output.send(line.into());
@@ -314,7 +316,7 @@ fn boot(
         token,
         child,
         input,
-        events,
+        events: std::sync::Arc::new(Mutex::new(events)),
         _dir: dir,
     };
     app.state::<Emulator>()
@@ -339,31 +341,60 @@ fn boot(
 }
 
 #[tauri::command]
-pub fn esp_exchange(
-    state: tauri::State<Emulator>,
+pub async fn esp_exchange(
+    state: tauri::State<'_, Emulator>,
     id: u32,
     input: String,
 ) -> Result<Vec<String>, String> {
-    let mut lock = state.0.lock().map_err(|_| "Emulator unavailable")?;
-    let machine = lock.get_mut(&id).ok_or("Simulation stopped")?;
-    if machine
-        .child
-        .try_wait()
-        .map_err(|e| e.to_string())?
-        .is_some()
-    {
-        return Err("QEMU exited. Check Build output.".into());
+    let http=input.lines().any(|line|line.starts_with("radio 687474707c"));
+    let events = {
+        let mut lock = state.0.lock().map_err(|_| "Emulator unavailable")?;
+        let machine = lock.get_mut(&id).ok_or("Simulation stopped")?;
+        if machine.child.try_wait().map_err(|e|e.to_string())?.is_some() {
+            return Err("QEMU exited. Check Build output.".into());
+        }
+        if input.len() > 16384 {
+            return Err("Too much emulator input".into());
+        }
+        if !input.is_empty() {
+            machine.input.try_send(input.into_bytes()).map_err(|_| "QEMU input stalled")?;
+        }
+        machine.events.clone()
+    };
+    if !http {
+        return Ok(events.lock().map_err(|_|"Event queue unavailable")?.try_iter().take(4096).collect());
     }
-    if input.len() > 16384 {
-        return Err("Too much emulator input".into());
+    // Catch a prompt HTTP response and its associated GPIO transitions in
+    // this exchange. Never hold the global board lock during the short wait.
+    tauri::async_runtime::spawn_blocking(move||{
+        let rx=events.lock().map_err(|_|"Event queue unavailable".to_string())?;
+        Ok(collect_control_events(&rx))
+    }).await.map_err(|err|err.to_string())?
+}
+
+fn collect_control_events(rx:&Receiver<String>)->Vec<String>{
+    let until=std::time::Instant::now()+std::time::Duration::from_millis(21);
+    let mut events=Vec::new();
+    while events.len()<4096 {
+        let Some(left)=until.checked_duration_since(std::time::Instant::now()) else{break};
+        let Ok(line)=rx.recv_timeout(left) else{break};
+        let stop=line.starts_with("radio ");
+        events.push(line);
+        if stop {break}
     }
-    if !input.is_empty() {
-        machine
-            .input
-            .try_send(input.into_bytes())
-            .map_err(|_| "QEMU input stalled")?;
+    events.extend(rx.try_iter().take(4096-events.len()));
+    events
+}
+
+#[test]
+fn control_events_keep_motor_and_serial_order(){
+    let (tx,rx)=sync_channel(10);
+    for line in ["gpio 12 1","gpio 13 0","serial 31","radio 7265706c797c"]{
+        tx.send(line.to_string()).unwrap();
     }
-    Ok(machine.events.try_iter().take(4096).collect())
+    assert_eq!(collect_control_events(&rx),["gpio 12 1","gpio 13 0","serial 31","radio 7265706c797c"]);
+    drop(tx);
+    assert!(collect_control_events(&rx).is_empty());
 }
 
 #[tauri::command]

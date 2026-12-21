@@ -109,7 +109,7 @@ export function planUpload(entries:CardFile[],files:Pick<File,'name'|'size'>[]){
   return planned;
 }
 
-export async function cardDirectory(card:string,change?:CardChange):Promise<CardFile[]>{
+export async function cardDirectory(card:string,change?:CardChange,signal?:AbortSignal):Promise<CardFile[]>{
   // Blob streams cannot be awaited inside a live IndexedDB transaction.
   // Preflight large imports before scanning them, then recheck under the write lock.
   const uploads=change&&'add' in change?change.add.map(f=>({name:f.webkitRelativePath||f.name,size:f.size})):[];
@@ -125,12 +125,16 @@ export async function cardDirectory(card:string,change?:CardChange):Promise<Card
   try{
     return await new Promise<CardFile[]>((resolve,reject)=>{
       // Serialize capacity checks and writes across all preview windows.
+      signal?.throwIfAborted();
       const tx=db.transaction(['entries','contents'],change?'readwrite':'readonly');
+      const cancel=()=>{try{tx.abort()}catch{/* Already committed. */}};
+      signal?.addEventListener('abort',cancel,{once:true});
+      const cleanup=()=>signal?.removeEventListener('abort',cancel);
       const entries=tx.objectStore('entries'),contents=tx.objectStore('contents');
       const req=entries.index('volume').getAll(card);
       let rows:CardFile[]=[];
-      tx.oncomplete=()=>resolve(rows.sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true})));
-      tx.onabort=()=>reject(tx.error??new Error('Card operation cancelled.'));
+      tx.oncomplete=()=>{cleanup();resolve(rows.sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true})))};
+      tx.onabort=()=>{cleanup();reject(tx.error??new Error('Card operation cancelled.'))};
       req.onsuccess=()=>{
         rows=req.result;
         try{
@@ -169,6 +173,37 @@ export async function cardDirectory(card:string,change?:CardChange):Promise<Card
           }
         }catch(error){tx.abort();reject(error);}
       };
+    });
+  }finally{db.close();}
+}
+
+// Portable imports use new volume IDs. Commit every card and its recovery
+// mirror together so a quota error cannot leave a partially restored card.
+export async function restoreVolumes(files:{row:CardFile;data:Blob}[]){
+  if(!files.length)return;
+  const volumes=new Map<string,CardFile[]>();
+  for(const {row} of files){
+    if(!volumes.has(row.card))volumes.set(row.card,[]);
+    volumes.get(row.card)!.push(row);
+  }
+  for(const rows of volumes.values()){
+    if(new Set(rows.map(r=>r.name.toLowerCase())).size!==rows.length)throw Error('Duplicate microSD path.');
+    planUpload(rows,[]);
+  }
+  const db=await openStorage();
+  try{
+    await new Promise<void>((resolve,reject)=>{
+      const tx=db.transaction(['entries','contents'],'readwrite');
+      tx.oncomplete=()=>resolve();
+      tx.onabort=()=>reject(tx.error??Error('Could not import microSD files.'));
+      try{
+        const entries=tx.objectStore('entries'),contents=tx.objectStore('contents');
+        for(const {row,data} of files){
+          entries.add(row);
+          contents.add(data,[row.card,row.name]);
+          if(!row.directory)contents.add(data.slice(),[row.card,row.name,'mirror']);
+        }
+      }catch(error){tx.abort();reject(error);}
     });
   }finally{db.close();}
 }
@@ -244,10 +279,10 @@ export function csvRows(text:string,separator=','){
 
 // Finish already-issued writes even if Stop terminates the AVR worker.
 const saves=new Map<string,Promise<void>>();
-export function persistCard(file:CardWrite){
+export function persistCard(file:CardWrite,signal?:AbortSignal){
   const card=file.card;
   const job=(saves.get(card)??Promise.resolve()).then(async()=>{
-    await cardDirectory(card,{save:file});
+    await cardDirectory(card,{save:file},signal);
     window.dispatchEvent(new CustomEvent('pinflow-card-write',{detail:card}));
   }).finally(()=>{if(saves.get(card)===job)saves.delete(card);});
   saves.set(card,job);

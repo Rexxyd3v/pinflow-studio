@@ -16,7 +16,7 @@ try{
     const u=new URL(r.request().url());
     if(u.origin!=='http://localhost')return r.abort();
     const path=u.pathname==='/'?'/index.html':u.pathname;
-    const body=assets.get(path)??(path==='/pinflow.svg'||/^\/parts\/[a-zA-Z]+\.png$/.test(path)?readFileSync('public'+path):null);
+    const body=assets.get(path)??(path==='/pinflow.svg'||/^\/parts\/[a-zA-Z]+\.(?:png|svg)$/.test(path)?readFileSync('public'+path):null);
     if(!body)return r.fulfill({status:404});
     const contentType=({'js':'text/javascript','css':'text/css','html':'text/html','svg':'image/svg+xml'})[path.split('.').pop()]??'application/octet-stream';
     return r.fulfill({body,contentType});

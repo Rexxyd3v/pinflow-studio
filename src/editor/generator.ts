@@ -1,4 +1,3 @@
-import {lcdHelper} from '../electronics/lcd.ts';
 import {cppLibraries} from './cppImport.ts';
 import type * as Blockly from 'blockly';
 import { boards, isAvr, pinError, pinNumber } from '../boards/boards.ts';
@@ -62,8 +61,7 @@ export function generate(workspace: Blockly.Workspace, boardId: BoardId): Genera
   ));
   let usesLcd=false;
   let startsSerial = false;
-  let usesDistance = false;
-  let usesClamp = false;
+  const triggers = new Set<string>(), echoes = new Set<string>();
   const issue = (message: string, block?: Blockly.Block, severity: Diagnostic['severity'] = 'error') =>
     diagnostics.push({ severity, message, blockId: block?.id });
 
@@ -125,10 +123,10 @@ export function generate(workspace: Blockly.Workspace, boardId: BoardId): Genera
       case 'pf_map': return {kind:'map',type:'number',
         values:['VALUE','LOW','HIGH','FROM','TO'].map(name=>input(block,name,['number']))};
       case 'pf_distance': {
-        usesDistance = true;
         const trig = pin(block, 'output', 'TRIG');
         const echo = pin(block, 'digital', 'ECHO');
         if (trig === echo) issue('Choose different trigger and echo pins.', block);
+        triggers.add(trig); echoes.add(echo);
         return { kind: 'distance', type: 'number', trig, echo };
       }
       case 'logic_compare':
@@ -155,7 +153,7 @@ export function generate(workspace: Blockly.Workspace, boardId: BoardId): Genera
       if (!Number.isInteger(value.value) || value.value < 0 || value.value > max) {
         issue(`Enter a whole number from 0 to ${max} for ${name.toLowerCase()}.`, block);
       }
-    } else usesClamp = true;
+    }
     return value;
   }
 
@@ -273,19 +271,23 @@ export function generate(workspace: Blockly.Workspace, boardId: BoardId): Genera
   for (const id of servoPins) {
     if (pwmPins.has(id) || writtenPins.has(id)) issue(`Pin ${id} cannot be shared between servo and digital or PWM output.`);
   }
-  if (isAvr(boardId) && servoPins.size && (pwmPins.has('9') || pwmPins.has('10'))) {
-    issue('The AVR Servo library uses Timer1. Move PWM on pins 9 or 10 to another PWM pin.');
+  if (isAvr(boardId) && servoPins.size) {
+    const groups = boardId==='mega' ? [[5,44,45,46],[1,11,12],[3,2,3,5],[4,6,7,8]] : [[1,9,10]];
+    for(const [timer,...channels] of groups.slice(0, Math.ceil(servoPins.size/12))) {
+      const conflict=channels.find(id=>pwmPins.has(String(id)));
+      if(conflict!==undefined) issue('The AVR Servo library uses Timer'+timer+'. Move PWM on pin '+conflict+' to another PWM pin.');
+    }
   }
   if (!cpp && !startsSerial && usesSerial.size) issue('Add Start serial at the beginning of the program.', usesSerial.values().next().value);
   const useServoLibrary=isAvr(boardId)||boardId==='esp8266';
   const libraries = useServoLibrary && servoPins.size ? ['Servo'] : [];
   if(usesLcd) {
-    libraries.push('Wire');
-    for(const id of isAvr(boardId)?['A4','A5']:boardId==='esp8266'?['4','5']:['21','22']) if(pins[id]) issue(id+' is reserved for LCD I2C.');
+    libraries.push('Wire','LiquidCrystal_I2C');
+    for(const id of boardId==='mega'?['20','21']:isAvr(boardId)?['A4','A5']:boardId==='esp8266'?['4','5']:['21','22']) if(pins[id]) issue(id+' is reserved for LCD I2C.');
   }
   if (diagnostics.some(({ severity }) => severity === 'error')) return { code: '', diagnostics, pins, libraries };
 
-  function emitExpression(expr: Expression): string {
+  function emitExpression(expr: Expression, conditional=false): string {
     switch (expr.kind) {
       case 'number': return Number.isInteger(expr.value) && Math.abs(expr.value) > 2147483647
         ? expr.value.toExponential() : String(expr.value);
@@ -298,16 +300,44 @@ export function generate(workspace: Blockly.Workspace, boardId: BoardId): Genera
       }
       case 'variable': return expr.name;
       case 'read': return `${expr.api}(${expr.pin})`;
-      case 'distance': return `pfDistance(${expr.trig}, ${expr.echo})`;
+      case 'distance': {
+        const duration='echoUs'+temporary++;
+        const pulse=[
+          `digitalWrite(${expr.trig}, LOW)`, 'delayMicroseconds(2)',
+          `digitalWrite(${expr.trig}, HIGH)`, 'delayMicroseconds(10)',
+          `digitalWrite(${expr.trig}, LOW)`,
+        ];
+        const measure=`${duration} = pulseIn(${expr.echo}, HIGH, 30000UL)`;
+        const distance=`${duration} ? ${duration} / 58.0 : -1.0`;
+        if(conditional){
+          // A skipped branch of && or || must not send a trigger pulse.
+          declarations.push(`unsigned long ${duration};`);
+          return '('+[...pulse,measure,distance].join(', ')+')';
+        }
+        declarations.push(...pulse.map(call=>call+';'),`const unsigned long ${measure};`);
+        return '('+distance+')';
+      }
       case 'serialRead': return `Serial.${expr.api}()`;
-      case 'map': return `map(${expr.values.map(emitExpression).join(', ')})`;
-      case 'binary': return `(${emitExpression(expr.left)} ${expr.operator} ${emitExpression(expr.right)})`;
+      case 'map': return `map(${expr.values.map(value=>emitExpression(value,conditional)).join(', ')})`;
+      case 'binary': {
+        const skip=conditional||expr.operator==='&&'||expr.operator==='||';
+        return `(${emitExpression(expr.left,conditional)} ${expr.operator} ${emitExpression(expr.right,skip)})`;
+      }
     }
   }
 
+  let temporary=0;
+  let declarations:string[]=[];
   function count(expr: Expression, max: number): string {
-    const code = emitExpression(expr);
-    return expr.kind === 'number' ? code : `pfClamp(${code}, ${max})`;
+    let code = emitExpression(expr);
+    if(expr.kind==='number') return code;
+    // Arduino constrain() can evaluate its argument several times.
+    if(expr.kind!=='variable'){
+      const name='reading'+temporary++;
+      declarations.push('const double '+name+' = '+code+';');
+      code=name;
+    }
+    return `(unsigned long)constrain(${code}, 0.0, ${max}.0)`;
   }
 
   function servoName(id: string) { return `pf_servo_${id}`; }
@@ -326,7 +356,9 @@ export function generate(workspace: Blockly.Workspace, boardId: BoardId): Genera
 
   function setupLines(): string[] {
     const setup:string[]=[];
-    if(usesLcd) setup.push('  pfLcdBegin();');
+    if(usesLcd) setup.push('  blockLcd.init();','  blockLcd.backlight();');
+    for(const trig of triggers) setup.push('  pinMode('+trig+', OUTPUT);');
+    for(const echo of echoes) setup.push('  pinMode('+echo+', INPUT);');
     for(const id of servoPins) {
       setup.push(useServoLibrary?`  ${servoName(id)}.attach(${id}${boardId==='esp8266'?', 544, 2400':''});`:`  ledcAttach(${id}, 50, 16);`);
     }
@@ -335,7 +367,14 @@ export function generate(workspace: Blockly.Workspace, boardId: BoardId): Genera
 
   function emitBody(body: Statement[], depth: number): string[] {
     const pad = '  '.repeat(depth);
-    return body.flatMap((statement) => emitStatement(statement, depth).map((line) => pad + line));
+    return body.flatMap(statement=>{
+      const outer=declarations;
+      declarations=[];
+      const lines=emitStatement(statement,depth);
+      const result=[...declarations,...lines].map(line=>pad+line);
+      declarations=outer;
+      return result;
+    });
   }
 
   function emitStatement(statement: Statement, depth: number): string[] {
@@ -352,7 +391,7 @@ export function generate(workspace: Blockly.Workspace, boardId: BoardId): Genera
         const angle = count(statement.value, 180);
         return useServoLibrary
           ? [`${servoName(statement.pin)}.write(${angle});`]
-          : [`ledcWrite(${statement.pin}, pfServoDuty(${angle}));`];
+          : [`ledcWrite(${statement.pin}, (544UL + ${angle} * 1856UL / 180UL) * 65536UL / 20000UL);`];
       }
       case 'wait': return [`delay(${count(statement.value, maxWait)});`];
       case 'assign': return [`${statement.name} = ${emitExpression(statement.value)};`];
@@ -369,9 +408,12 @@ export function generate(workspace: Blockly.Workspace, boardId: BoardId): Genera
           ...nested(statement.body), '}',
         ];
       }
-      case 'lcdPrint': return [`pfLcdPrint(${statement.row}, ${statement.col}, String(${emitExpression(statement.value)}));`];
-      case 'lcdClear': return ['pfSend(1, 0);'];
-      case 'lcdLight': return [`pfLight = ${statement.on?8:0}; pfPort(0);`];
+      case 'lcdPrint': return [
+        `blockLcd.setCursor(${statement.col}, ${statement.row});`,
+        `blockLcd.print(String(${emitExpression(statement.value)}).substring(0, ${16-statement.col}));`,
+      ];
+      case 'lcdClear': return ['blockLcd.clear();'];
+      case 'lcdLight': return [statement.on?'blockLcd.backlight();':'blockLcd.noBacklight();'];
       case 'serialBegin': return [`Serial.begin(${statement.baud});`];
       case 'serialPrint': return [`Serial.println(${emitExpression(statement.value)});`];
     }
@@ -381,33 +423,18 @@ export function generate(workspace: Blockly.Workspace, boardId: BoardId): Genera
   for (const name of variables.values()) lines.push(`double ${name} = 0;`);
   if (useServoLibrary) for (const id of servoPins) lines.push(`Servo ${servoName(id)};`);
   if (variables.size || (useServoLibrary && servoPins.size)) lines.push('');
-  if (usesClamp) lines.push('unsigned long pfClamp(double value, unsigned long maximum) {',
-    '  if (!(value > 0)) return 0;', '  if (value >= maximum) return maximum;', '  return (unsigned long)value;', '}', '');
-  if (!useServoLibrary && servoPins.size) lines.push(
-    'uint32_t pfServoDuty(unsigned long angle) {',
-    '  return (544UL + angle * 1856UL / 180UL) * 65536UL / 20000UL;', '}', '',
-  );
-  if (usesDistance) lines.push(
-    'double pfDistance(uint8_t trig, uint8_t echo) {', '  pinMode(trig, OUTPUT);', '  pinMode(echo, INPUT);',
-    '  digitalWrite(trig, LOW);', '  delayMicroseconds(2);', '  digitalWrite(trig, HIGH);',
-    '  delayMicroseconds(10);', '  digitalWrite(trig, LOW);',
-    '  unsigned long duration = pulseIn(echo, HIGH, 30000);', '  return duration ? duration / 58.0 : -1;', '}', '',
-  );
-  if(usesLcd) lines.push(lcdHelper);
+  if(usesLcd) lines.push('LiquidCrystal_I2C blockLcd(0x27, 16, 2);','');
   if(cpp) {
     const body=emitCpp(cpp);
-    // Pure imports preserve all original bytes. Add generated helpers only when a native block needs them.
-    const helpers=lines.slice(2+libraries.length).join('\n').trim();
-    const headers=libraries.filter(name=>!cppLibraries(body).includes(name));
-    const prefix=[...headers.map(name=>`#include <${name}.h>`),helpers].filter(Boolean).join('\n');
+    // Pure imports preserve all original bytes. Add generated declarations only when a native block needs them.
+    const globals=lines.slice(2+libraries.length).join('\n').trim();
+    // Generated global objects must see their class definitions before the pasted code.
+    const headers=libraries.filter(name=>name==='Servo'||name==='LiquidCrystal_I2C'||!cppLibraries(body).includes(name));
+    const prefix=[...headers.map(name=>`#include <${name}.h>`),globals].filter(Boolean).join('\n');
     return {code:prefix?prefix+'\n'+body:body,diagnostics,pins,
       libraries:[...new Set([...libraries,...cppLibraries(body)])]};
   }
-  lines.push('void setup() {');
-  if(usesLcd) lines.push('  pfLcdBegin();');
-  for (const id of servoPins) {
-    lines.push(useServoLibrary ? `  ${servoName(id)}.attach(${id}${boardId==='esp8266'?', 544, 2400':''});` : `  ledcAttach(${id}, 50, 16);`);
-  }
+  lines.push('void setup() {',...setupLines());
   lines.push(...emitBody(entries.pf_setup ?? [], 1), '}', '', 'void loop() {', ...emitBody(entries.pf_loop ?? [], 1), '}', '');
   return { code: lines.join('\n'), diagnostics, pins, libraries };
 }

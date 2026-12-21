@@ -1,10 +1,11 @@
+import {perfSpecs,perfKind,perfSizes,perfKinds,perfHoles,validSolder,type Joint,type PerfKind} from './perfboard.ts';
 import {insideMat,matOptions,type MatSize} from './mat.ts';
 import {headerBoards,headerPins,espFlipHeight,isCarrier,validSettings,type EspSettings,type HeaderKind} from '../boards/esp/espPins.ts';
 import {capacitorRatings,diodeProfiles,type Diode,ledProfiles,resistanceBands,type LedColor} from '../electronics/componentValues.ts';
 
-export type Part = 'dfPlayer' | 'sdModule' | 'microSd' | 'speaker' | HeaderKind | typeof carParts[number] | 'ttMotor' | 'wheel' | 'driver' | 'capacitor' | 'diode' | 'ldr' | 'battery' | 'batteryPair' | 'batteryTriple' | 'batteryQuad' | 'buck' | 'relay' | 'trimmer' | 'activeBuzzer' | 'passiveBuzzer' | 'button' | 'rgb' | 'sonar' | 'servo' | 'lcd' | 'halfboard' | 'fullboard' | 'breadboard' | 'uno' | 'led' | 'resistor';
-export type Point = EspSettings & { x: number; z: number; cardId?:string; pickup?:{board:string;pin:2|3}; usbDrive?:string; usbInserted?:boolean; reader?:string; deck?:string; group?:string; hidden?: boolean; ledColor?:LedColor; resistance?:number; speakerOhms?:4|8|16; wiper?:number; lcdAddress?:number; loadPercent?:number; wheel?:string; rearWheel?:string; capacityMah?:number; chargePercent?:number; uf?:number; rating?:number; diode?:Diode; coil?:5|12; lux?:number; cells?:number; setpoint?:number; showInput?:boolean; activeLow?:boolean; turn?: number; flipped?:boolean; holes?: string[] };
-export type Wire = { a: string; b: string; color: string; bends?: Pick<Point,"x"|"z">[]; flat?:boolean };
+export type Part = PerfKind | 'parcel' | 'camMb' | 'ovLens' | 'dfPlayer' | 'sdModule' | 'microSd' | 'speaker' | HeaderKind | typeof carParts[number] | 'ttMotor' | 'wheel' | 'driver' | 'capacitor' | 'diode' | 'ldr' | 'battery' | 'batteryPair' | 'batteryTriple' | 'batteryQuad' | 'buck' | 'relay' | 'trimmer' | 'activeBuzzer' | 'passiveBuzzer' | 'button' | 'rgb' | 'sonar' | 'servo' | 'lcd' | 'halfboard' | 'fullboard' | 'breadboard' | 'mega' | 'uno' | 'led' | 'resistor';
+export type Point = EspSettings & { x: number; z: number; solder?:Joint[]; support?:string; rise?:number; upright?:boolean; tilt?:number; host?:string; cardId?:string; pickup?:{board:string;pin:2|3}; usbDrive?:string; usbInserted?:boolean; reader?:string; deck?:string; group?:string; hidden?: boolean; ledColor?:LedColor; resistance?:number; speakerOhms?:4|8|16; wiper?:number; lcdAddress?:number; loadPercent?:number; wheel?:string; rearWheel?:string; capacityMah?:number; chargePercent?:number; uf?:number; rating?:number; diode?:Diode; coil?:5|12; lux?:number; cells?:number; setpoint?:number; showInput?:boolean; activeLow?:boolean; turn?: number; flipped?:boolean; holes?: string[] };
+export type Wire = { a: string; b: string; color: string; solid?:boolean; bends?: Pick<Point,"x"|"z">[]; flat?:boolean };
 export type Environment={losses?:boolean;variation?:boolean;bounce?:boolean;sonar?:boolean;light?:number;grip?:number;payload?:number;traction?:number};
 export type Layout = { matSize?:MatSize; physics?:Environment; arm?:boolean; parts: Record<string, Point>; wires: Wire[]; flat?:boolean };
 
@@ -20,12 +21,14 @@ export const colors = {
   Brown:'#814528', Tan:'#c79968', White:'#ffffff', Silver:'#c6cbd3', Gray:'#78818e', Black:'#303239',
 };
 export const sizes = {
-  dfPlayer:[11,11], speaker:[19.3,30], sdModule:[28,12], microSd:[7.5,5.5],
-  chassisTwo:[117,93], chassisFour:[135,95], caster:[19,16], encoderDisc:[11.6,1.6], motorBracket:[10,3], spacer:[3.25,3.25],
-  ttMotor:[39,18.6], wheel:[32.6,12], driver:[15,11.5], nano:[9,24.5], nodeWifi:[12.7,25.5], espDev:[14.1,27], nodeMcu:[12.7,26],
+  ...perfSizes,
+  parcel:[16,11],
+  camMb:[13.5,21.1],ovLens:[6.2,13.4],espCam:[13.5,20.25],dfPlayer:[11,11], speaker:[19.3,30], sdModule:[28,12], microSd:[7.5,5.5],
+  chassisTwo:[100,70], chassisFour:[125,75], caster:[19,16], encoderDisc:[11.6,1.6], motorBracket:[10,3], spacer:[3.25,3.25],
+  ttMotor:[39,18.6], wheel:[32.5,12.15], driver:[15,11.5], nano:[9,24.5], nodeWifi:[12.7,25.5], espDev:[14.1,27], nodeMcu:[12.7,26], wroomU:[13.97,25.21],
   capacitor:[9,4.5], diode:[13,4], ldr:[8,4], battery:[11,48], batteryPair:[21,48],
   batteryTriple:[31,48], batteryQuad:[41,48], buck:[33,18], relay:[23,10],
-  trimmer:[11,10], activeBuzzer:[11,7], passiveBuzzer:[11,7], button:[6,7], rgb:[11.5,5], sonar:[23,17], servo:[23,20], lcd:[55,19], halfboard:[42,28],fullboard:[83,28],breadboard:[24,19], uno: [41,28], resistor: [14,7], led: [11,8] };
+  trimmer:[11,10], activeBuzzer:[11,7], passiveBuzzer:[11,7], button:[6,7], rgb:[11.5,5], sonar:[23,17], servo:[23,20], lcd:[55,19], halfboard:[42,28],fullboard:[83,28],breadboard:[24,19], mega:[55,27], uno: [41,28], resistor: [14,7], led: [11,8] };
 export const initial: Layout = {
   parts: {
     uno:{x:-30,z:0}, breadboard:{x:44,z:0},
@@ -50,6 +53,22 @@ row(18.796,50.8,['SCL','SDA','AREF','GND','D13','D12','D11','D10','D9','D8']);
 row(45.72,50.8,['D7','D6','D5','D4','D3','D2','D1','D0']);
 row(27.94,2.54,['','IOREF','RESET','3V3','5V','GND 1','GND 2','VIN']);
 row(50.8,2.54,['A0','A1','A2','A3','A4','A5']);
+// Arduino A000067 Rev3e CAD, relative to the board centre. XIO is a 2×18 header.
+function megaPad(x:number,y:number,name:string,header=false){
+  sockets.push({part:'mega',id:'MEGA '+name,x:x-50.8,y:header?12.34:12.22,z:26.67-y,...(header?{entry:'header' as const}:{})});
+}
+function megaRow(x:number,y:number,names:string[]){
+  names.forEach((name,i)=>{if(name)megaPad(x+2.54*i,y,name)});
+}
+megaRow(18.796,50.8,['SCL','SDA','AREF','GND','D13','D12','D11','D10','D9','D8']);
+megaRow(45.72,50.8,['D7','D6','D5','D4','D3','D2','D1','D0']);
+megaRow(68.58,50.8,['D14','D15','D16','D17','D18','D19','D20','D21']);
+megaRow(27.94,2.54,['','IOREF','RESET','3V3','5V','GND 1','GND 2','VIN']);
+for(let i=0;i<16;i++)megaPad((i<8?50.8:73.66)+2.54*(i%8),2.54,'A'+i);
+for(let i=0;i<18;i++)for(let j=0;j<2;j++)
+  megaPad(93.98+2.54*j,50.8-2.54*i,i===0?'5V '+(j+1):i===17?'GND '+(j+3):'D'+(20+2*i+j));
+['MISO','5V','SCK','MOSI','RESET','GND'].forEach((name,i)=>
+  megaPad(63.627+2.54*(i%2),30.48-2.54*Math.floor(i/2),'ICSP '+name,true));
 for (const sign of [-1,1]) {
   sockets.push({part:'resistor',id:sign<0?'R1 A':'R1 B',x:sign*10.5,y:7,z:0});
   sockets.push({part:'led',id:sign<0?'LED +':'LED −',x:sign*7,y:7,z:0});
@@ -141,7 +160,7 @@ for(const [name,x] of rgbSockets) sockets.push({part:'rgb',id:'RGB '+name,x,y:7,
 // Horizontal male header on the reverse; socket marker sits on the exposed pin.
 export const lcdPins=['GND','VCC','SDA','SCL'] as const;
 lcdPins.forEach((name,i)=>sockets.push({part:'lcd',id:'LCD '+name,x:-45,y:4.495,z:i*2.54-13.08}));
-for(const part of ['espDev','nodeMcu','nano','nodeWifi'] as const) {
+for(const part of ['espDev','espCam','nodeMcu','wroomU','nano','nodeWifi'] as const) {
   for(const {x,z,id} of headerPins(part)) sockets.push({part,x,z,id,y:11.78,entry:'header'});
 }
 export const nanoIcsp=['MISO','5V','SCK','MOSI','RST','GND'] as const;
@@ -157,11 +176,15 @@ export const lcdFlipHeight=20.2;
 export function dfHeight(base:Point,wired:boolean){
   return base.holes?8.04:wired?17:6.24;
 }
+// Millimetres from the board origin to the bottom USB lip and the pin plane.
+export const cameraMount={center:21.25,depth:9};
 export function socketPoint(base:Point,s:Socket,wired=false) {
   const h=lift(s.part,base);
   if(kindOf(s.part)==='sdModule'&&base.holes)
     return {...worldPoint(base,{x:-s.z,z:0}),y:h+8};
   if(kindOf(s.part)==='dfPlayer')return {...worldPoint(base,s),y:h+dfHeight(base,wired)+s.y};
+  if(kindOf(s.part)==='espCam'&&base.upright)
+    return {...worldPoint(base,{x:s.x,z:Math.min(s.y,6.46)-cameraMount.depth}),y:h+cameraMount.center-s.z};
   if(isCarrier(kindOf(s.part))) {
     const x=base.flipped?-s.x:s.x;
     return {...worldPoint(base,{x,z:s.z}),y:h+espHeight(base,wired,kindOf(s.part)==='nano')+(base.flipped?(isIcsp(s)?-s.y:0):s.y)};
@@ -178,6 +201,9 @@ export function jumperSeat(base:Point,s:Socket) {
   if(kind==='dfPlayer')return {...worldPoint(base,s),direction:{x:0,y:-1,z:0},female:true,y:lift(s.part,base)+dfHeight(base,true)};
   if(isCarrier(kind)) {
     const tip=socketPoint(base,s,true);
+    if(kind==='espCam'&&base.upright){
+      return {...tip,direction:{...spin(0,-1,base.turn??0),y:0},female:true};
+    }
     const sign=base.flipped?-1:1;
     const y=lift(s.part,base)+espHeight(base,true,kind==='nano')+sign*(isIcsp(s)?13.14:6.46);
     return {direction:{x:0,y:isIcsp(s)?sign:-sign,z:0},female:true,x:tip.x,y,z:tip.z};
@@ -197,7 +223,7 @@ export const boardSpecs={
   fullboard:{columns:63,prefix:'BBF',rail:50},
 };
 export type BoardKind=keyof typeof boardSpecs;
-export function isBoard(key:string) {return Object.hasOwn(boardSpecs,kindOf(key));}
+export function isBoard(key:string) {return !!perfKind(key)||Object.hasOwn(boardSpecs,kindOf(key));}
 function makeHoles(part:BoardKind) {
   const {columns,prefix,rail}=boardSpecs[part];
   const list:Socket[]=[];
@@ -214,7 +240,8 @@ function makeHoles(part:BoardKind) {
   }
   return list;
 }
-export const boardHoles={breadboard:makeHoles('breadboard'),halfboard:makeHoles('halfboard'),fullboard:makeHoles('fullboard')};
+const perfPads=Object.fromEntries(perfKinds.map(k=>[k,perfHoles(k)])) as Record<PerfKind,Socket[]>;
+export const boardHoles={...perfPads,breadboard:makeHoles('breadboard'),halfboard:makeHoles('halfboard'),fullboard:makeHoles('fullboard')};
 for(const list of Object.values(boardHoles)) sockets.push(...list);
 export const byId=new Map(sockets.map(s=>[s.id,s]));
 export const parts=Object.keys(initial.parts) as Part[];
@@ -232,10 +259,12 @@ export function nextId(layout:Layout,kind:Part) {
 
 export function pin(key:string,id:string) {
   const kind=kindOf(key);
+  if(kind==='mega'&&!id.startsWith('MEGA '))id='MEGA '+id;
   if(kind===key) return id;
   const n=key.slice(kind.length);
   if(kind==='uno') return 'U'+n+' '+id;
-  return id.replace(/^(BB[HF]?|NANO|WIFI|ESP|MCU|SERVO|SONAR|CAP|DIO|LDR|BAT|PAIR|TRIPLE|QUAD|BUCK|DRV|TT|RELAY|POT|DF|SPK|SD|ABZ|PBZ|RGB|SW|LCD|LED|R1)/,prefix=>(prefix==='R1'?'R':prefix)+n);
+  if(perfKind(key))return id.replace(' ',n+' ');
+  return id.replace(/^(BB[HF]?|MEGA|CAM|NANO|WIFI|ESP|MCU|WROOM|SERVO|SONAR|CAP|DIO|LDR|BAT|PAIR|TRIPLE|QUAD|BUCK|DRV|TT|RELAY|POT|DF|SPK|SD|ABZ|PBZ|RGB|SW|LCD|LED|R1)/,prefix=>(prefix==='R1'?'R':prefix)+n);
 }
 
 const templates=new Map<string,Socket[]>();
@@ -291,6 +320,51 @@ export function boundsOf(key:string,turn=0) {
   return turn%2?[h,w]:[w,h];
 }
 
+// Local X/Z limits in mm from the GLBs and the loose-part stands in benchScene.
+// Keep camera/label margins out of contact tests. Protruding connectors only
+// occupy their own strip, even after a quarter turn or a board flip.
+type Limits=[number,number,number,number];
+const solids:Partial<Record<Part,Limits[]>>={
+  mega:[[-50.8,50.8,-26.67,26.67],[-57.34,-50.8,-17.72,-5.15],[-53.25,-50.8,13.72,22.86]],
+  uno:[[-30,38.58,-26.67,26.67],[-36.54,-30,-17.72,-5.15],[-32.45,-30,13.72,22.86]],
+  nano:[[-8.9,8.9,-21.6,23.59]],espDev:[[-14.11,14.11,-25.91,26.91]],
+  wroomU:[[-13.98,13.98,-24.14,25.22]],
+  nodeMcu:[[-12.71,12.71,-24.14,26.01]],nodeWifi:[[-12.71,12.71,-24.14,25.38]],
+  lcd:[[-40,40,-18,18],[-47.43,-40,-14.34,-4.2]],
+  sdModule:[[-21,21,-12,12],[21,27.76,-7.62,7.62]],
+  dfPlayer:[[-10.15,10.15,-10.25,10.93]],
+  speaker:[[-19.2,19.2,-12.6,12.6],[-2.52,3.7,12.6,29.75]],
+  buck:[[-32.5,32.5,-17.5,17.5]],relay:[[-22.5,22.5,-9,9]],
+  driver:[[-15.21,15,-11.5,11.5]],
+  ttMotor:[[-38.6,33.35,-12.23,11.41],[-25.2,-18.8,-18.6,18.6]],
+  servo:[[-21.93,22.12,-9.3,3.4],[-21.93,-5.16,3.4,17.95]],
+  sonar:[[-22.41,22.41,-1.22,13.78]],
+  led:[[-10,10,-6,6]],resistor:[[-13.5,13.5,-6,6]],button:[[-4.5,4.5,-7.3,7.3]],
+  rgb:[[-11.25,11.25,-4.5,4.5]],trimmer:[[-9.9,9.9,-4.77,4.78],[-2,2,4.78,9.85]],
+  capacitor:[[-8.7,8.7,-3.26,3.26]],ldr:[[-7.7,7.7,-2.56,2.56]],
+  diode:[[-12.7,12.7,-2.57,2.57]],
+  activeBuzzer:[[-10.75,10.75,-6.2,6.2]],passiveBuzzer:[[-10.75,10.75,-6.2,6.2]],
+};
+export const contactGap=.1;
+export function contactBoxes(key:string,p:Point) {
+  const kind=kindOf(key),[w,d]=sizes[kind];
+  const boxes:Limits[]=solids[kind]??(perfKind(key)?[[-w,w,-d,d]]:isBoard(key)?[[-w+.5,w-.5,-d+.5,d-.5]]:
+    isHolder(kind)?[[-w,w,-38.21,38.21],[-6,6,38.21,48]]:[[-w,w,-d,d]]);
+  const flip=p.flipped && (kind==='lcd'||isCarrier(kind))?-1:1;
+  return boxes.map(([left,right,back,front])=>{
+    const center=worldPoint(p,{x:flip*(left+right)/2,z:(back+front)/2});
+    const width=(right-left)/2,depth=(front-back)/2;
+    return (p.turn??0)%2?{...center,w:depth,d:width}:{...center,w:width,d:depth};
+  });
+}
+type ContactBox=ReturnType<typeof contactBoxes>[number];
+function intersects(a:ContactBox,b:ContactBox){
+  return Math.abs(a.x-b.x)<a.w+b.w+contactGap-1e-7 && Math.abs(a.z-b.z)<a.d+b.d+contactGap-1e-7;
+}
+export function contactsOverlap(a:ContactBox[],b:ContactBox[]){
+  return a.some(rect=>b.some(other=>intersects(rect,other)));
+}
+
 export function placedBounds(key:string,p:Point){
   if(kindOf(key)==='sdModule'&&p.holes)return (p.turn??0)%2?[3,12]:[12,3];
   return boundsOf(key,p.turn);
@@ -306,7 +380,7 @@ export function fitsMat(layout:Layout,size:MatSize){
 
 export function available(layout:Layout,s:Socket) {
   const part=layout.parts[s.part];
-  if(!part || part.hidden || (part.holes && !isIcsp(s))) return false;
+  if(!part || part.hidden || (kindOf(s.part)==='espCam'&&!!accessory(layout,s.part,'camMb')) || (part.holes && !isIcsp(s))) return false;
   if(isBoard(s.part)) {
     const hole=worldPoint(part,s);
     const plug:Footprint={...hole,w:1.23,h:1.23};
@@ -318,8 +392,9 @@ export function available(layout:Layout,s:Socket) {
   return true;
 }
 
-function boardAt(layout:Layout,point:Point) {
-  return Object.keys(layout.parts).find(key=>{
+export function boardAt(layout:Layout,point:Point) {
+  return Object.keys(layout.parts).filter(key=>isBoard(key)&&!layout.parts[key].hidden)
+    .sort((a,b)=>lift(b,layout.parts[b])-lift(a,layout.parts[a])).find(key=>{
     const p=layout.parts[key];
     if(!isBoard(key)||p.hidden) return false;
     const [w,h]=boundsOf(key,p.turn);
@@ -372,7 +447,9 @@ const leadPatterns={
   dfPlayer:dfPins.flatMap((row,side)=>row.map((_,i)=>[side*7,i])),
   nano:headerPins('nano').map(s=>[s.dx,s.dz]),
   nodeWifi:headerPins('nodeWifi').map(s=>[s.dx,s.dz]),
+  espCam:headerPins('espCam').map(s=>[s.dx,s.dz]),
   espDev:headerPins('espDev').map(s=>[s.dx,s.dz]),
+  wroomU:headerPins('wroomU').map(s=>[s.dx,s.dz]),
   nodeMcu:headerPins('nodeMcu').map(s=>[s.dx,s.dz]),
   capacitor:[[0,0],[1,0]],diode:[[0,0],[6,0]],ldr:[[0,0],[1,0]],
   trimmer:[[0,0],[1,-1],[2,0]],
@@ -386,33 +463,41 @@ export function isMountable(key:string):key is keyof typeof leadPatterns {
   return Object.hasOwn(leadPatterns,key);
 }
 
+// Mounting uses the lead sockets. A separate ICSP header stays exposed.
+export function hasWiredLeads(layout:Layout,key:string) {
+  return layout.wires.some(w=>[w.a,w.b].some(id=>{
+    const socket=byId.get(id);
+    return socket?.part===key&&!isIcsp(socket);
+  }));
+}
+
 function mount(layout:Layout,key:string,point:Point,boardKey:string,turn:number,assist:boolean) {
   const board=layout.parts[boardKey];
   const kind=kindOf(key);
-  if(!isMountable(kind)) return;
+  if(!isMountable(kind)||hasWiredLeads(layout,key)) return;
+  if(kind==='espCam'&&(layout.parts[key]?.upright||accessory(layout,key,'camMb')))return;
+  const perf=!!perfKind(boardKey);
   const esp=isCarrier(kind)||kind==='dfPlayer';
   const sd=kind==='sdModule';
   if(sd){
-    if(layout.wires.some(w=>[w.a,w.b].some(id=>byId.get(id)?.part===key)))return;
-    if((turn-(board.turn??0))%2!==0)turn=(turn+1)%4;
+    if(!perf&&(turn-(board.turn??0))%2!==0)turn=(turn+1)%4;
   }
   // Always straddle the trench. Never discard jumpers to seat a wired module.
   if(esp) {
-    if(layout.wires.some(w=>[w.a,w.b].some(id=>byId.get(id)?.part===key && !isIcsp(byId.get(id)!)))) return;
-    if((turn-(board.turn??0))%2===0) turn=(turn+1)%4;
+    if(!perf&&(turn-(board.turn??0))%2===0) turn=(turn+1)%4;
   }
   const offsets=leadPatterns[kind].map(([x,z])=>spin(x,z,turn-(board.turn??0)));
   const pairs=[];
   const grid=grids.get(kindOf(boardKey))!;
   for(const left of grid.values()) {
     // Six separate strips, never the common power rails.
-    if(sd&&Math.abs(left.z)>15.241)continue;
+    if(!perf&&sd&&Math.abs(left.z)>15.241)continue;
     // Reject impossible starting rows before probing all 30/38 positions.
-    if(esp && Math.abs(left.z+1.27*offsets.at(-1)!.z)>2.541) continue;
+    if(!perf&&esp && Math.abs(left.z+1.27*offsets.at(-1)!.z)>2.541) continue;
     const contacts=offsets.map(({x,z})=>grid.get(coordinate(left,x,z)));
     if(!contacts.every(contact=>contact!==undefined)) continue;
     const right=contacts.at(-1)!;
-    if(esp && (Math.abs(left.z)>15.241 || Math.abs(right.z)>15.241 || left.z*right.z>=0)) continue;
+    if(!perf&&esp && (Math.abs(left.z)>15.241 || Math.abs(right.z)>15.241 || left.z*right.z>=0)) continue;
     const center=worldPoint(board,{x:(left.x+right.x)/2,z:(left.z+right.z)/2});
     const d=Math.hypot(point.x-center.x,point.z-center.z);
     if(d<=(esp&&assist?14:6)) pairs.push({contacts,center,d});
@@ -421,26 +506,37 @@ function mount(layout:Layout,key:string,point:Point,boardKey:string,turn:number,
     if(i && (!assist || d>3.7)) break;
     const pins=contacts.map(contact=>pin(boardKey,contact.id));
     const shapes=footprints(key,{...center,turn});
+    // No pins through a package already resting on this breadboard.
+    if(Object.entries(layout.parts).some(([id,q])=>id!==key&&q.support===boardKey&&
+      contactBoxes(id,q).some(b=>shapes.some(shape=>overlap(shape,{x:b.x,z:b.z,w:b.w,h:b.d})))))continue;
     const overlaps=Object.entries(layout.parts).some(([other,p])=>
       key!==other && !p.hidden && p.holes &&
       (p.holes.some(id=>pins.includes(id)) || footprints(other,p).some(otherShape=>
         shapes.some(shape=>overlap(shape,otherShape)))));
     if(overlaps) continue;
-    const parts:Layout["parts"]={...layout.parts,[key]:{...componentValues(layout.parts[key]),...center,turn,...(board.deck?{deck:board.deck}:{}),holes:pins}};
+    const parts:Layout["parts"]={...layout.parts,[key]:{...componentValues(layout.parts[key]),...center,turn,...(board.deck?{deck:board.deck}:{}),...(board.rise?{rise:board.rise}:{}),holes:pins}};
     if(sd){
       const [w,d]=placedBounds(key,parts[key]);
       if(!insideMat(layout.matSize,center,w,d))continue;
     }
-    if(kind==='dfPlayer'||sd)for(const [id,p] of Object.entries(parts))if(p.reader===key)
+    if(kind==='espCam')for(const [id,p] of Object.entries(parts))if(p.host===key)
+      parts[id]={...p,...center,turn,deck:board.deck};
+    if(kind==='dfPlayer'||sd||kind==='espCam')for(const [id,p] of Object.entries(parts))if(p.reader===key)
       parts[id]={...p,...cardSeat(parts[key],key)};
     const trial={...layout,parts};
-    if(layout.wires.some(w=>[w.a,w.b].some(id=>id.startsWith('BB') && !available(trial,byId.get(id)!)))) continue;
-    return {...layout,parts,wires:layout.wires.filter(w=>[w.a,w.b].every(id=>byId.get(id)?.part!==key || isIcsp(byId.get(id)!)))};
+    if(layout.wires.some(w=>[w.a,w.b].some(id=>{
+      const socket=byId.get(id);
+      return socket?.part===boardKey&&!available(trial,socket);
+    })))continue;
+    return {...trial,wires:[...layout.wires]};
   }
 }
 
 function componentValues(part:Point|undefined) {
   return {
+    ...(part?.solder?{solder:part.solder}:{}),
+    ...(part?.tilt!==undefined?{tilt:part.tilt}:{}),
+    ...(part?.upright?{upright:true}:{}),
     ...(part?.usbDrive?{usbDrive:part.usbDrive,usbInserted:part.usbInserted}:{}),
     ...(part?.pickup?{pickup:part.pickup}:{}),
     ...(part?.usb!==undefined?{usb:part.usb}:{}),
@@ -474,6 +570,9 @@ export const deckTop=47;
 // The TT gearboxes sit between the plates. Their inner and outer shafts
 // share the tyre's 32.5 mm axis. The caster and wheels touch the ground.
 export function lift(key:string,p:Point) {
+  return (p.rise??0)+baseHeight(key,p);
+}
+function baseHeight(key:string,p:Point) {
   const kind=kindOf(key);
   if(p.reader)return (p.deck?deckTop:0)+(kindOf(p.reader)==='dfPlayer'?4.48:2.18);
   if(!p.deck)return kind==='ttMotor'&&(p.wheel||p.rearWheel)?21:kind==='spacer'?4.8:0;
@@ -485,36 +584,98 @@ export function lift(key:string,p:Point) {
 function localPoint(origin:Point,at:Point){
   return spin(at.x-origin.x,at.z-origin.z,-(origin.turn??0));
 }
+// Millimetres above the support plane, excluding the electrical pin tails.
+const cases:Partial<Record<Part,number>>={
+  parcel:54,mega:16,uno:16,nano:20,espDev:15,nodeMcu:15,wroomU:15,espCam:16,camMb:13,dfPlayer:14,
+  battery:20.5,batteryPair:20.5,batteryTriple:20.5,batteryQuad:20.5,
+  relay:18,buck:13,driver:12,lcd:17,ttMotor:23,speaker:16,sdModule:4.2,
+  wheel:65,sonar:32,servo:38,led:22,rgb:22,button:10,trimmer:19,resistor:13,
+  capacitor:20,diode:14,ldr:24,activeBuzzer:18,passiveBuzzer:18,microSd:1
+};
+export function topOf(key:string,p:Point){
+  const kind=kindOf(key);
+  if(isChassis(key))return deckTop;
+  const height=isBoard(key)?8:kind==='sdModule'&&p.holes?53:
+    kind==='espCam'&&p.upright?43:cases[kind]??12;
+  return lift(key,p)+height;
+}
+export function supports(key:string,p:Point){
+  return !p.hidden&&!p.holes&&!p.host&&!p.reader&&!p.upright&&
+    (isBoard(key)||isHolder(kindOf(key))||['parcel','uno','mega','nano','espDev','nodeMcu','wroomU','lcd','relay','buck','driver','speaker','ttMotor','sdModule'].includes(kindOf(key)));
+}
+// A deliberate drop on a top face is mechanical only. Never invent socket connections.
+export function stackPart(layout:Layout,key:string,base:string,point:Point,turn=layout.parts[key]?.turn??0):Layout|undefined{
+  const parent=layout.parts[base],old=layout.parts[key];
+  // A blocked footprint must never turn into a mechanical-only connection.
+  if(isBoard(base)&&isMountable(kindOf(key)))return;
+  if(!parent||!supports(base,parent)||key===base||isChassis(key)||old?.wheel||old?.rearWheel||
+    ['wheel','caster','motorBracket','spacer','encoderDisc','microSd','ovLens','camMb'].includes(kindOf(key))||
+    layout.arm&&/^servo[234]?$/.test(key))return;
+  if(Object.values(layout.parts).some(p=>p.host===key||p.reader===key||p.support===key||
+      p.holes&&byId.get(p.holes[0])?.part===key))return;
+  const footprint=contactBoxes(base,parent)[0];
+  const [w,d]=boundsOf(key,turn);
+  if(!insideMat(layout.matSize,point,w,d)||Math.abs(point.x-footprint.x)>footprint.w||
+    Math.abs(point.z-footprint.z)>footprint.d)return;
+  const p:Point={...componentValues(old),x:point.x,z:point.z,turn,support:base,rise:topOf(base,parent)-(parent.deck?deckTop:0),
+    ...(parent.deck?{deck:parent.deck}:{}),...(old?.flipped?{flipped:true}:{})};
+  if(!Number.isFinite(p.rise)||(p.rise??0)<=0)return;
+  if(!Number.isFinite(point.x)||!Number.isFinite(point.z))return;
+  const shape=contactBoxes(key,p);
+  for(const [id,q] of Object.entries(layout.parts)){
+    if(id===key||id===base||q.hidden||topOf(id,q)<=lift(key,p)+.001||lift(id,q)>=topOf(key,p)-.001)continue;
+    if(contactsOverlap(shape,contactBoxes(id,q)))return;
+  }
+  return {...layout,parts:{...layout.parts,[key]:p}};
+}
+// Matching cut and mount positions in scripts/car_parts.py, in mm.
+export const casterX=65;
+export const spacerSeats=[-1,1].flatMap(x=>[-1,1].flatMap(z=>[
+  {x:x*91,z:z*45},{x:x*16,z:z*64},
+]));
+export function chassisSpec(kind:Part) {
+  return kind==='chassisFour'
+    ? {motors:[-40,40],motorZ:38.5,well:50.6,slot:119}
+    : {motors:[-20],motorZ:35.5,well:47.6,slot:94};
+}
+
 export function deckAt(layout:Layout,at:Point) {
   return Object.keys(layout.parts).find(key=>{
     const p=layout.parts[key];
     if(!isChassis(key)||p.hidden)return false;
     const {x,z}=localPoint(p,at),u=Math.abs(x),v=Math.abs(z);
-    if(kindOf(key)==='chassisFour'){
-      return u>109 ? ((u-109)/26)**2+(v/95)**2<=1 : v<=(u<=27||u>=107?95:66.2);
+    const kind=kindOf(key),{well}=chassisSpec(kind);
+    if(kind==='chassisFour'){
+      return u>100 ? ((u-100)/25)**2+(v/75)**2<=1 : v<=(u<=26||u>=98?75:well);
     }
-    if(x< -92)return ((x+92)/25)**2+(v/93)**2<=1;
-    if(x>92)return ((x-92)/22)**2+(v/67)**2<=1;
-    return v<=(x<=-90?92:67);
+    if(x< -80)return ((x+80)/20)**2+(v/70)**2<=1;
+    if(x>80)return ((x-80)/20)**2+(v/well)**2<=1;
+    return v<=(x<=-79?70:well);
   });
 }
+export function fitsDeck(layout:Layout,deck:string,key:string,at:Point){
+  if(deckAt(layout,at)!==deck)return false;
+  // Match single-part placement, including a small connector overhang.
+  const [w,d]=boundsOf(key,at.turn);
+  for(const dx of [-.82,.82])for(const dz of [-.82,.82]){
+    if(deckAt(layout,{x:at.x+w*dx,z:at.z+d*dz})!==deck)return false;
+  }
+  return true;
+}
 export function gearSeats(kind:Part) {
-  return (kind==='chassisFour'?[-47,47]:[-33]).flatMap(x=>[-1,1].map(side=>({
-    x,z:side*54,turn:x>0?2:0,side,
+  const {motors,motorZ}=chassisSpec(kind);
+  return motors.flatMap(x=>[-1,1].map(side=>({
+    x,z:side*motorZ,turn:x>0?2:0,side,
   })));
 }
 function fitted(deck:string,base:Point,part:Part,at:Point,turn:number):Point|undefined {
   const kind=kindOf(deck);
   const seats:Point[]=[];
-  if(part==='caster'&&kind==='chassisTwo')seats.push({x:80,z:0});
-  if(part==='spacer'&&kind==='chassisFour'){
-    for(const s of [-1,1])for(const j of [-1,1]){
-      seats.push({x:s*101,z:j*58},{x:s*17,z:j*84});
-    }
-  }
+  if(part==='caster'&&kind==='chassisTwo')seats.push({x:casterX,z:0});
+  if(part==='spacer'&&kind==='chassisFour')seats.push(...spacerSeats);
   for(const m of gearSeats(kind)){
     if(part==='ttMotor')seats.push(m);
-    if(part==='encoderDisc')seats.push({x:m.x+(m.turn?22:-22),z:38.8*m.side,turn:m.turn});
+    if(part==='encoderDisc')seats.push({x:m.x+(m.turn?22:-22),z:m.z-15.2*m.side,turn:m.turn});
     if(part==='motorBracket')for(const s of [-1,1])seats.push({x:m.x,z:m.z+s*10.55,turn:s===1?0:2});
   }
   if(seats.length===0)return ['caster','spacer','wheel','motorBracket','encoderDisc'].includes(part)?undefined:{deck,x:at.x,z:at.z,turn};
@@ -531,12 +692,59 @@ function wheelSeat(motor:Point,slot:typeof slots[number]) {
 }
 
 function cardSeat(module:Point,id:string) {
+  if(kindOf(id)==='espCam')return {...(module.rise?{rise:module.rise}:{}),...worldPoint(module,{x:0,z:-15.46}),turn:((module.turn??0)+1)%4,deck:module.deck};
   const player=kindOf(id)==='dfPlayer';
   const slot=player?{x:0,z:5.98}:module.holes?{x:0,z:sdMount.slotY-sdMount.axis}:{x:sdMount.slotX,z:0};
-  return {...worldPoint(module,slot),turn:((module.turn??0)+(player?3:0))%4,deck:module.deck};
+  return {...(module.rise?{rise:module.rise}:{}),...worldPoint(module,slot),turn:((module.turn??0)+(player?3:0))%4,deck:module.deck};
 }
 
+export function accessory(layout:Layout,key:string,kind:'camMb'|'ovLens'){
+  return Object.keys(layout.parts).find(id=>kindOf(id)===kind&&layout.parts[id].host===key&&!layout.parts[id].hidden);
+}
 export function place(layout:Layout,key:string,point:Point,turn=layout.parts[key]?.turn??0,looseOnly=false):Layout|undefined {
+  const kind=kindOf(key);
+  const parts={...layout.parts};
+  const near=(p:Point)=>!p.hidden&&!p.flipped&&Math.abs(localPoint(p,point).x)<=14&&Math.abs(localPoint(p,point).z)<=21;
+  const wired=(id:string)=>layout.wires.some(w=>[w.a,w.b].some(s=>byId.get(s)?.part===id));
+  if(kind==='camMb'||kind==='ovLens'||kind==='microSd'){
+    for(const [id,p] of Object.entries(parts)){
+      if(kindOf(id)!=='espCam'||!near(p))continue;
+      if(kind==='microSd'){
+        if(Object.entries(parts).some(([k,t])=>k!==key&&t.reader===id))return;
+        parts[key]={...cardSeat(p,id),reader:id,cardId:parts[key]?.cardId??crypto.randomUUID()};
+      }else{
+        const existing=accessory(layout,id,kind);
+        if(existing&&existing!==key||kind==='camMb'&&(p.holes||wired(id)))return;
+        parts[key]={x:p.x,z:p.z,turn:p.turn,host:id,deck:p.deck};
+      }
+      return {...layout,parts};
+    }
+  }
+  if(kind==='espCam'){
+    const attached=Object.keys(parts).filter(k=>parts[k].host===key||parts[k].reader===key);
+    const base=Object.keys(parts).find(id=>kindOf(id)==='camMb'&&!parts[id].host&&near(parts[id]));
+    if(base){
+      if(wired(key)||accessory(layout,key,'camMb')||parts[key]?.flipped)return;
+      point=parts[base];turn=point.turn??0;attached.push(base);
+    }
+    if(attached.some(id=>kindOf(id)==='camMb')&&boardAt(layout,point))return;
+    for(const id of attached)delete parts[id];
+    const placed=placeLoose({...layout,parts},key,point,turn,looseOnly);
+    if(!placed)return;
+    const at=placed.parts[key];
+    for(const id of attached)placed.parts[id]=layout.parts[id].reader?
+      {...layout.parts[id],rise:at.rise,...cardSeat(at,key)}:{...layout.parts[id],x:at.x,z:at.z,turn:at.turn,deck:at.deck,host:key};
+    return placed;
+  }
+  const result=placeLoose(layout,key,point,turn,looseOnly);
+  if(result&&isBoard(key))for(const [id,p] of Object.entries(result.parts)){
+    const h=p.host&&result.parts[p.host];
+    if(h)result.parts[id]={...p,x:h.x,z:h.z,turn:h.turn,deck:h.deck};
+  }
+  return result;
+}
+
+function placeLoose(layout:Layout,key:string,point:Point,turn:number,looseOnly:boolean):Layout|undefined {
   if(!Number.isFinite(point.x)||!Number.isFinite(point.z))return;
   const part=kindOf(key);
   const old=layout.parts[key];
@@ -547,9 +755,11 @@ export function place(layout:Layout,key:string,point:Point,turn=layout.parts[key
   function clear(id:string,at:Point,...skip:(string|undefined)[]) {
     const [w,h]=boundsOf(id,at.turn);
     if(!insideMat(layout.matSize,at,w,h))return false;
+    const boxes=contactBoxes(id,at);
     return Object.entries(next).every(([other,p])=>{
       if(other===id||skip.includes(other)||p.hidden||p.holes)return true;
       if(movingDeck&&p.deck===key)return true;
+      if(p.host&&next[p.host]?.holes&&byId.get(next[p.host].holes![0])?.part===id)return true;
       if(p.reader&&next[p.reader]?.holes&&byId.get(next[p.reader].holes![0])?.part===id)return true;
       if(at.deck===other)return true;
       if(at.deck&&p.deck===at.deck) {
@@ -557,8 +767,7 @@ export function place(layout:Layout,key:string,point:Point,turn=layout.parts[key
         if(bottom!==(lift(other,p)<deckTop))return true;
         if(bottom && kindOf(id)!==kindOf(other))return true;
       }
-      const [ow,oh]=boundsOf(other,p.turn);
-      return Math.abs(at.x-p.x)>=w+ow+1 || Math.abs(at.z-p.z)>=h+oh+1;
+      return !contactsOverlap(boxes,contactBoxes(other,p));
     });
   }
   // A card points contacts-first into the open end of the reader.
@@ -589,7 +798,7 @@ export function place(layout:Layout,key:string,point:Point,turn=layout.parts[key
         return {id,p,at,slot,d:Math.hypot(at.x-point.x,at.z-point.z)};
       })).sort((a,b)=>a.d-b.d);
     for(const {id,p,at,slot,d} of candidates)if(d<=32&&(!p.deck||
-      Math.abs(localPoint(next[p.deck],at).z)>70)&&clear(key,at,id)){
+      Math.abs(localPoint(next[p.deck],at).z)>chassisSpec(kindOf(p.deck)).well)&&clear(key,at,id)){
       next[id]={...p,[slot]:key};
       next[key]=at;
       return {...layout,parts:next};
@@ -599,19 +808,13 @@ export function place(layout:Layout,key:string,point:Point,turn=layout.parts[key
   const position=frame?fitted(frame,next[frame],part,point,turn):{x:point.x,z:point.z,turn};
   if(!position)return;
   const moved:Point={...componentValues(old),...position,...(old?.flipped?{flipped:true}:{})};
-  if(frame&&lift(key,moved)===deckTop){
-    const [w,d]=boundsOf(key,turn);
-    // Allow a small connector overhang, but keep the whole support area on acrylic.
-    for(const dx of [-.82,.82])for(const dz of [-.82,.82]){
-      if(deckAt(layout,{x:moved.x+w*dx,z:moved.z+d*dz})!==frame)return;
-    }
-  }
+  if(frame&&lift(key,moved)===deckTop&&!fitsDeck(layout,frame,key,moved))return;
   if(!clear(key,moved,old?.wheel,old?.rearWheel,inserted))return;
   if(part==='microSd')moved.cardId=old?.cardId??crypto.randomUUID();
   if(inserted){
     const at=cardSeat(moved,key);
     if(!clear(inserted,at,key))return;
-    next[inserted]={...next[inserted],...at};
+    next[inserted]={...next[inserted],rise:moved.rise,...at};
   }
   next[key]=moved;
   for(const slot of slots){
@@ -639,12 +842,41 @@ export function place(layout:Layout,key:string,point:Point,turn=layout.parts[key
     if(p.holes && byId.get(p.holes[0])?.part===key) {
       const delta=turn-(old.turn??0);
       const offset=spin(p.x-old.x,p.z-old.z,delta);
-      next[k]={...p,deck:moved.deck,x:point.x+offset.x,z:point.z+offset.z,turn:((p.turn??0)+delta+4)%4};
+      next[k]={...p,deck:moved.deck,rise:moved.rise,x:point.x+offset.x,z:point.z+offset.z,turn:((p.turn??0)+delta+4)%4};
     }
   }
   if(isBoard(part))for(const [id,p] of Object.entries(next))if(p.reader&&next[p.reader]?.holes)
     next[id]={...p,...cardSeat(next[p.reader],p.reader)};
   return {...layout,parts:next,wires:[...layout.wires]};
+}
+
+// A small pointer overshoot should settle against the edge instead of
+// sending the part back to the start of the drag. Never slide a lead to
+// another socket or move an attachment to another support.
+export function placeNear(layout:Layout,key:string,point:Point){
+  const exact=place(layout,key,point);
+  const kind=kindOf(key);
+  if(exact || (isMountable(kind)&&boardAt(layout,point)) || kind==='microSd'||kind==='wheel')return exact;
+  const deck=deckAt(layout,point);
+  const moving=contactBoxes(key,{...layout.parts[key],...point});
+  const candidates:Point[]=[];
+  for(const [id,p] of Object.entries(layout.parts)){
+    if(id===key||id===deck||p.hidden||p.holes||p.deck===key)continue;
+    for(const b of contactBoxes(id,p))for(const a of moving){
+      if(!intersects(a,b))continue;
+      const dx=a.x-b.x,dz=a.z-b.z;
+      const x=a.w+b.w+contactGap-Math.abs(dx),z=a.d+b.d+contactGap-Math.abs(dz);
+      if(x<=4)candidates.push({x:Math.sign(dx)*x,z:0});
+      if(z<=4)candidates.push({x:0,z:Math.sign(dz)*z});
+    }
+  }
+  candidates.sort((a,b)=>Math.abs(a.x+a.z)-Math.abs(b.x+b.z));
+  for(const shift of candidates){
+    const at={x:point.x+shift.x,z:point.z+shift.z};
+    if(deckAt(layout,at)!==deck)continue;
+    const result=place(layout,key,at,layout.parts[key]?.turn??0,true);
+    if(result)return result;
+  }
 }
 
 export function snapMount(layout:Layout,key:string,point:Point,turn=layout.parts[key]?.turn??0) {
@@ -677,31 +909,33 @@ export function nudgePart(layout:Layout,key:string,arrow:string,azimuth=0):Layou
     return;
   }
   const point={x:p.x+step.x*2.54,z:p.z+step.z*2.54};
-  const moved=place(layout,key,point);
-  if(moved) return moved.wires.length===layout.wires.length?moved:undefined;
+  const moved=(p.support&&stackPart(layout,key,p.support,point))||place(layout,key,point);
+  if(moved && moved.wires.length!==layout.wires.length)return;
   const kind=kindOf(key);
-  if(!isMountable(kind)) return;
-  // A loose part's stand cannot overlap a board. Seat the leads at the
-  // approaching edge instead, without disconnecting any attached jumpers.
-  const [w,h]=boundsOf(key,p.turn);
+  if(!isMountable(kind)||moved?.parts[key].holes) return moved;
+  // Keep the keyboard insertion assist within one millimetre of the edge.
+  // This is independent of the tighter physical clearance for free dragging.
+  const approach=contactBoxes(key,{...p,...point}).map(b=>({...b,w:b.w+Math.abs(step.x),d:b.d+Math.abs(step.z)}));
   for(const [id,board] of Object.entries(layout.parts)) {
     if(!isBoard(id) || board.hidden) continue;
     const [bw,bh]=boundsOf(id,board.turn);
     const x=point.x-board.x,z=point.z-board.z;
-    if(Math.abs(x)>=w+bw+1 || Math.abs(z)>=h+bh+1 || x*step.x+z*step.z>=0) continue;
+    if(!contactsOverlap(approach,contactBoxes(id,board)) || x*step.x+z*step.z>=0) continue;
     if(Math.abs(step.x?z:x)>(step.x?bh:bw)) continue;
     const edge={x:step.x?board.x-step.x*(bw-4):point.x,z:step.z?board.z-step.z*(bh-4):point.z};
+    if(hasWiredLeads(layout,key))return;
     const seated=mount(layout,key,edge,id,p.turn??0,false);
-    if(seated && seated.wires.length===layout.wires.length) return seated;
+    if(seated) return seated.wires.length===layout.wires.length?seated:undefined;
   }
+  return moved;
 }
 
 export function rotatePart(layout:Layout,key:string,step=1) {
   const p=layout.parts[key];
   const turn=((p.turn??0)+step+4)%4;
-  if(p.holes && (isCarrier(kindOf(key))||kindOf(key)==='dfPlayer'||kindOf(key)==='sdModule')) return snapMount(layout,key,p,((p.turn??0)+2)%4);
+  if(p.holes && !perfKind(byId.get(p.holes[0])?.part??"") && (isCarrier(kindOf(key))||kindOf(key)==='dfPlayer'||kindOf(key)==='sdModule')) return snapMount(layout,key,p,((p.turn??0)+2)%4);
   if(p.holes) return snapMount(layout,key,p,turn);
-  return place(layout,key,p,turn);
+  return p.support?stackPart(layout,key,p.support,p,turn):place(layout,key,p,turn);
 }
 
 export function net(id:string) {
@@ -721,16 +955,36 @@ export function removePart(layout:Layout,key:string):Layout {
   }
   // A breadboard and the parts seated in it move and undo as a group.
   for(const [id,p] of Object.entries(next)) {
-    if(p.reader===key){next[id]={...next[id]};delete next[id].reader;}
+    if(p.host===key||p.host&&removed.has(p.host))removed.add(id);
+    if(p.reader===key){next[id]={...next[id]};delete next[id].reader;delete next[id].rise;}
     if(p.holes && byId.get(p.holes[0])?.part===key) removed.add(id);
     for(const slot of slots)if(p[slot]===key){next[id]={...p};delete next[id][slot];}
   }
+  for(const [id,p] of Object.entries(next))if(p.host&&removed.has(p.host))removed.add(id);
+  for(const [id,p] of Object.entries(next))if(p.host&&removed.has(p.host))removed.add(id);
   for(const [id,p] of Object.entries(next))if(p.reader&&removed.has(p.reader)){
-    next[id]={...p};delete next[id].reader;
+    next[id]={...p};delete next[id].reader;delete next[id].rise;
   }
   for(const [id,p] of Object.entries(next))if(p.pickup&&removed.has(p.pickup.board)){
     next[id]={...p};delete next[id].pickup;
   }
+  // Settle stacks after deleting a support, keeping their relative order.
+  const settled=new Set(removed);
+  for(const [id,p] of Object.entries(next).sort((a,b)=>(a[1].rise??0)-(b[1].rise??0))){
+    if(!p.support||!settled.has(p.support))continue;
+    const lower=removed.has(p.support)?next[p.support]?.support:p.support;
+    const q={...p};
+    if(lower&&!removed.has(lower)){
+      q.support=lower;q.rise=topOf(lower,next[lower])-(q.deck?deckTop:0);
+    }else{delete q.support;delete q.rise;}
+    next[id]=q;settled.add(id);
+  }
+  for(const [id,p] of Object.entries(next))if(p.holes&&p.rise){
+    const board=byId.get(p.holes[0])?.part;
+    if(board&&settled.has(board))next[id]={...p,rise:next[board]?.rise};
+  }
+  for(const [id,p] of Object.entries(next))if(p.reader&&p.rise!==next[p.reader]?.rise)
+    next[id]={...p,rise:next[p.reader]?.rise};
   for(const id of removed) {
     if(parts.includes(id as Part)) next[id]={x:0,z:0,hidden:true};
     else delete next[id];
@@ -739,6 +993,16 @@ export function removePart(layout:Layout,key:string):Layout {
   const result={...layout,parts:next,wires};
   if(layout.arm && /^servo[234]?$/.test(key))delete result.arm;
   return result;
+}
+
+export function cameraKit():Layout {
+  let layout=emptyBench();
+  for(const key of ['espCam','camMb','ovLens']){
+    const next=place(layout,key,{x:0,z:0});
+    if(!next)throw new Error('Could not assemble ESP32-CAM');
+    layout=next;
+  }
+  return layout;
 }
 
 export function emptyBench():Layout {
@@ -761,14 +1025,33 @@ export function parseBench(value:unknown):Layout {
       }
     }
     if([saved,...saved.wires].some(item=>item.flat!==undefined && typeof item.flat!=='boolean')) return invalid();
-    if(parts.some(k=>!saved.parts[k]) || Object.keys(saved.parts).some(k=>!/^(dfPlayer|speaker|sdModule|microSd|chassisTwo|chassisFour|caster|encoderDisc|motorBracket|spacer|nano|nodeWifi|espDev|nodeMcu|driver|ttMotor|wheel|capacitor|diode|ldr|battery|batteryPair|batteryTriple|batteryQuad|buck|relay|trimmer|activeBuzzer|passiveBuzzer|button|rgb|sonar|servo|lcd|uno|breadboard|halfboard|fullboard|led|resistor)([2-9]|[1-9]\d+)?$/.test(k))) return invalid();
+    if(parts.some(k=>!saved.parts[k]) || Object.keys(saved.parts).some(k=>!/^(perf(?:Green|Brown)[SML]|parcel|dfPlayer|speaker|sdModule|microSd|chassisTwo|chassisFour|caster|encoderDisc|motorBracket|spacer|nano|nodeWifi|espDev|espCam|ovLens|camMb|nodeMcu|wroomU|driver|ttMotor|wheel|capacitor|diode|ldr|battery|batteryPair|batteryTriple|batteryQuad|buck|relay|trimmer|activeBuzzer|passiveBuzzer|button|rgb|sonar|servo|lcd|uno|mega|breadboard|halfboard|fullboard|led|resistor)([2-9]|[1-9]\d+)?$/.test(k))) return invalid();
 
     const attached=new Set<string>();
     const cards=new Set<string>();
     for(const key in saved.parts) {
       const p=saved.parts[key];
       const kind=kindOf(key);
-      if(p.pickup!==undefined&&(kind!=='encoderDisc'||!p.pickup||typeof p.pickup.board!=='string'||!/^(uno|nano)\d*$/.test(p.pickup.board)||!saved.parts[p.pickup.board]||saved.parts[p.pickup.board].hidden||![2,3].includes(p.pickup.pin)))return invalid();
+      if(p.solder!==undefined){
+        const perf=perfKind(key);
+        if(!perf||!validSolder(perfSpecs[perf],p.solder))return invalid();
+      }
+      if(p.support!==undefined||p.rise!==undefined&&!p.holes&&!p.reader){
+        const parent=p.support&&saved.parts[p.support];
+        if(typeof p.support!=='string'||!parent||!supports(p.support,parent)||parent.deck!==p.deck||
+          p.hidden||p.host||p.holes||p.reader||!Number.isFinite(p.rise)||(p.rise??0)<=0||
+          Math.abs(p.rise!+(p.deck?deckTop:0)-topOf(p.support,parent))>.01)return invalid();
+      }
+      if(p.tilt!==undefined&&(kind!=='espCam'||!Number.isFinite(p.tilt)||p.tilt<0||p.tilt>90))return invalid();
+      if(p.upright!==undefined&&(kind!=='espCam'||typeof p.upright!=='boolean'||p.upright&&(p.holes||p.flipped)))return invalid();
+      if(p.host!==undefined){
+        if(typeof p.host!=='string'||kindOf(p.host)!=='espCam'||!['camMb','ovLens'].includes(kind))return invalid();
+        const parent=saved.parts[p.host],slot=p.host+':'+kind;
+        if(!parent||parent.hidden||parent.flipped||p.hidden||attached.has(slot)||kind==='camMb'&&parent.holes||
+          p.deck!==parent.deck||Math.hypot(p.x-parent.x,p.z-parent.z)>.01||(p.turn??0)!==(parent.turn??0))return invalid();
+        attached.add(slot);
+      }
+      if(p.pickup!==undefined&&(kind!=='encoderDisc'||!p.pickup||typeof p.pickup.board!=='string'||!/^(uno|nano|mega)\d*$/.test(p.pickup.board)||!saved.parts[p.pickup.board]||saved.parts[p.pickup.board].hidden||![2,3].includes(p.pickup.pin)))return invalid();
       if(p.usbDrive!==undefined||p.usbInserted!==undefined){
         if(kind!=='dfPlayer'||typeof p.usbInserted!=='boolean'||typeof p.usbDrive!=='string'||
           !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(p.usbDrive)||cards.has(p.usbDrive))return invalid();
@@ -778,9 +1061,10 @@ export function parseBench(value:unknown):Layout {
         if(typeof p.cardId!=='string'||!/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(p.cardId)||cards.has(p.cardId))return invalid();
         cards.add(p.cardId);
         if(p.reader!==undefined){
-          if(typeof p.reader!=='string'||!['dfPlayer','sdModule'].includes(kindOf(p.reader))||attached.has(p.reader))return invalid();
+          if(typeof p.reader!=='string'||!['dfPlayer','sdModule','espCam'].includes(kindOf(p.reader))||attached.has(p.reader))return invalid();
           const base=saved.parts[p.reader];
-          if(!base||base.hidden||p.hidden)return invalid();
+        if(p.rise!==base?.rise)return invalid();
+          if(!base||base.hidden||p.hidden||base.flipped&&kindOf(p.reader)==='espCam')return invalid();
           const seat=cardSeat(base,p.reader);
           if(p.deck!==seat.deck||p.turn!==seat.turn||Math.hypot(seat.x-p.x,seat.z-p.z)>.01)return invalid();
           attached.add(p.reader);
@@ -790,7 +1074,7 @@ export function parseBench(value:unknown):Layout {
       if(p.group!==undefined&&(typeof p.group!=='string'||!/^group[1-9][0-9]{0,7}$/.test(p.group)))return invalid();
       if(p.deck!==undefined&&(typeof p.deck!=='string'||!isChassis(p.deck)||isChassis(key)||
         !saved.parts[p.deck]||saved.parts[p.deck].hidden||p.hidden))return invalid();
-      if(isCarrier(kind)?!validSettings(kind,p):p.gpio!==undefined||(p.usb!==undefined&&(kind!=='uno'||typeof p.usb!=='boolean'))) return invalid();
+      if(isCarrier(kind)?!validSettings(kind,p):p.gpio!==undefined||(p.usb!==undefined&&(kind!=='uno'&&kind!=='mega'||typeof p.usb!=='boolean'))) return invalid();
       for(const slot of slots){
         const id=p[slot];
         if(id===undefined)continue;
@@ -820,32 +1104,32 @@ export function parseBench(value:unknown):Layout {
       if(!Number.isFinite(p.x)||!Number.isFinite(p.z)||(p.holes!==undefined && (!Array.isArray(p.holes) || !isMountable(kindOf(key)) || p.holes.length!==leadPatterns[kindOf(key) as keyof typeof leadPatterns].length || new Set(p.holes).size!==p.holes.length))) return invalid();
     }
     const valid=new Set(getSockets(saved).map(s=>s.id));
+    const occupiedPads=new Set<string>();
     for(const [key,p] of Object.entries(saved.parts)) {
       if(!p.holes) continue;
       const board=byId.get(p.holes[0])?.part;
       if(!board || !isBoard(board) || p.holes.some(id=>!valid.has(id)||byId.get(id)?.part!==board)) return invalid();
+      const base=saved.parts[board];
       const kind=kindOf(key);
-      if(kind==='sdModule'){
-        const base=saved.parts[board];
-        if(base.hidden||base.deck!==p.deck||p.holes.some((id,i)=>{
-          const hole=byId.get(id)!;
-          const a=worldPoint(base,hole),b=socketPoint(p,byId.get(pin(key,'SD '+sdPins[i]))!);
-          return Math.abs(hole.z)>15.241||Math.hypot(a.x-b.x,a.z-b.z)>.01;
-        }))return invalid();
-      }
-      if(isCarrier(kind)||kind==='dfPlayer') {
-        const row=kind==='dfPlayer'?sockets.filter(s=>s.part===kind):headerPins(kind);
-        if(p.holes.some((id,i)=>{
-          const hole=byId.get(id)!;
-          const a=worldPoint(saved.parts[board],hole),b=worldPoint(p,row[i]);
-          return Math.abs(hole.z)>15.241 || Math.hypot(a.x-b.x,a.z-b.z)>.01;
-        })) return invalid();
+      if(!base||base.hidden||p.hidden||p.rise!==base.rise||p.deck!==base.deck||!isMountable(kind))return invalid();
+      // Use the same centred lead pattern as mount(), including polarity,
+      // rotated headers and the offset middle leg of a trimmer.
+      const pattern=leadPatterns[kind],last=pattern.at(-1)!;
+      for(const [i,id] of p.holes.entries()){
+        if(occupiedPads.has(id))return invalid();
+        occupiedPads.add(id);
+        const hole=byId.get(id)!;
+        const [dx,dz]=pattern[i];
+        const lead=worldPoint(p,{x:(dx-last[0]/2)*2.54,z:(dz-last[1]/2)*2.54});
+        const actual=worldPoint(base,hole);
+        if(Math.hypot(lead.x-actual.x,lead.z-actual.z)>.01)return invalid();
+        if(!perfKind(board)&&(kind==='sdModule'||kind==='dfPlayer'||isCarrier(kind))&&Math.abs(hole.z)>15.241)return invalid();
       }
     }
     const ends=saved.wires.flatMap(w=>[w.a,w.b]);
     if(new Set(ends).size!==ends.length) return invalid();
     if(saved.arm!==undefined && (typeof saved.arm!=='boolean'||(saved.arm&&['servo','servo2','servo3','servo4'].some(k=>!saved.parts[k]||saved.parts[k].hidden))))return invalid();
-    if(saved.wires.every(w=>/^#[a-f0-9]{6}$/i.test(w.color) && (w.bends===undefined || (Array.isArray(w.bends) && w.bends.every(p=>Number.isFinite(p.x)&&Number.isFinite(p.z)))) && [w.a,w.b].every(id=>valid.has(id)&&available(saved,byId.get(id)!)))) return saved;
+    if(saved.wires.every(w=>(w.solid===undefined||typeof w.solid==='boolean') && (w.flat===undefined||typeof w.flat==='boolean') && /^#[a-f0-9]{6}$/i.test(w.color) && (w.bends===undefined || (Array.isArray(w.bends) && w.bends.every(p=>Number.isFinite(p.x)&&Number.isFinite(p.z)))) && [w.a,w.b].every(id=>valid.has(id)&&available(saved,byId.get(id)!)))) return saved;
   } catch {
     return invalid();
   }
@@ -890,11 +1174,13 @@ export function recoveryBench() {
 
 export function rememberBench(layout:Layout) {
   try {
+    const json=JSON.stringify(layout);
+    if(hasLegacyEsp(parseBench(JSON.parse(json))))return;
     if(!partCount(layout)) {
       const previous=storedBench(benchKey);
       if(previous && partCount(previous)) localStorage.setItem(backupKey,JSON.stringify(previous));
     }
-    localStorage.setItem(benchKey,JSON.stringify(layout));
+    localStorage.setItem(benchKey,json);
   } catch { /* Project files are independent of local storage. */ }
 }
 
@@ -923,11 +1209,16 @@ export function lcdExample(kind?:HeaderKind):Layout {
     layout.parts.lcd={x:39,z:0};
     const dev=kind==='espDev', wifi=kind==='nodeWifi', nano=kind==='nano';
     layout.wires=[
-      {a:nano?'NANO GND1':wifi?'WIFI GND2':dev?'ESP GND2':'MCU GND2',b:'LCD GND',color:colors.Black},
-      {a:nano?'NANO 5V':wifi?'WIFI VIN':dev?'ESP VIN':'MCU 5V',b:'LCD VCC',color:colors.Red},
-      {a:nano?'NANO A4':wifi?'WIFI D2':dev?'ESP D21':'MCU P21',b:'LCD SDA',color:colors.Green},
-      {a:nano?'NANO A5':wifi?'WIFI D1':dev?'ESP D22':'MCU P22',b:'LCD SCL',color:colors.Yellow},
+      {a:nano?'NANO GND1':wifi?'WIFI GND2':dev?'ESP GND2':kind==='wroomU'?'WROOM GND2':'MCU GND2',b:'LCD GND',color:colors.Black},
+      {a:nano?'NANO 5V':wifi?'WIFI VIN':dev?'ESP VIN':kind==='wroomU'?'WROOM 5V':'MCU 5V',b:'LCD VCC',color:colors.Red},
+      {a:nano?'NANO A4':wifi?'WIFI D2':dev?'ESP D21':kind==='wroomU'?'WROOM IO21':'MCU P21',b:'LCD SDA',color:colors.Green},
+      {a:nano?'NANO A5':wifi?'WIFI D1':dev?'ESP D22':kind==='wroomU'?'WROOM IO22':'MCU P22',b:'LCD SCL',color:colors.Yellow},
     ];
+    if(kind==='wroomU'){
+      // Run 5 V around the USB end, away from the antenna and module markings.
+      layout.wires[1].flat=true;
+      layout.wires[1].bends=[{x:-74,z:31},{x:-25,z:31},{x:-25,z:-10.54}];
+    }
     return layout;
   }
   return {

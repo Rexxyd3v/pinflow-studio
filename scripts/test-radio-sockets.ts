@@ -33,7 +33,7 @@ try{
   }
   // The client may print ROLE? before the server is ready; send its role once
   // after association is possible. A duplicate role byte is harmless afterwards.
-  let clientStarted=false;
+  let clientStarted=false,phase=0;
   const start=Date.now();
   while(Date.now()-start<90000){
     if(text.get('server')!.includes('SERVER READY')&&!clientStarted){
@@ -46,7 +46,18 @@ try{
     if(failed)throw new Error(failed);
     const server=text.get('server')!,client=text.get('client')!;
     assert.doesNotMatch(server+client,/FAIL|panic|Guru Meditation/);
-    if(client.includes('LED PASS')&&server.includes('HTTP SENT')&&[server,client].every(s=>s.includes('TCP PASS')&&s.includes('UDP PASS'))){
+    if(!phase&&[server,client].every(s=>s.includes('TCP PASS')&&s.includes('UDP PASS'))){
+      assert.doesNotMatch(client,/LED PASS/);
+      children[0].stdin!.write('sensor 18 0 1 0\n');
+      phase=1;
+    }else if(phase===1&&client.includes('LED PASS')&&server.includes('HTTP SENT')){
+      children[0].stdin!.write('sensor 18 3300 2 0\n');
+      children[1].stdin!.write('72\n');
+      phase=2;
+    }else if(phase===2&&client.includes('REJOINED')){
+      children[0].stdin!.write('sensor 18 0 1 0\n');
+      phase=3;
+    }else if(phase===3&&/REJOINED[\s\S]*LED PASS/.test(client)){
       assert.match(client,/DNS=1/);assert.match(client,/SCAN=[1-9]/);
       console.log('PASS: two real QEMU firmware instances exchange binary UDP and TCP using virtual DNS/Wi-Fi.');
       console.log(server.trim());console.log(client.trim());
@@ -54,6 +65,6 @@ try{
     }
     await sleep(20);
   }
-  assert.match(text.get('client')!,/LED PASS/);
+  assert.match(text.get('client')!,/LED PASS[\s\S]*REJOINED[\s\S]*LED PASS/);
   assert.ok([...text.values()].every(s=>s.includes('TCP PASS')&&s.includes('UDP PASS')),JSON.stringify([...text]));
 }finally{for(const child of children)child.kill();}

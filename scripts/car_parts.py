@@ -52,76 +52,71 @@ def chassis(four):
     p.part='Upper deck'
     def bow(x,depth,width):
         return [(x+depth*cos(i*pi/64),width*sin(i*pi/64)) for i in range(-32,33)]
-    def shoulder(s):
-        return [(x,s*y) for x,y in [(107,93),(107,67.2),(106,66.2),(28,66.2),
-            (27,67.2),(27,93),(25,95),(-25,95),(-27,93),(-27,67.2),(-28,66.2),
-            (-106,66.2),(-107,67.2),(-107,93)]]
     def cross(x,y):
         v=[(-4,-9),(4,-9),(4,-4),(9,-4),(9,4),(4,4),(4,9),(-4,9),(-4,4),(-9,4),(-9,-4),(-4,-4)]
         return [(x+a,y+b) for a,b in v]
+    # Keep the stock 65 mm tyre, TT shaft, bracket and screw dimensions.
+    # The wheel openings start just beyond the outer clip tabs.
     if four:
-        nose=bow(109,26,95)
-        outline=nose+shoulder(1)+[(-x,-y) for x,y in nose]+shoulder(-1)[::-1]
+        nose=bow(100,25,75)
+        side=[(98,73),(98,51.6),(97,50.6),(27,50.6),(26,51.6),(26,73),(24,75)]
+        upper=side+[(-x,y) for x,y in side[::-1]]
+        outline=nose+upper+[(-x,-y) for x,y in nose]+[(-x,-y) for x,y in upper]
     else:
-        # Single deck, flared front bumper and rounded caster end.
-        end=bow(92,22,67)
-        upper=[(-88,67),(-90,69),(-90,92),(-91,93)]
-        outline=end+upper+[(-x,-y) for x,y in bow(92,25,93)]+[(x,-y) for x,y in upper[::-1]]
+        end=bow(80,20,47.6)
+        upper=[(-78,47.6),(-79,48.6),(-79,69)]
+        outline=end+upper+[(-x,-y) for x,y in bow(80,20,70)]+[(x,-y) for x,y in upper[::-1]]
     holes=[]
     for k in ([-1,1] if four else [-1]):
-        center=109 if four else 92
-        holes.append(oval(k*(center+20),0,3.2,69))
+        center=100 if four else 80
+        holes.append(oval(k*(119 if four else 94),0,3.2,66))
         for s in [-1,1]:
-            holes.append(oval(k*(center+14),s*56,3.2,32,angle=k*s*.22))
-            for y in [19,29,39]:
-                holes.append(oval(k*(center-9),s*y,7.8,4.3,.45))
-            for y in [40,75]:
-                holes.append(circle(k*(center+(4 if y==75 else 1)),s*y,1.44))
+            holes.append(oval(k*(center+(15 if four else 11)),s*46,3.2,23,angle=k*s*.32))
+            for y in [15,24,33]:
+                holes.append(oval(k*(center-6),s*y,7.8,4.3,.45))
+            for y in [38,60]:
+                holes.append(circle(k*(center+3),s*y,1.44))
             if four:
-                holes.append(circle(k*101,s*58,1.71))
-                holes.append(cross(k*67,s*27))
-                for x in [52,82]:holes.append(circle(k*x,s*27,1.71))
-                holes.append(oval(k*32,s*39,15,3.6,.46))
-                holes.append(circle(k*45,s*6,1.68))
+                holes.append(circle(k*91,s*45,1.71))
+                holes.append(cross(k*61,s*9.6))
+                for x in [46,76]:holes.append(circle(k*x,s*10,1.71))
+                holes.append(oval(k*19,s*32,12,3.6,.46))
+                holes.append(circle(k*36,s*6,1.68))
             else:
-                for x in [-68,-51,-34,-17]:
-                    holes.append(circle(x,s*29,1.52))
-                for x in [-58,-27]:
-                    holes.append(oval(x,s*21,6,3,.4))
-                holes.append(cross(-44,19*s))
-                for x in [-69,-50,-32,-15,1]:
-                    holes.append(circle(x,56*s,1.64))
-                holes.append(oval(-15,s*39,3.2,12,.45))
-            x=k*(47 if four else 33)
-            # TT clip tabs and inboard encoder slot.
+                for x in [-64,-51,-39,-22,-6]:
+                    holes.append(circle(x,36*s,1.64))
+                for x in [-66,-26]:
+                    holes.append(oval(x,s*15,6,3,.4))
+                holes.append(oval(-2,s*25,3.2,12,.45))
+            x=k*(40 if four else 20)
+            motor_z=38.5 if four else 35.5
             for j in [-1,1]:
                 for u in [-8,5]:
-                    holes.append(oval(x-u*k,s*(54+j*10.55),5.8,2.35,.22))
-            holes.append(oval(x+k*22,s*38.8,24,3.8,.38))
-        holes.append(circle(k*99,0,10.3) if four else oval(-81,0,11,22,.62))
+                    holes.append(oval(x+u*s*j,s*(motor_z+j*10.55),5.8,2.35,.22))
+            holes.append(oval(x+k*22,s*(motor_z-15.2),24,3.8,.38))
+        holes.append(circle(k*88,0,9) if four else oval(-72,0,11,18,.62))
     if four:
         for s in [-1,1]:
-            for x in [-17,17]: holes.append(circle(x,s*84,1.65))
-            holes.append(circle(0,s*67,1.72))
-            holes.append(oval(0,s*58,4.2,11,.35))
+            for x in [-16,16]: holes.append(circle(x,s*64,1.65))
+            holes.append(circle(0,s*63,1.72))
+            holes.append(oval(0,s*48,4.2,11,.35))
             for x in [-11,11]:holes.append(circle(x,s*16,1.4))
-        for x in [-24,24]: holes.append(circle(x,0,1.65))
-        holes.append(circle(0,0,1.65))
+        for x in [-24,0,24]: holes.append(circle(x,0,1.65))
     else:
         holes.append(circle(4,0,10.25))
         holes.append(oval(-36,0,19.4,12.7,.84))
         holes.append(oval(24,0,7.75,25,.75))
         for s in [-1,1]:
-            for x in [16,26,36,46,56,66,76,86]:
-                holes.append(circle(x,59*s,1.62))
-            for x in [33,45,57,69]:
-                holes.append(oval(x,49*s,6.3,8.1,.38))
-            for x in [43,59,75,91]:
-                holes.append(circle(x,32*s,1.68))
-            for x in [67,93]:holes.append(circle(x,s*12,1.65))
-            for x in [54,103]:holes.append(circle(x,s*8,1.7))
-            holes.append(circle(7,23*s,1.72))
-        holes.append(circle(80,0,5.04))
+            for x in [9,19,29,39,49,59,69,79]:
+                holes.append(circle(x,42*s,1.62))
+            for x in [30,43,56,69]:
+                holes.append(oval(x,32*s,6.3,8.1,.38))
+            for x in [36,52,68,84]:
+                holes.append(circle(x,22*s,1.68))
+            for x in [52,78]:holes.append(circle(x,s*12,1.65))
+            for x in [42,90]:holes.append(circle(x,s*8,1.7))
+            holes.append(circle(10,23*s,1.72))
+        holes.append(circle(65,0,5.04))
     sheet(outline,holes,44,3)
     if four:
         p.part='Lower deck'

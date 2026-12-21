@@ -230,7 +230,15 @@ impl Mailbox {
         let mut ready = false;
         let mut previous_baud = 0;
         loop {
-            thread::sleep(Duration::from_millis(5));
+            // Wake on incoming host data. Do not delay controls by a full poll.
+            // Leave the standby start message in the queue until the CPU is ready.
+            if ready {
+                match rx.recv_timeout(Duration::from_millis(5)) {
+                    Ok(line)=>{self.command(&line,&mut host,&mut radio);},
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout)=>{},
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected)=>return,
+                }
+            }else{thread::sleep(Duration::from_millis(5));}
             if self.read(0) != MAGIC {
                 continue;
             }

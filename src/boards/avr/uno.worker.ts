@@ -10,11 +10,12 @@ import {LcdNetwork,type LcdBus} from '../../electronics/lcd.ts';
 
 const network=new LcdNetwork();
 const serial:UnoSerial={incoming:[],outgoing:[],listening:false};
+const aux:UnoSerial[]=Array.from({length:3},()=>({outgoing:[],incoming:[],listening:false}));
 const usb:number[]=[];
 const decoder=new TextDecoder();
 const wire:AvrWire={targets:[],send:event=>self.postMessage({wire:event})};
 const spi:SpiPort={send:event=>self.postMessage({spi:event})};
-const inputs={players:[] as PlayerLink[],player:(player:PlayerEvent)=>self.postMessage({player}),
+const inputs={mega:false,aux,players:[] as PlayerLink[],player:(player:PlayerEvent)=>self.postMessage({player}),
   finish:undefined as ((key:string,index:number,cmd?:number)=>void)|undefined,wiring:emptyDigitalWiring,serial,wire,spi};
 // Only keep images while their physical card is present. A late IndexedDB
 // read must never replace the next card inserted at the same CS pin.
@@ -40,14 +41,15 @@ async function updateCards(cards:[number,string][]){
     return slot.ready;
   }));
 }
-self.onmessage = async ({data}:MessageEvent<{cards?:[number,string][];players?:PlayerLink[];ended?:{key:string;index:number;cmd?:number};spi?:SpiCommand;wire?:WireCommand;targets?:number[];hex?:string;bus?:LcdBus;wiring?:DigitalWiring;bytes?:Uint8Array;usb?:Uint8Array;command?:string}>)=>{
+self.onmessage = async ({data}:MessageEvent<{mega?:boolean;port?:number;cards?:[number,string][];players?:PlayerLink[];ended?:{key:string;index:number;cmd?:number};spi?:SpiCommand;wire?:WireCommand;targets?:number[];hex?:string;bus?:LcdBus;wiring?:DigitalWiring;bytes?:Uint8Array;usb?:Uint8Array;command?:string}>)=>{
   if(data.players)inputs.players=data.players;
   if(data.ended)inputs.finish?.(data.ended.key,data.ended.index,data.ended.cmd);
   if(data.spi)spi.receive?.(data.spi);
   if(data.targets)wire.targets=data.targets;
   if(data.wire)wire.receive?.(data.wire);
   if(data.usb && serial.listening && usb.length+data.usb.length<=4096) usb.push(...data.usb);
-  if(data.bytes && serial.listening && serial.incoming.length+data.bytes.length<=4096) serial.incoming.push(...data.bytes);
+  const receiver=data.port?aux[data.port-1]:serial;
+  if(data.bytes&&receiver?.listening&&receiver.incoming.length+data.bytes.length<=4096)receiver.incoming.push(...data.bytes);
   if(data.bus) network.update(data.bus);
   if(data.wiring) inputs.wiring=data.wiring;
   if(data.cards){
@@ -57,13 +59,15 @@ self.onmessage = async ({data}:MessageEvent<{cards?:[number,string][];players?:P
   // A command sent together with a hot-swap must observe the replacement.
   if(data.command && serial.listening)serial.incoming.push(...new TextEncoder().encode(data.command));
   if(!data.hex)return;
-  const pins={driven:0,pullups:0,tones:{},servoPulseUs:{} as Record<number,number>,pwm:{} as Record<number,number>};
+  const pins={extended:undefined as number[]|undefined,levels:undefined as number[]|undefined,driven:0,pullups:0,tones:{},servoPulseUs:{} as Record<number,number>,pwm:{} as Record<number,number>};
+  inputs.mega=!!data.mega;
   const hex=data.hex;
   let runFor = createUno(hex,pins,network,inputs);
   const holdReset=brownoutGuard();
   let reset=false;
   let last = performance.now();
   let previous = -1;
+  let previousExtended: number[] | undefined;
   let ms = 0;
   let lastSent = 0;
   // Cap catch-up work after suspension, and keep CPU emulation off the editor thread.
@@ -77,6 +81,7 @@ self.onmessage = async ({data}:MessageEvent<{cards?:[number,string][];players?:P
         wire.receive=undefined;wire.send({address:0});
         usb.length=serial.incoming.length=serial.outgoing.length=0;
         serial.listening=false;
+        for(const port of aux){port.listening=false;port.incoming.length=port.outgoing.length=0;}
         self.postMessage({outputs:0,driven:0,pullups:0,pwm:{},servoPulseUs:{},tones:{},ms:0,text:'',lcd:network.frames()});
       }
       reset=true;
@@ -93,14 +98,20 @@ self.onmessage = async ({data}:MessageEvent<{cards?:[number,string][];players?:P
     const rx=before>serial.incoming.length+usb.length;
     last = now;
     const animated=Object.keys(pins.tones).length || Object.keys(pins.servoPulseUs).length || Object.keys(pins.pwm).length;
-    if (outputs !== previous || rx || ms - lastSent >= (animated?32:100)) {
+    const extendedChanged=pins.extended?.some((state,i)=>state!==previousExtended?.[i]);
+    if (outputs !== previous || extendedChanged || rx || (inputs.mega&&aux.some(p=>p.outgoing.length)) || ms - lastSent >= (animated?32:100)) {
       const bytes=Uint8Array.from(serial.outgoing);
       const text=bytes.length?decoder.decode(bytes,{stream:true}):'';
       serial.outgoing.length=0;
-      self.postMessage({ outputs, ms,tx:!!text,rx, driven:pins.driven,pullups:pins.pullups,servoPulseUs:pins.servoPulseUs,pwm:pins.pwm,tones:pins.tones,lcd:network.frames(),
+      const extra=inputs.mega?{
+        aux:aux.map(({listening,baud})=>({listening,baud})),
+        auxBytes:aux.map(port=>Uint8Array.from(port.outgoing.splice(0)))
+      }:{};
+      self.postMessage({ ...extra,outputs,extended:pins.extended,levels:pins.levels, ms,tx:!!text,rx, driven:pins.driven,pullups:pins.pullups,servoPulseUs:pins.servoPulseUs,pwm:pins.pwm,tones:pins.tones,lcd:network.frames(),
         text,bytes,baud:serial.baud,listening:serial.listening,queued:serial.incoming.length+usb.length });
       lastSent = ms;
       previous = outputs;
+      previousExtended = pins.extended;
     }
   }, 12);
 };

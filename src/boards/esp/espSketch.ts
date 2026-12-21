@@ -1,5 +1,5 @@
 import {compileEsp,type Task,type Value} from './espLanguage.ts';
-import {EspLcd,lcdHelper} from '../../electronics/lcd.ts';
+import {EspLcd} from '../../electronics/lcd.ts';
 import {solveDC} from '../../electronics/dc.ts';
 import {wifiPins,espPins} from './espPins.ts';
 import {echoDuration} from '../../electronics/digital.ts';
@@ -23,7 +23,7 @@ function format(value:Value='',base?:number){
 
 export function espSketch(source:string,key:string){
   const kind=kindOf(key);
-  if(kind!=='espDev'&&kind!=='nodeMcu'&&kind!=='nodeWifi')fail('Expected an ESP board.');
+  if(kind!=='espDev'&&kind!=='nodeMcu'&&kind!=='wroomU'&&kind!=='nodeWifi')fail('Expected an ESP board.');
   const wifi=kind==='nodeWifi';
   const pins=espPins(kind);
   const defaults={key,sda:wifi?4:21,scl:wifi?5:22};
@@ -31,8 +31,6 @@ export function espSketch(source:string,key:string){
   if(!wifi)['C','Cs','D','Eb','E','F','Fs','G','Gs','A','Bb','B'].forEach((note,i)=>constants['NOTE_'+note]=i);
   if(!wifi)for(const p of pins)if(p.gpio!==undefined)constants['GPIO_NUM_'+p.gpio]=p.gpio;
   source=source.replaceAll('\r\n','\n');
-  const generated=source.includes(lcdHelper.trim());
-  if(generated)source=source.replace(lcdHelper.trim(),'uint8_t pfLight=8;').replace(/pfPort\(0\)/g,'pfPort(pfLight)');
   const compile=compileEsp(source,constants,call);
   const channels=new Map<number,{hz:number;bits:number;duty:number}>();
   const inverted=new Set<number>();
@@ -234,13 +232,6 @@ export function espSketch(source:string,key:string){
       else fail('Unsupported LCD method '+method);
       screen.light=lcd.light;
       return 0;
-    }
-    if(generated&&name.startsWith('pf')){
-      circuit();
-      if(name==='pfLcdBegin'){lcd.init(0x27);return 0;}
-      if(name==='pfLcdPrint'){lcd.cursor(b,a);lcd.print(String(args[2]).slice(0,16-b));return 0;}
-      if(name==='pfSend'){lcd.send(a,b);return 0;}
-      if(name==='pfPort'){lcd.backlight(!!a);return 0;}
     }
     if(!wifi&&name.startsWith('ledc')){
       const legacy=name.endsWith('Pin')||name==='ledcSetup';

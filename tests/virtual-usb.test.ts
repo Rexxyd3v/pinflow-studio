@@ -50,6 +50,22 @@ test('Virtual USB requires approval and honors baud, raw bytes, disconnect and b
   assert.equal((await serial.getPorts()).length,0);
 });
 
+test('100 virtual USB detach and reconnect cycles discard stale writes',async()=>{
+  const {serial,exchange,packet}=setup();
+  for(let i=0;i<100;i++){
+    const pending=serial.requestPort();
+    assert.deepEqual([...exchange({...packet,answer:'allow'}).bytes],[]);
+    const port=await pending;
+    await port.open({baudRate:115200});
+    const writer=port.writable.getWriter();
+    await writer.write(Uint8Array.of(i));
+    assert.deepEqual([...exchange(packet).bytes],[i]);
+    writer.releaseLock();
+    exchange({...packet,detach:true});
+    assert.equal((await serial.getPorts()).length,0);
+  }
+});
+
 test('Denying a website leaves the port closed',async()=>{
   const {serial,exchange,packet}=setup();
   const request=serial.requestPort();

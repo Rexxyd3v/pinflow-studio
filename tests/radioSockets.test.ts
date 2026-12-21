@@ -10,6 +10,20 @@ function setup(){
   for(const key of ['a','b','c'])drain(key);
   return {air,emit,read,drain};
 }
+test('a station keeps wildcard listeners through a WiFi loss, but drops them on reset',()=>{
+  const {air,emit,read,drain}=setup();
+  emit('b','tcpListen|1|80|4');emit('b','udpBind|2|9000|0.0.0.0|');drain('b');
+  emit('b','leave');drain('b');
+  emit('b','udpSend|2|192.168.4.1|9000|ff');assert.equal(read('b'),'udpSent|2|0');
+  emit('a','tcpConnect|3|192.168.4.2|80');assert.equal(read('a'),'tcpConnected|3|0');
+  emit('b','join|Lab|12345678');drain('b');
+  emit('a','tcpConnect|4|192.168.4.2|80');assert.match(read('a'),/^tcpConnected\|4\|1/);
+  drain('b');emit('b','udpBind|7|9000|0.0.0.0|');assert.equal(read('b'),'udpBound|7|0');
+  air.remove('b');air.add('b','new');drain('a');
+  emit('b','join|Lab|12345678');drain('b');
+  emit('a','tcpConnect|5|192.168.4.2|80');assert.equal(read('a'),'tcpConnected|5|0');
+  emit('b','udpBind|7|9000|0.0.0.0|');assert.equal(read('b'),'udpBound|7|9000');
+});
 test('UDP headers and TCP aliases use simulation adapters without changing hardware code',()=>{
   const source=['WiFiUdp','WiFiUDP','WiFiClient','WiFiServer','WiFiMulti','NetworkUdp','NetworkUDP','NetworkClient','NetworkServer'].map(s=>`#include <${s}.h>`).join('\n');
   assert.equal(simulationSource(source).split('PinFlowRadio.h').length,10);

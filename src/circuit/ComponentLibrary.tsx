@@ -1,9 +1,9 @@
 import {useState,useRef,useEffect} from 'react';
-import {Cpu,Cable,Component,Radio,Gauge,Zap,Volume2,HardDrive,CarFront,ChevronRight,ChevronDown,Plus,Star,PanelLeftClose,ArrowUpDown,Check} from 'lucide-react';
-import {allParts,categories,categoryOf,matches,partName,thumbnail,type Item} from './componentCatalog';
+import {Cpu,Cable,Component,Radio,Gauge,Zap,Volume2,HardDrive,CircuitBoard,Box,CarFront,ChevronRight,ChevronDown,Star,PanelLeftClose,ArrowUpDown,Check} from 'lucide-react';
+import {allParts,categories,catalogItems,partName,thumbnail,type Item} from './componentCatalog';
 import {LibrarySearch} from '../editor/Library';
 
-const icons={Cpu,Cable,Component,Radio,Gauge,Zap,Volume2,HardDrive,CarFront};
+const icons={Cpu,Cable,Component,Radio,Gauge,Zap,Volume2,HardDrive,CircuitBoard,Box,CarFront};
 const filters=['All','Recent','Favorites'] as const;
 function useSavedParts(key:string){
   const [values,set]=useState<Item[]>(()=>{
@@ -30,16 +30,33 @@ type Drag=(item:Item,event:React.PointerEvent<HTMLButtonElement>)=>void;
 export function ComponentLibrary({catalog,close,adding,startAdding,drag,clearGhost,cancel,drop,bounds,disabled}:{
   catalog:Catalog;close:()=>void;adding?:Item;startAdding:(item:Item)=>void;drag:Drag;clearGhost:()=>void;cancel:()=>void;drop:Drag;bounds:()=>DOMRect;disabled:boolean;
 }){
-  const {query,search,sort,sortBy,filter,filterBy,recent,favorites,category,expand}=catalog;
+  const {query,search,sort,sortBy,filter,filterBy,favorites,category,expand}=catalog;
   const [menu,setMenu]=useState(false);
   const trigger=useRef<HTMLButtonElement>(null);
   const list=useRef<HTMLDivElement>(null);
   const term=query.trim();
-  const items=term?allParts.filter(key=>matches(key,term)):filter==='Favorites'?[...favorites]:filter==='Recent'?[...recent]:[...allParts];
-  if(sort!=='Category'&&filter!=='Recent')items.sort((a,b)=>partName(a).localeCompare(partName(b),'en',{numeric:true}));
+  const items=catalogItems(catalog);
   const grouped=!term&&filter==='All'&&sort==='Category';
   useEffect(()=>{list.current?.scrollTo(0,0)},[query,sort,filter]);
-  function entry(item:Item,grid=false){
+  function navigateCategories(e:React.KeyboardEvent<HTMLButtonElement>,name:string){
+    if(e.altKey||e.metaKey||e.ctrlKey||!list.current)return;
+    const buttons=Array.from(list.current.querySelectorAll<HTMLButtonElement>('.part-category'));
+    const i=buttons.indexOf(e.currentTarget);
+    switch(e.key){
+      case 'ArrowUp':buttons[Math.max(0,i-1)].focus();break;
+      case 'ArrowDown':buttons[Math.min(buttons.length-1,i+1)].focus();break;
+      case 'Home':buttons[0].focus();break;
+      case 'End':buttons.at(-1)?.focus();break;
+      case 'ArrowLeft':case 'Escape':if(category===name)expand('');break;
+      case 'ArrowRight':
+        if(category!==name)e.currentTarget.click();
+        else e.currentTarget.parentElement?.querySelector<HTMLButtonElement>('.part-pick:enabled')?.focus();
+        break;
+      default:return;
+    }
+    e.preventDefault();
+  }
+  function entry(item:Item){
     const name=partName(item);
     return <div className="part-row" key={item}>
       <button className="part-pick" disabled={disabled} title={'Drag or click to place '+name} aria-pressed={adding===item}
@@ -60,7 +77,7 @@ export function ComponentLibrary({catalog,close,adding,startAdding,drag,clearGho
           }}
           onClick={e=>{if(!e.detail)startAdding(item)}}>
         {item==='wire'?<Cable/>:<img src={thumbnail(item)} draggable={false} alt=""/>}
-        <span>{name}</span>{!grid&&<Plus/>}
+        <span>{name}</span>
       </button>
       <button className="part-star" aria-label={'Favorite '+name} title={favorites.includes(item)?'Remove from favorites':'Add to favorites'}
         aria-pressed={favorites.includes(item)} onClick={()=>catalog.favorite(item)}><Star/></button>
@@ -68,36 +85,38 @@ export function ComponentLibrary({catalog,close,adding,startAdding,drag,clearGho
   }
   return <aside className="library components" aria-label="Components">
     <h2>Components<button onClick={close} aria-label="Hide components" title="Hide components"><PanelLeftClose/></button></h2>
-    <LibrarySearch label="Search components" placeholder="Find a component" value={query} change={search}
+    <LibrarySearch label="Search components" placeholder={filter==='All'?'Find a component':'Search '+filter.toLowerCase()} value={query} change={search}
       submit={()=>{if(!disabled&&items[0])startAdding(items[0])}}/>
     <div className="part-filters">
-      {filters.map(f=><button key={f} aria-pressed={term?f==='All':filter===f}
-        onClick={()=>{search('');filterBy(f)}}>{f}</button>)}
+      {filters.map(f=><button key={f} aria-pressed={filter===f}
+        onClick={()=>filterBy(f)}>{f}</button>)}
       <div className="part-sort" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setMenu(false)}}
         onKeyDown={e=>{if(e.key==='Escape'){e.stopPropagation();setMenu(false);trigger.current?.focus()}}}>
-        <button ref={trigger} aria-label="Sort components" title="Sort components" aria-expanded={menu} onClick={()=>setMenu(!menu)}><ArrowUpDown/></button>
+        <button ref={trigger} aria-label="Sort components" title={filter==='Recent'?'Sorted by most recent':'Sort components'} disabled={filter==='Recent'} aria-expanded={menu} onClick={()=>setMenu(!menu)}><ArrowUpDown/></button>
         {menu&&<div className="studio-pop"><strong>Sort components</strong>
-          {(['Category','Name · A to Z','Recently used'] as const).map(s=><button key={s} aria-pressed={filter==='Recent'?s==='Recently used':s===sort}
-            onClick={()=>{search('');filterBy(s==='Recently used'?'Recent':'All');if(s!=='Recently used')sortBy(s);setMenu(false);trigger.current?.focus()}}>
+          {(['Category','Name · A to Z'] as const).map(s=><button key={s} aria-pressed={s===sort}
+            onClick={()=>{sortBy(s);setMenu(false);trigger.current?.focus()}}>
             {s}<Check/></button>)}
         </div>}
       </div>
     </div>
     <div className="part-scroll" ref={list}>
       {grouped?categories.map(({name,icon,items})=>{
-        const Icon=icons[icon],open=category===name,grid=icon==='Cpu'||items.length>4;
+        const Icon=icons[icon],open=category===name;
         return <section key={name}>
-          <button className="part-category" aria-expanded={open} onClick={e=>{
+          <button className="part-category" aria-expanded={open} onKeyDown={e=>navigateCategories(e,name)} onClick={e=>{
             const section=e.currentTarget.parentElement!;expand(open?'':name);
             if(!open)requestAnimationFrame(()=>section.scrollIntoView({block:'nearest'}))
           }}><Icon/>{name}<small>{items.length}</small>{open?<ChevronDown/>:<ChevronRight/>}</button>
-          {open&&<div className={'model-grid '+(grid?items.length>4?'three':'two':'rows')}>{items.map(item=>entry(item,grid))}</div>}
+          {open&&<div className="model-grid">{items.map(entry)}</div>}
         </section>
       }):<>
-        <p role="status">{term?items.length===1?'1 result in '+categoryOf(items[0]).name:items.length+' results':filter==='Favorites'?'Saved components':filter==='Recent'?'Recently used':sort}</p>
-        <div className="model-grid rows">{items.map(item=>entry(item))}</div>
-        {!items.length&&<p>{term?'Try another name or category.':filter==='Favorites'?'Select the star beside a part to save it here.':'Parts you place will appear here.'}</p>}
-        {term&&!!items.length&&<p>Click or drag a part onto the circuit.</p>}
+        <p role="status">{items.length
+          ? items.length+(items.length===1?' component':' components')
+          : term?'No matches. Try another name or category.'
+          : filter==='Favorites'?'Select the star beside a component to save it here.':'Parts you place will appear here.'}</p>
+        {!items.length&&term&&filter!=='All'&&<button onClick={()=>filterBy('All')}>Search all components</button>}
+        <div className="model-grid">{items.map(entry)}</div>
       </>}
     </div>
   </aside>

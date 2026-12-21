@@ -76,7 +76,7 @@ export function Inspector({ probe }: { probe: Probe }) {
       {!isAvr(board) && <p className="preview-note">QEMU runs compiled ESP32 firmware on the first matching board. The trace shows sampled pin levels.</p>}
     </section>
     <section className="pin-section">
-      <h3>Digital pins <small>{board==='nano'?'Nano':board === 'uno' ? 'UNO R3' : 'ESP32'}</small></h3>
+      <h3>Digital pins <small>{board==='mega'?'Mega 2560':board==='nano'?'Nano':board === 'uno' ? 'UNO R3' : 'ESP32'}</small></h3>
       <div className="pin-bank" role="group" aria-label="Choose a digital pin">
         {options.map(p => <button key={p} aria-pressed={pin===p} onClick={()=>setPin(p)}
           className={pins[p]?.includes('output')?'assigned':''}

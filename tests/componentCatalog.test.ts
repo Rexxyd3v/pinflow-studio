@@ -1,10 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {statSync} from 'node:fs';
-import {allParts,categories,categoryOf,matches,names,thumbnail} from '../src/circuit/componentCatalog.ts';
+import {allParts,catalogItems,categories,categoryOf,matches,names,thumbnail} from '../src/circuit/componentCatalog.ts';
+
+test('Component search respects favorites, category order and the recent placement order',()=>{
+  const list={query:'esp32',favorites:['espCam','espDev','servo'],recent:['nodeMcu','led','espDev'],sort:'Category'} as const;
+  assert.deepEqual(catalogItems({...list,filter:'Favorites'}),['espDev','espCam']);
+  assert.deepEqual(catalogItems({...list,filter:'Favorites',query:'led'}),[]);
+  assert.deepEqual(catalogItems({...list,filter:'Recent',sort:'Name · A to Z'}),['nodeMcu','espDev']);
+  assert.deepEqual(catalogItems({...list,filter:'Favorites',query:'',sort:'Name · A to Z'}),['espDev','espCam','servo']);
+  assert.deepEqual(catalogItems({...list,filter:'All',query:''}),allParts);
+});
 
 test('Each supported part is browsable once and has a local thumbnail',()=>{
-  assert.equal(categories.length,9);
+  assert.equal(categories.length,11);
+  assert.equal(categoryOf('parcel').name,'Props');
+  assert.ok(matches('parcel','box'));
   assert.equal(allParts.length,new Set(allParts).size);
   assert.deepEqual([...allParts].sort(),Object.keys(names).filter(key=>key!=='nodeWifi').sort());
   for(const item of allParts){
@@ -16,7 +27,7 @@ test('Each supported part is browsable once and has a local thumbnail',()=>{
 
 test('Search includes group names, part numbers, and common aliases',()=>{
   const search=(s:string)=>allParts.filter(id=>matches(id,s));
-  assert.deepEqual(search(' MICROCONTROLLER '),['uno','nano','espDev','nodeMcu']);
+  assert.deepEqual(search(' MICROCONTROLLER '),['uno','nano','mega','espDev','nodeMcu','wroomU','espCam','camMb','ovLens']);
   assert.deepEqual(search('servo'),['servo']);
   assert.deepEqual(search('10K pot'),['trimmer']);
   assert.deepEqual(search('speaker'),['speaker']);

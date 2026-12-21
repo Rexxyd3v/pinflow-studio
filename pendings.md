@@ -6,7 +6,7 @@ Checked items have simulation evidence. The board and component tables are regre
 
 ## Completed Arduino work
 
-- [x] Standard SD.h on both boards. [CardQA](tests/fixtures/CardQA/CardQA.ino) created a folder, wrote and flushed data, deleted a file and read back the payload. Nano mounted the same virtual card after Uno and appended the second line. The deleted file stayed absent. Card data lives in local IndexedDB. Copying a project JSON between computers requires a separate file transfer.
+- [x] Standard SD.h on both boards. [CardQA](tests/fixtures/CardQA/CardQA.ino) created a folder, wrote and flushed data, deleted a file and read back the payload. Nano mounted the same virtual card after Uno and appended the second line. The deleted file stayed absent. Card data lives in local IndexedDB. JSON keeps local volume references. Use **Export project with SD…** for a portable copy.
 - [x] [CardFaultQA](tests/fixtures/CardFaultQA/CardFaultQA.ino) ran on simulated Uno and classic Nano with standard SD.h. A sparse full 4 GB FAT32 card returned zero bytes written and set the write error. Cutting power after a flush and 700 additional bytes preserved only the flushed line. Run [the harness](scripts/verify-sd-faults.ts) after compiling both sketches.
 - [x] [Storage fault tests](tests/sdFaults.test.ts) cover cluster and directory space, malformed records, cyclic FAT links, partial SPI blocks and blob integrity. Headless Chromium verified recovery across worker restarts, transaction rollback and rejection of a same-length corrupted file. Files saved before CRC32 support have size checks only until rewritten. A damaged file blocks mounting. Open it in Files and choose **Recover file** to verify and restore its local mirror, then restart the simulation. Only new or rewritten files have mirrors. Changes and deletions update both records in one transaction. This protects against missing or damaged payload records. Losing the database or damaging both records requires an external backup.
 - [x] Desktop and Phone share the card file manager. Upload folder keeps relative paths. FAT directories use 8.3 aliases per folder. The AVR worker reopens a changed card and discards stale mount results.
@@ -125,22 +125,48 @@ Run each electrical check with both AVR boards where applicable. Test correct wi
 - [x] Run TypeScript checks and the full suite. Record Uno and Nano simulation results separately from physical hardware results. Mark unavailable hardware as unverified.
 - [x] Windows release smoke tests loaded Three AVR boards, SDLog, the 4-DOF robot arm, the 4WD car and the 2WD car. TypeScript and 375 automated tests passed. No physical board was detected by Arduino CLI, so real Uno and Nano uploads remain unverified.
 
-## Deferred — outside the Arduino pass
+## ESP32 performance and connectivity
 
-- [ ] Verify DFPlayer UART, BUSY and SD.h on both ESP32 variants in QEMU.
+First simulation compile on Windows, Core i5-8350U, 24 GB RAM, Arduino ESP32 3.3.12. Each [benchmark](tests/esp-performance.rs) used a fresh board workspace and the verified prebuilt QEMU SDK. Times include SDK import, compilation, linking and image assembly. They exclude installation, preboot and hardware uploads.
 
-### ESP32 performance and connectivity
+| Sketch | DevKit V1 | NodeMCU ESP-32S |
+| --- | ---: | ---: |
+| Blink | 32.13 s | 41.58 s |
+| Wi-Fi, WebServer, TCP and UDP | 42.54 s | 52.63 s |
+| Bluetooth Serial | 44.11 s | 51.22 s |
+| ADC and digital output | 55.51 s | 33.11 s |
+| SD and DFRobotDFPlayerMini | 45.71 s | 46.47 s |
 
-- [ ] Benchmark first compile on both ESP32 boards using Blink, WiFi with WebServer, Bluetooth and a custom sketch. Record CPU, RAM, SDK version and cache state. Report cold and prebuilt SDK results separately. Target under 60 seconds per first compile.
-- [ ] Measure QEMU startup separately from compilation, ending at the first sketch GPIO change or serial message. Repeat with two boards running.
-- [ ] Run the two-board Wi-Fi button example. Confirm the host can reach the station at its assigned IP, GET /on reaches WebServer and GPIO23 lights the LED. Repeat after reconnecting.
-- [ ] Check Virtual USB, Wi-Fi and BLE sessions across Desktop and Phone, preview minimize and restore, and Circuit, Blocks and Code tab switches.
-- [ ] Verify that boot-mode errors and serial timeouts always mark hardware uploads as failed.
+- [x] These ten first builds finished under 60 seconds. Separate overlapping CLI builds reached 61.86 s for media and 77.91 s for the button sketch. Standby was measured separately with [benchmark-esp-boot.ts](scripts/benchmark-esp-boot.ts) and `PINFLOW_READY_TEXT` set to `BENCH READY`. First sketch serial output took 6.17 s from a cold QEMU process and 99 ms on resume.
+- [x] The [media sketch](tests/fixtures/EspMediaQA/EspMediaQA.ino) and [QEMU harness](scripts/verify-esp-media.mjs) read log.txt through SD.h and used the DFRobot library on Serial2 with GPIO16/17. GPIO27 reported BUSY low during play and resume, high on pause and stop. Both boards passed again with `PINFLOW_SLOW_MOUNT=1` delaying the first reply by 8.5 seconds. The fixture uses synthetic MP3 frames, so this checks playback state and wiring, not speaker fidelity.
+- [x] ESP32 DevKit and NodeMCU ESP-32S firmware passed SD.h write, seek, binary append across a 1 KiB block boundary, close and reread. The storage harness also rejected a damaged record, recovered from the mirror, refused allocation on a full volume and discarded an interrupted write. Blocks already committed before power loss remain on the card.
+- [x] Fresh simulator cache benchmark with the installed 3.3.12 toolchain. Without a prebuilt SDK, Blink took 69.16 s and 74.30 s under load. Release builds now include a fallback core when built with the local QEMU SDK. The fallback uses the same dependency checks as the external bundle. Verified default partitions reuse the CLI-generated table. Hardware uploads retain the normal toolchain.
+- [ ] Consistent sub-60 s first compile under load. With the portable core and two running boards, first builds took 39.64 s for Blink, 46.64 s for Bluetooth and 69.16 s for Wi-Fi. The SD and DFPlayer tests with the external SDK took 38.63 s and 36.57 s. The compiler now schedules one simulation build at a time below eight available workers.
+- [x] [Two-board soak](scripts/soak-esp.ts) ran Bluetooth echo and Blink for five minutes. Both first messages arrived within 4.15 s. All 145 bytes returned across 14 Bluetooth Classic reconnects and the other board delivered 734 rising edges.
+- [x] [Virtual USB](tests/virtual-usb.test.ts) and [Wi-Fi and BLE](tests/radio.test.ts) passed 100 disconnect and reconnect cycles each.
+- [x] [Two QEMU boards](scripts/test-radio-sockets.ts) exchanged UDP and TCP payloads. Pulling GPIO18 low sent an HTTP request to the station at 192.168.4.2. Its WebServer raised GPIO23 twice, including after disconnecting and rejoining. The harness injects the digital button level and checks the sketch's GPIO readback.
+- [x] Rust upload tests reject terminal boot-mode, packet timeout and serial errors. Physical Uno and Nano uploads still require connected boards.
+- [x] The Windows EXE passed three Desktop and Phone cycles with BLE Terminal open, including minimize, restore and switching through Blocks, Code and Circuit.
+- [x] [Live preview test](scripts/verify-preview-live.mjs) passed 24 USB echoes, Wi-Fi responses and BLE notifications through six Desktop, Phone, minimize and restore cycles, including a delayed 1.9 s USB callback. The Chromium test uses the production preview and Web Serial code with simulated Tauri IPC and board endpoints. Native window switching is checked separately.
+- [x] A six-minute run of [the dual-board harness](scripts/soak-esp.ts) returned all 512 bytes on Bluetooth and serial, with 51 reconnects and 840 blink edges. The readiness check now survives rotation of the 256-byte diagnostic log. Earlier runs hit a 10 s first-echo timeout under load. The harness now allows 30 s for the first reply and 10 s thereafter.
+- [x] With the stress run stopped, the first compile of the GPIO18 button and Wi-Fi controller fixture took 39.60 s using the embedded SDK in an empty workspace. Two QEMU instances passed TCP, UDP, DNS, LED control and a second LED command after rejoining.
 
 ### Future boards
 
 - [ ] Prototype Raspberry Pi GPIO and screen preview. Decide which apps must run before choosing a runtime.
-- [ ] Prototype ESP32-CAM with permission-based webcam input, frame preview and a hand gesture example.
+- [x] **ESP32-CAM · Hand gestures** uses the offline [MediaPipe gesture recognizer](https://ai.google.dev/edge/mediapipe/solutions/vision/gesture_recognizer/web_js) on the host. Choose **Use webcam**, enable **Gestures** and then **Serial**. A stable thumbs-up sends `GESTURE:Thumb_Up` with a newline. The example pulses the GPIO4 flash for 500 ms. Verified the [model](https://storage.googleapis.com/mediapipe-models/gesture_recognizer/gesture_recognizer/float16/1/gesture_recognizer.task) using a test image and separately verified the serial command and GPIO pulse in QEMU. Real webcam accuracy varies with lighting and framing.
+- [x] Custom camera sketches reuse preview buffers and service JPEG reads in short bursts. Their firmware still controls HTTP responses, frame dimensions, quality and saves. The direct preview shortcut remains exclusive to the bundled rover sketch.
+- [x] **Export project with SD…** saves a `.pinflowpack` containing the circuit, sketches, blocks and raw microSD files. **Open project with SD…** restores fresh card IDs. Regular saves and autosave keep local references. Export again to share later changes. Tested two independent cards, nested paths, a 3 MB binary, truncated archives and checksum failures with [verify-portable](scripts/verify-portable.mjs).
+- [ ] Verify the [manual ESP32-CAM UART connection](docs/esp32-cam-uart.md) and other physical boards. No serial device was detected. The AI Thinker target compiled with Arduino CLI.
+- [x] Ran [the local webcam check](scripts/verify-webcam.mjs) with the integrated camera. Six of seven gestures and the no-hand control passed by the most frequent result during each hold. The sign for “I love you” matched only 4 of 23 samples. No webcam media was saved.
+- [ ] Retest gesture reliability with more users and lighting conditions, especially the fist and “I love you” poses.
+
+### ESP performance verification
+
+- [x] Fresh simulation workspaces with the prebuilt SDK and two boards active took 43.76 s for Wi-Fi and 52.55 s for the camera rover. The updated steering sketch took 37.44 s in a separate empty workspace with no running boards. Toolchain installation and SDK generation are excluded. Arbitrary library sets and cold machines still need coverage.
+- [x] Ran [two-board stress](scripts/soak-esp.ts) for 900 s on the earlier bridge. All 708 Bluetooth echoes returned across 70 reconnect cycles with 2,117 GPIO transitions. Rechecked the updated bridge for 75 s while the rover ran. All 44 echoes returned across four reconnect cycles.
+- [x] Ran [controller verification](scripts/verify-camera.mjs) with `--rover --controller --stress --stale`, two background QEMU boards, compiled 2WD firmware and a synthetic 30 FPS webcam. Twelve turns with releases yielded 30.23 changed JPEG frames/s. DOM event to QEMU GPIO latency was 21 ms median, 36 ms p95 and 46 ms maximum. Confirmed two SD photos and rejection of an old turn after STOP.
+- [ ] Confirm sustained 30 FPS and sub-50 ms input-to-visible-motion latency in the desktop app. Browser polling observed turns in 33–68 ms and releases in 30–76 ms, including test polling delay. With the release build running, a separate 24-event synthetic-camera test yielded 29.95 changed FPS and 38 ms median, 54 ms p95 and 69 ms maximum GPIO latency. Retest with real camera input.
 
 ### Packaging
 

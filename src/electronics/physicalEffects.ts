@@ -1,5 +1,7 @@
 import type {Charge} from './powerParts.ts';
-import {byId,worldPoint,type Layout,type Wire} from '../circuit/bench.ts';
+import {byId,getSockets,type Layout,type Wire} from '../circuit/bench.ts';
+import {flatRouter,jumperPath,jumperCurve,wireEnd} from '../circuit/flatWires.ts';
+import {perfKind} from '../circuit/perfboard.ts';
 
 // Educational model parameters. Time in seconds, current in mA, temperature in °C.
 export function thermalStep(old:number,watts:number,kPerW:number,tau:number,dt:number){
@@ -12,25 +14,49 @@ export function spread(id:string,step=0){
   seed=Math.imul(seed^(seed>>>16),0x45d9f3b);
   return ((seed^(seed>>>16))>>>0)/2147483648-1;
 }
-export function jumperOhms(layout:Layout,w:Wire){
-  const points=[w.a,w.b].map(id=>{
-    const s=byId.get(id);
-    return s&&layout.parts[s.part]?worldPoint(layout.parts[s.part],s):undefined;
+// Estimated contact resistances in ohms. Retain the existing DuPont
+// contact and spring-clip assumptions. Solid wire has no crimp at a bare end.
+function contact(layout:Layout,w:Wire,id:string){
+  const end=wireEnd(layout,w,id);
+  const board=byId.get(id)?.part;
+  const clip=id.startsWith('BB') ? .025 : board&&perfKind(board) ? .002 : 0;
+  return (end?.bare ? .003 : .012)+clip;
+}
+
+// The solver can run many passes per frame. Invalidate only when the
+// route, connector configuration or a physical obstacle actually changes.
+const losses=new WeakMap<Wire[],{geometry:string;values:number[]}>();
+export function routedOhms(layout:Layout){
+  const geometry=JSON.stringify([layout.flat,layout.wires.map(w=>[w.a,w.b,w.flat,w.solid,w.bends]),
+    Object.entries(layout.parts).filter(([,p])=>!p.hidden).map(([key,p])=>
+      [key,p.x,p.z,p.turn,p.rise,p.deck,p.flipped,p.upright,!!p.holes,p.wheel,p.rearWheel,p.reader])]);
+  const cached=losses.get(layout.wires);
+  if(cached?.geometry===geometry)return cached.values;
+  getSockets(layout);
+  const route=flatRouter(layout);
+  const values=layout.wires.map(w=>{
+    const {points}=jumperPath(layout,w,route);
+    const length=jumperCurve(points).getLength();
+    // Approximate copper areas in mm² for solid hook-up and fine stranded wire.
+    const mm2=w.solid ? .326 : .082;
+    return .0172*length/(1000*mm2)+contact(layout,w,w.a)+contact(layout,w,w.b);
   });
-  let mm=0;
-  if(points[0]&&points[1]){
-    let last=points[0];
-    for(const p of [...w.bends??[],points[1]]){
-      mm+=Math.hypot(p.x-last.x,p.z-last.z);
-      last=p;
-    }
-  }
-  // Thin copper jumper plus two connector contacts and any breadboard spring clips.
-  return .024+.00021*(mm+32)+[w.a,w.b].filter(id=>id.startsWith('BB')).length*.025;
+  losses.set(layout.wires,{geometry,values});
+  return values;
+}
+
+export function jumperOhms(layout:Layout,w:Wire){
+  const index=layout.wires.indexOf(w);
+  if(index>=0)return routedOhms(layout)[index];
+  const other=layout.wires.findIndex(other=>other.a===w.a&&other.b===w.b);
+  const wires=[...layout.wires];
+  const at=other>=0?other:wires.length;
+  wires[at]=w;
+  return routedOhms({...layout,wires})[at];
 }
 export function boardProtection(key:string,kind:string,usb:boolean,load:number,loss:number,
     currents:number[],old:Charge,next:Record<string,number>,dt:number){
-  const limit=kind==='uno'||kind==='nano'?20:kind==='nodeWifi'?12:40;
+  const limit=kind==='uno'||kind==='mega'||kind==='nano'?20:kind==='nodeWifi'?12:40;
   const damaged:number[]=[];
   currents.forEach((ma,n)=>{
     const id=key+':io'+n;

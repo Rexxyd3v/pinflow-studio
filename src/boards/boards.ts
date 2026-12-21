@@ -1,7 +1,7 @@
 import {wifiPins} from './esp/espPins.ts';
-export type BoardId = 'uno' | 'nano' | 'esp8266' | 'esp32' | 'nodemcu';
+export type BoardId = 'mega' | 'uno' | 'nano' | 'esp8266' | 'esp32' | 'nodemcu' | 'wroom32u' | 'esp32cam';
 // Keep the legacy ID decodable so the file picker can explain incompatible projects.
-export const supportedBoards=['uno','nano','esp32','nodemcu'] as const satisfies readonly BoardId[];
+export const supportedBoards=['uno','nano','mega','esp32','nodemcu','wroom32u','esp32cam'] as const satisfies readonly BoardId[];
 export type PinUse = 'digital' | 'analog' | 'pwm' | 'output' | 'pullup';
 
 interface Board {
@@ -49,7 +49,7 @@ const baseBoards: Record<'uno'|'esp32', Board> = {
     },
     cautions: {
       ...Object.fromEntries(['0','2','5','12','15'].map(n=>[n,'GPIO'+n+' is a strapping pin. Check its level during reset.'])),
-      '0':'GPIO0 is exposed on NodeMCU-32S only and selects the boot mode.',
+      '0':'GPIO0 selects boot mode during reset.',
       '1':'GPIO1 is shared with USB serial TX.', '3':'GPIO3 is shared with USB serial RX.',
       '16':'GPIO16 requires a module without PSRAM.', '17':'GPIO17 requires a module without PSRAM.',
     },
@@ -59,6 +59,10 @@ const baseBoards: Record<'uno'|'esp32', Board> = {
 
 export const boards:Record<BoardId,Board>={
   uno:baseBoards.uno,
+  mega:{...baseBoards.uno,name:'Arduino Mega 2560 R3',fqbn:'arduino:avr:mega:cpu=atmega2560',
+    digital:[...sequence(54),...sequence(16,'A')],analog:sequence(16,'A'),
+    pwm:[...sequence(14).slice(2),'44','45','46'],
+    peripherals:['USB serial','ADC','PWM','Servo','I²C','SPI']},
   nano:{...baseBoards.uno,name:'Arduino Nano',fqbn:'arduino:avr:nano:cpu=atmega328',analog:sequence(8,'A')},
   esp8266:{
     name:'NodeMCU ESP8266 V2',fqbn:'esp8266:esp8266:nodemcuv2',core:'esp8266:esp8266',
@@ -73,6 +77,13 @@ export const boards:Record<BoardId,Board>={
     peripherals:['USB serial','ADC','PWM','Servo','I²C'],
   },
   esp32:baseBoards.esp32,
+  esp32cam:{...baseBoards.esp32,name:'AI Thinker ESP32-CAM',fqbn:'esp32:esp32:esp32cam',
+    digital:['0','1','2','3','4','12','13','14','15'],analog:['0','2','4','12','13','14','15'],
+    pwm:['0','1','2','3','4','12','13','14','15'],inputOnly:[],
+    restrictions:{'16':'GPIO16 is reserved for PSRAM.'},
+    cautions:{...baseBoards.esp32.cautions,'0':'GPIO0 selects boot mode and supplies camera XCLK.','4':'GPIO4 drives the flash LED and SD D1.'},
+    peripherals:['OV2640','microSD','Wi-Fi','Bluetooth','UART via MB','PWM']},
+  wroom32u:{...baseBoards.esp32,name:'ESP32-WROOM-32U'},
   nodemcu:{...baseBoards.esp32,name:'NodeMCU ESP-32S'},
 };
 

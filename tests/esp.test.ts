@@ -20,7 +20,7 @@ test('component-side pin order, spacing, aliases and duplicated headers',()=>{
   const l=bench();l.parts.nodeMcu2={x:89,z:0,flipped:true};
   const sockets=getSockets(l);
   assert.equal(new Set(sockets.map(s=>s.id)).size,sockets.length);
-  for(const [kind,count,span] of [['espDev',15,25.4],['nodeMcu',19,22.86]] as const) {
+  for(const [kind,count,span] of [['espDev',15,25.4],['nodeMcu',19,22.86],['wroomU',19,25.4]] as const) {
     const pins=espPins(kind);
     assert.equal(pins.length,count*2);
     assert.equal(pins[count].x-pins[0].x,span);
@@ -36,7 +36,7 @@ test('component-side pin order, spacing, aliases and duplicated headers',()=>{
   assert.equal(jumperSeat(l.parts.espDev,byId.get('ESP D23')!).direction.y,-1);
 });
 test('all pins straddle the trench in order through rotation, movement and project reload',()=>{
-  for(const kind of ['espDev','nodeMcu'] as const) {
+  for(const kind of ['espDev','nodeMcu','wroomU'] as const) {
     const l=emptyBench();
     l.parts.halfboard={...pos};
     let seated=snapMount(l,kind,pos)!;
@@ -63,6 +63,54 @@ test('all pins straddle the trench in order through rotation, movement and proje
   const mini=emptyBench();mini.parts.breadboard=pos;
   assert.equal(snapMount(mini,'nodeMcu',pos),undefined);
   assert.ok(snapMount(mini,'espDev',pos));
+});
+test('DevKitC WROOM-32U routes its 38 silver headers, straps and external LED independently',()=>{
+  const pins=espPins('wroomU');
+  assert.deepEqual(pins.filter(p=>p.flash).map(p=>p.name),['SD2','SD3','CMD','SD1','SD0','CLK']);
+  assert.deepEqual(pins.filter(p=>p.gpio!==undefined).map(p=>p.gpio),
+    [36,39,34,35,32,33,25,26,27,14,12,13,23,22,1,3,21,19,18,5,17,16,4,0,2,15]);
+  const l=emptyBench();
+  l.parts.wroomU={...pos,gpio:{23:'high',2:'high'}};
+  l.parts.wroomU2={x:-48,z:0,flipped:true};
+  l.parts.resistor={x:41,z:0,resistance:220};
+  l.parts.led={x:70,z:0};
+  l.wires=[wire('WROOM IO23','R1 A'),wire('R1 B','LED +'),wire('LED −','WROOM GND3')];
+  const restore=parseBench(JSON.parse(JSON.stringify(l)));
+  const pads=getSockets(restore).filter(p=>p.part.startsWith('wroomU'));
+  assert.equal(new Set(pads.map(p=>p.id)).size,76);
+  assert.ok(pads.some(p=>p.id==='WROOM2 IO23'));
+  const on=solveDC(restore);
+  assert.equal(on.readings[0].state,'On');
+  assert.equal(on.esp[0].io2,false); // DevKitC V4 has only a supply LED.
+  assert.equal(on.esp[0].volts,3.3);
+  assert.equal(on.esp[0].aux,true);
+  restore.parts.wroomU.usb=false;
+  assert.equal(solveDC(restore).readings[0].state,'Off');
+  restore.wires.push(wire('WROOM2 3V3','WROOM 3V3'),wire('WROOM2 GND1','WROOM GND1'));
+  const external=solveDC(restore).esp[0];
+  assert.equal(external.power,true);
+  assert.equal(external.aux,false);
+  for(const n of [6,7,8,9,10,11,34,35,36,39]){
+    restore.parts.wroomU.gpio={[n]:'high'};
+    assert.throws(()=>parseBench(restore));
+  }
+  const bytes=readFileSync('PinFlow-3D/esp32-wroom-32u.glb');
+  const asset=JSON.parse(bytes.toString('utf8',20,20+bytes.readUInt32LE(12)));
+  const materials=asset.materials.map((m:{name:string})=>m.name);
+  assert.ok(materials.includes('Silver plated header pins'));
+  assert.ok(!materials.some((name:string)=>/gold|brass/i.test(name)));
+  assert.ok(asset.textures.length>=5);
+});
+test('WROOM-32U physical BOOT and EN buttons select download mode on reset',()=>{
+  const l=emptyBench();
+  l.parts.wroomU={...pos};
+  const p=espSketch('void setup(){pinMode(23,OUTPUT);digitalWrite(23,HIGH);}void loop(){delay(10);}','wroomU');
+  const tick=(ms:number,...keys:string[])=>p.tick(ms,l,new Set(keys));
+  assert.deepEqual(tick(0).esp.gpio,{23:'high'});
+  assert.deepEqual(tick(20,'wroomU:Reset').esp.gpio,{});
+  assert.equal(tick(40,'wroomU:Boot').loader,true);
+  tick(80,'wroomU:Reset');
+  assert.deepEqual(tick(100).esp.gpio,{23:'high'});
 });
 test('mounted DevKit drives an external LED through adjacent free breadboard contacts',()=>{
   const l=emptyBench();l.parts.halfboard=pos;

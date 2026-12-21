@@ -23,6 +23,13 @@ export function wifiPage(air:RadioNetwork,url:string,page?:ResponseData,file?:st
       first=false;
       return page;
     }
+    // Only the unmodified rover firmware registers this live sensor route.
+    // Requests from another board, SD snapshots and controls still execute on the MCU.
+    if(device?.previewJpeg&&!base.port&&method==='GET'&&/^\/frame(?:\?n=\d+)?$/.test(target)){
+      const jpeg=await device.previewJpeg();
+      if(!active())return fail(410,'Board disconnected');
+      return jpeg?{status:200,type:'text/plain',body:jpeg}:fail(503,'Choose a camera');
+    }
     if(target==='/favicon.ico')return fail(404,'');
     return air.request(base.origin+target,method,body);
   }

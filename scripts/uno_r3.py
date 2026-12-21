@@ -7,6 +7,7 @@ https://docs.arduino.cc/hardware/uno-rev3/  (CAD Files)
 https://creativecommons.org/licenses/by-sa/4.0/
 """
 import sys
+from shutil import copyfile
 import math
 import zipfile
 import xml.etree.ElementTree as ET
@@ -19,9 +20,10 @@ from buzzers import bpy, V, scene, mat, box, add, rings, cyl, lathe, ring
 NAME = 'arduino-uno-r3-dip'
 CREDIT = ('Arduino UNO-TH Rev3e by Arduino, https://docs.arduino.cc/hardware/uno-rev3/ '
           'adapted to 3D for PinFlow Studio. CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.0/')
-cad = Path(sys.argv[1]) if len(sys.argv)>1 else p.root.parent/'.verification'/'uno-dimensions.zip'
-with zipfile.ZipFile(cad) as archive:
-    board = ET.fromstring(archive.read('A000066-cad-files/UNO-TH_Rev3e.brd')).find('.//board')
+def load_cad(default,member):
+    cad=Path(sys.argv[1]) if len(sys.argv)>1 else p.root.parent/'.verification'/default
+    with zipfile.ZipFile(cad) as archive:
+        return ET.fromstring(archive.read(member)).find('.//board')
 
 mask = mat('Teal solder mask', '006568', .06, .63)
 channel = mat('Trace relief', '002F32', .06, .64)
@@ -34,7 +36,7 @@ recess = mat('Inside connector','060709',0,.8)
 tin = mat('Solder','ACAFAF',.6,.44)
 steel = mat('Stamped stainless steel','ACA9A6',.53,.56)
 bright = mat('Plated lead','C7C6C1',.54,.46)
-gold = mat('Brass contacts','D1A550',.75,.31)
+silver = mat('Tin plated contacts','D1D3D5',.65,.35)
 porcelain = mat('Cream nylon','E2DFCA',0,.42)
 tan = mat('Capacitor ceramic','B39672',0,.42)
 amber = mat('Indicator amber','F0C979',0,.34)
@@ -83,11 +85,11 @@ def arc(x,y,r,start,span,n=8):
     return [(x+r*cos(start+span*i/n),y+r*sin(start+span*i/n)) for i in range(n+1)]
 
 
-def pcb():
+def pcb(extension=0):
     p.part='Board'
-    outline=(arc(1,1,1,pi,pi/2)+arc(65.04,1,1,-pi/2,pi/2)+
-             [(66.04,2.54),(68.58,5.08),(68.58,37.846),(66.04,40.386),
-              (66.04,51.816),(64.516,53.34)]+arc(1,52.34,1,pi/2,pi/2))
+    outline=(arc(1,1,1,pi,pi/2)+arc(65.04+extension,1,1,-pi/2,pi/2)+
+             [(x+extension,y) for x,y in [(66.04,2.54),(68.58,5.08),(68.58,37.846),(66.04,40.386),
+              (66.04,51.816),(64.516,53.34)]]+arc(1,52.34,1,pi/2,pi/2))
     prism(mask,outline,-1.6,0)
     plate=p.commit()[0]
     bpy.context.view_layer.objects.active=plate
@@ -173,20 +175,20 @@ def print_board():
     label('ARDUINO',38.7,33.43,.081,2.03)
     ring(silk,44.76,40.85,.08,.61,.5,.02,n=24)
     label('R',44.76,40.85,.097,.63)
-def female_header(x0,y,labels):
+def female_header(x0,y,labels,step=2.54):
     p.part='Breakaway headers'
-    center=x0+(len(labels)-1)*1.27
-    box(plastic,center,y,3.55,len(labels)*2.54-.06,2.52,6.82,.095)
+    center=x0+(len(labels)-1)*step/2
+    box(plastic,center,y,3.55,(len(labels)-1)*step+2.48,2.52,6.82,.095)
     top=y>25
     for i,txt in enumerate(labels):
-        x=x0+2.54*i
+        x=x0+step*i
         def square(r,z):
             return [(x+s*r,y+t*r,z) for s,t in [(-1,-1),(1,-1),(1,1),(-1,1)]]
         rings(plastic,[square(1.26,6.89),square(1.26,8.54),square(1.19,8.62),
                        square(.91,8.62),square(.61,8.32),square(.61,6.92)],caps=False,smooth=False)
         box(recess,x,y,6.97,1.22,1.22,.04)
         for d in (-.54,.54):
-            box(gold,x+d,y,7.3,.1,.85,.6)
+            box(silver,x+d,y,7.3,.1,.85,.6)
         if txt and txt not in ('SCL','SDA') and (top or txt!='GND'):
             label(txt,x,47.01 if top else 5.99,.087,1.02 if len(txt)>3 else 1.43,a=pi/2)
             label(txt,x,y+(1.279 if top else -1.279),4.46,1.26,a=pi/2,side=-1 if top else 1)
@@ -232,7 +234,7 @@ def connectors():
     box(porcelain,-3.54,38.1,5.71,4.95,5.6,3.55,.18)
     for side in (-1,1):
         for up in (-1,1):
-            box(gold,-4.14,38.1+side*1.45,5.71+1.78*up,3.15,1.04,.12,.04)
+            box(silver,-4.14,38.1+side*1.45,5.71+1.78*up,3.15,1.04,.12,.04)
         box(tin,2.44,38.1+6.12*side,5.53,6.34,.16,4.1,.06)
         box(steel,1.4,38.1+4.17*side,11.31,15.78,.19,.13,.05)
         box(steel,3.81,38.1+side*6.01,.63,1.72,.55,3.08,.08)
@@ -338,7 +340,7 @@ def surface_part(name,package,x,y,a,pads):
             box(tin,(x+u)*.5,v,.83,abs(u-x),min(h,.61),.23,.045)
 
 
-def populate():
+def populate(custom=None):
     packages={pkg.get('name'):pkg for pkg in board.findall('libraries/library/packages/package')}
     for e in board.findall('elements/element'):
         name,kind=e.get('name'),e.get('package')
@@ -361,7 +363,7 @@ def populate():
             box(tin,u,v,-1.74,hole*1.32,hole*1.32,3.45)
             if kind=='2X03':
                 box(plastic,u,v,1.38,2.51,2.51,2.41,.27)
-                box(gold,u,v,4.5,.64,.64,8.48,.064)
+                box(silver,u,v,4.5,.64,.64,8.48,.064)
         pads=[]
         p.part='Component lands'
         for pad in package.findall('smd'):
@@ -371,6 +373,8 @@ def populate():
                 w,h=h,w
             box(tin,u,v,.114,w,h,.106)
             pads.append((u,v,w,h))
+        if custom and custom(name,kind,x,y,a,pads):
+            continue
         if name=='ZU4':
             dip28(x,y)
         elif name=='RESET':
@@ -382,6 +386,7 @@ def populate():
         elif pads:
             surface_part(name,kind,x,y,a,pads)
 
+    if custom:return
     female_header(18.796,50.8,['SCL','SDA','AREF','GND','13','12','~11','~10','~9','8'])
     female_header(45.72,50.8,['7','~6','~5','4','~3','2','TX→1','RX←0'])
     female_header(27.94,2.54,['','IOREF','RESET','3.3V','5V','GND','GND','VIN'])
@@ -389,6 +394,8 @@ def populate():
 
 
 def generate():
+    global board
+    board=load_cad('uno-dimensions.zip','A000066-cad-files/UNO-TH_Rev3e.brd')
     plate=pcb()
     routes()
     print_board()
@@ -407,7 +414,11 @@ def generate():
     finish(objs,tin,.19,6)
     p.export(NAME,objs,copyright=CREDIT)
     camera,floor=p.studio(720,12)
-    p.render(objs,camera,floor,(-.84,-1,1.18),.94,p.out/(NAME+'.png'))
+    floor.hide_render=True
+    p.scene.render.film_transparent=True
+    p.scene.render.image_settings.color_mode='RGBA'
+    p.render(objs,camera,floor,(-.84,-1,1.18),.94,p.root.parent/'public'/'parts'/'uno.png')
+    copyfile(p.root.parent/'public'/'parts'/'uno.png', p.out/(NAME+'.png'))
 
 
 if __name__=='__main__':

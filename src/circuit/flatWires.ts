@@ -1,7 +1,7 @@
 import {routeSearch} from './routeSearch.ts';
 import {isCarrier} from '../boards/esp/espPins.ts';
-import { Vector3 } from 'three';
-import { isChassis,lift,deckTop,isHolder,boundsOf,byId,isBuzzer,isBoard,kindOf,jumperSeat,socketPoint,worldPoint,type Layout,type Point,type Wire } from './bench.ts';
+import { Vector3,CatmullRomCurve3 } from 'three';
+import { chassisSpec,isChassis,lift,deckTop,isHolder,boundsOf,byId,isBuzzer,isBoard,kindOf,jumperSeat,rgbWireGuide,socketPoint,worldPoint,type Layout,type Point,type Wire } from './bench.ts';
 
 type Surface={x:number;z:number;w:number;d:number;top:number;cost:number};
 type XY=Pick<Point,'x'|'z'>;
@@ -16,8 +16,9 @@ function terrain(layout:Layout) {
     if(p.hidden) continue;
     const kind=kindOf(key);
     const [w,d]=boundsOf(key,p.turn);
-    const add=(w:number,d:number,top:number,cost:number)=>surfaces.push({x:p.x,z:p.z,w,d,top:top+(p.deck?lift(key,p):0),cost});
-    if(isChassis(key))add(w,d,deckTop,0);
+    const add=(w:number,d:number,top:number,cost:number)=>surfaces.push({x:p.x,z:p.z,w,d,top:top+(p.deck||p.rise?lift(key,p):0),cost});
+    if(kind==='parcel')add(w,d,54,45);
+    else if(isChassis(key))add(w,d,deckTop,0);
     else if(p.deck&&lift(key,p)<deckTop)continue;
     else if(isBoard(key)) add(w,d,8.15,0);
     else if(kind==='sdModule'&&p.holes){
@@ -29,12 +30,12 @@ function terrain(layout:Layout) {
     else if(kind==='dfPlayer') add(w,d,p.holes?14.2:23.2,16);
     else if(kind==='nano') add(w,d,p.holes?21:p.flipped?24:31,16);
     else if(isCarrier(kind)) add(w,d,p.holes||p.flipped?16:26,16);
-    else if(kind==='uno') {
+    else if(kind==='uno'||kind==='mega') {
       add(w,d,12.5,2.5);
       add(w-4,d-6,16,5);
     } else if(kind==='servo') {
       const centre=worldPoint(p,{x:0,z:-3});
-      surfaces.push({...centre,w:(p.turn??0)%2?11:18,d:(p.turn??0)%2?18:11,top:38,cost:15});
+      surfaces.push({...centre,w:(p.turn??0)%2?11:18,d:(p.turn??0)%2?18:11,top:38+lift(key,p),cost:15});
     }
     else if(isHolder(kind)) add(w,d,20.5,16);
     else if(kind==='driver')add(w,d,12,16);
@@ -59,7 +60,7 @@ function terrain(layout:Layout) {
     else if(kind==='lcd') add(w,d,17,18);
     else if(kind==='sonar') {
       const centre=worldPoint(p,{x:0,z:6});
-      surfaces.push({...centre,w:(p.turn??0)%2?8:23,d:(p.turn??0)%2?23:8,top:32,cost:16});
+      surfaces.push({...centre,w:(p.turn??0)%2?8:23,d:(p.turn??0)%2?23:8,top:32+lift(key,p),cost:16});
     }
     else {
       if(!p.holes) add(w,d,kind==='button'?2.6:7,.6);
@@ -87,15 +88,82 @@ function candidates(a:XY,b:XY) {
   return paths;
 }
 
+// The side-facing plug and the bend after it must fit *before* the PCB
+// edge. Checking the middle of the cable alone misses the entire elbow.
+export function wireEnd(layout:Layout,wire:Wire,id:string){
+  const socket=byId.get(id);
+  const base=socket&&layout.parts[socket.part];
+  if(!socket||!base)return;
+  const seat=jumperSeat(base,socket);
+  const dir=seat.direction;
+  // A bare conductor can enter a socket, drilled pad or screw terminal.
+  // Exposed male headers still need a female adapter.
+  const bare=!!wire.solid&&!seat.female;
+  let space=Infinity;
+  const outward=dir.y<0?worldPoint({...base,x:0,z:0},{x:Math.sign(socket.x),z:0}):dir;
+  const exitY=dir.y<0?lift(socket.part,base)+1.35:seat.y;
+  if(dir.y<=0)for(const [key,p] of Object.entries(layout.parts)){
+    if(p.hidden||!isBoard(key)||key===socket.part)continue;
+    const bottom=lift(key,p);
+    if(exitY>bottom+9.5||exitY+6<bottom)continue;
+    const [w,d]=boundsOf(key,p.turn);
+    const x=p.x-seat.x,z=p.z-seat.z;
+    if(Math.abs(x*outward.z-z*outward.x)>(outward.x?d:w)+1.5)continue;
+    const near=x*outward.x+z*outward.z-(outward.x?w:d);
+    if(near>=0)space=Math.min(space,near);
+  }
+  const length=bare?(dir.y ? .58 : 1.35):13.4;
+  // The shell is rigid. Only the bend radius can change near a PCB.
+  const missing=dir.y===0?Math.max(0,length+1.55-space):0;
+  const underReach=Math.min(4.4,Math.max(.5,space-1.5));
+  const elbow=Math.min(bare?2:4.8,Math.max(.1,space-length-1.45));
+  const tip=new Vector3(seat.x+dir.x*length,seat.y+dir.y*length,seat.z+dir.z*length);
+  return {seat,tip,length,elbow,bare,underReach,missing};
+}
+
+// Keep older designs editable. A constrained end can be moved away from an
+// obstacle, but a new connection must fit the full shell and wire radius.
+export function plugConflict(layout:Layout,previous?:Layout){
+  for(const wire of layout.wires)for(const id of [wire.a,wire.b]){
+    const end=wireEnd(layout,wire,id);
+    if(!end||end.missing<.001)continue;
+    const old=previous?.wires.find(w=>w.a===id||w.b===id);
+    if(previous&&old&&(wireEnd(previous,old,id)?.missing??0)>=end.missing-.001)continue;
+    return id+' · Move the board '+(Math.ceil(end.missing*10)/10)+' mm farther from the plug';
+  }
+}
+
 export function flatRouter(layout:Layout) {
   const blocks=terrain(layout);
-  const pins=layout.wires.flatMap(w=>[w.a,w.b]).flatMap(id=>{
+  const pins=layout.wires.flatMap(w=>[w.a,w.b].flatMap(id=>{
     const s=byId.get(id);
     if(!s) return [];
-    return [{id,...socketPoint(layout.parts[s.part],s)}];
-  });
+    const base=layout.parts[s.part];
+    if(!base)return [];
+    const {seat,length:reach}=wireEnd(layout,w,id)!;
+    const d=seat.direction;
+    // The full plug housing occupies a segment, not a point at the socket.
+    const length=d.y===0?Math.ceil(reach):0;
+    return Array.from({length:length+1},(_,n)=>({id,x:seat.x+d.x*n,z:seat.z+d.z*n,
+      y:seat.y+Math.max(0,d.y)*reach}));
+  }));
   const occupied=new Map<string,number>();
-  function route(wire:Wire,start:Vector3,end:Vector3) {
+  function route(wire:Wire,tipA:Vector3,tipB:Vector3,raised=false) {
+    // Begin the path beyond the strain relief, so a wire going back over
+    // the plug can roll up and around instead of reversing inside the cap.
+    function exit(id:string,tip:Vector3){
+      const socket=byId.get(id);
+      if(!socket)return {anchor:tip,lead:[] as Vector3[]};
+      const {seat,elbow}=wireEnd(layout,wire,id)!;
+      const dir=seat.direction;
+      if(dir.y)return {anchor:tip,lead:[] as Vector3[]};
+      const scale=elbow/4.8;
+      const at=(r:number,y:number)=>new Vector3(tip.x+dir.x*r*scale,tip.y+y*scale,tip.z+dir.z*r*scale);
+      const lead=[tip.clone(),at(2,0),at(3.1,.22),at(4,.88),at(4.6,1.85),at(4.8,3)];
+      return {lead,anchor:at(4.8,4.2)};
+    }
+    const head=exit(wire.a,tipA),tail=exit(wire.b,tipB);
+    const start=head.anchor,end=tail.anchor;
     const plugs=pins.filter(p=>p.id!==wire.a && p.id!==wire.b);
     const manual=wire.bends?.length;
     let path:XY[]=[start,...wire.bends??[],end];
@@ -116,7 +184,7 @@ export function flatRouter(layout:Layout) {
       }
       return cost;
     }
-    if(!manual){
+    if(!manual&&!raised){
       for(const trial of candidates(start,end)){
         const cost=score(trial);if(cost<best){best=cost;path=trial;}
       }
@@ -133,10 +201,14 @@ export function flatRouter(layout:Layout) {
     const points:Vector3[]=[start.clone()];
     const knots:number[]=[];
     const append=(x:number,z:number)=>{
-      let y=.85;
+      const near=Math.min(distance({x,z},start),distance({x,z},end));
+      const peak=Math.max(32,start.y+6,end.y+6);
+      const span=distance(start,end);
+      const low=start.y+(end.y-start.y)*distance(start,{x,z})/Math.max(.001,distance(start,{x,z})+distance(end,{x,z}));
+      let y=raised?Math.min(peak,low+2+near*Math.max(1.6,2*(peak-low)/Math.max(span,8))):.85;
       for(const s of blocks) if(Math.abs(x-s.x)<s.w+1.3 && Math.abs(z-s.z)<s.d+1.3)
         y=Math.max(y,s.top+.95);
-      for(const p of plugs) if((p.x-x)**2+(p.z-z)**2<5) y=Math.max(y,p.y+14.6);
+      for(const p of plugs) if((p.x-x)**2+(p.z-z)**2<5) y=Math.max(y,p.y+2.25);
       y=Math.max(y,(occupied.get(cell(x,z))??-2)+1.8);
       points.push(new Vector3(x,y,z));
     };
@@ -147,7 +219,7 @@ export function flatRouter(layout:Layout) {
     };
     for(let i=1;i<path.length-1;i++) {
       const p=path[i],a=path[i-1],b=path[i+1];
-      const radius=Math.min(manual?1.7:4,distance(a,p)*.35,distance(b,p)*.35);
+      const radius=Math.min(wire.solid?1.25:manual?1.7:4,distance(a,p)*.35,distance(b,p)*.35);
       const inset=(q:XY)=>{const t=radius/(distance(q,p)||1);return {x:p.x+(q.x-p.x)*t,z:p.z+(q.z-p.z)*t};};
       const left=inset(a),right=inset(b);
       lineTo(left);
@@ -165,26 +237,19 @@ export function flatRouter(layout:Layout) {
     for(const [id,tip] of [[wire.a,start],[wire.b,end]] as const) {
       const socket=byId.get(id);
       if(!socket) continue;
-      const {direction}=jumperSeat(layout.parts[socket.part],socket);
+      const {seat:{direction},bare}=wireEnd(layout,wire,id)!;
       if(direction.y<0) continue; // ESP underside elbow is supplied by the scene.
-      if(!direction.y) {
-        const dir=new Vector3(direction.x,0,direction.z);
-        const neck=tip.clone().addScaledVector(dir,2.6);
-        if(tip===start) {
-          points.splice(1,0,neck);
-          knots.forEach((k,i)=>knots[i]=k+1);
-        } else points.splice(points.length-1,0,neck);
-        continue;
-      }
+      // The side-facing elbow now exits upwards too.
       const first=tip===start;
       const neck=tip.clone();
-      neck.y+=1.55;
+      neck.y+=bare ? .32 : 1.55;
       if(first) {
         points.splice(1,0,neck);
         knots.forEach((k,i)=>knots[i]=k+1);
       } else points.splice(points.length-1,0,neck);
       for(let i=1;i<points.length-1;i++) {
         const p=points[i],d=distance(p,tip);
+        if(bare)continue;
         if(d>0 && d<5) p.y=Math.max(p.y,tip.y+1.55+Math.sqrt(d*(5-d)));
       }
     }
@@ -192,16 +257,20 @@ export function flatRouter(layout:Layout) {
     for(const step of [1,-1]) {
       for(let i=step===1?1:points.length-2;i>0 && i<points.length-1;i+=step) {
         const p=points[i],prev=points[i-step];
-        p.y=Math.max(p.y,prev.y-1.45*distance(p,prev));
+        if(distance(p,prev)>0)p.y=Math.max(p.y,prev.y-1.45*distance(p,prev));
       }
     }
     // Soften the shoulders of the ramps without dipping into a board or wire.
+    // Preserve the short straight tail leading out of the housing.
     const minimum=points.map(p=>p.y);
-    for(let pass=0;pass<6;pass++) {
+    for(let pass=0;pass<10;pass++) {
       const previous=points.map(p=>p.y);
       for(let i=1;i<points.length-1;i++)
-        points[i].y=Math.max(minimum[i],(previous[i-1]+2*previous[i]+previous[i+1])/4);
+        if(distance(points[i],start)>.01&&distance(points[i],end)>.01)points[i].y=Math.max(minimum[i],(previous[i-1]+2*previous[i]+previous[i+1])/4);
     }
+    points.unshift(...head.lead);
+    points.push(...tail.lead.reverse());
+    for(let i=0;i<knots.length;i++)knots[i]+=head.lead.length;
     reserve(points);
     return {points,knots};
   }
@@ -214,4 +283,79 @@ export function flatRouter(layout:Layout) {
     }
   }
   return Object.assign(route,{reserve});
+}
+
+// Both the renderer and the loss model follow the same 3D centreline,
+// including the underside bends and the special chassis motor harness.
+export function jumperPath(next:Layout,wire:Wire,route:ReturnType<typeof flatRouter>,preview?:Vector3){
+  function exit(id:string){
+    const socket=byId.get(id);
+    const profile=wireEnd(next,wire,id);
+    const d=profile?.seat.direction;
+    const dir=d?new Vector3(d.x,d.y,d.z):new Vector3(0,1,0);
+    const point=preview??new Vector3();
+    const tip=profile?.tip??point.clone();
+    if(socket && dir.y<0) {
+      // Bend the flexible tail under the board, then route outside the row.
+      const p=next.parts[socket.part];
+      const lateral=worldPoint({...p,x:0,z:0},{x:Math.sign(socket.x),z:0});
+      const side=new Vector3(lateral.x,0,lateral.z);
+      const h=lift(socket.part,p);
+      const reach=profile!.underReach;
+      const elbow=[tip,tip.clone().setY(h+2.6),tip.clone().addScaledVector(side,Math.min(1.3,reach*.5)).setY(h+1.35)];
+      return {tip:tip.clone().addScaledVector(side,reach).setY(h+1.35),dir:side,elbow};
+    }
+    return {tip,dir,elbow:[]};
+  }
+  const left=exit(wire.a),right=exit(wire.b);
+  const start=left.tip,finish=right.tip;
+  const flat=wire.flat??next.flat??wire.solid;
+  // Soldered TT leads pass through the long bumper slot to the
+  // underside. Keep loose motors and manually bent jumpers editable.
+  const source=byId.get(wire.a),dest=byId.get(wire.b);
+  const motor=dest&&next.parts[dest.part],driver=source&&next.parts[source.part];
+  if(source&&dest&&kindOf(source.part)==='driver'&&source.entry==='clamp'&&kindOf(dest.part)==='ttMotor'
+    &&motor?.deck&&driver?.deck===motor.deck&&!wire.bends?.length){
+    const frame=next.parts[motor.deck];
+    const sign=(driver.turn??0)===(frame.turn??0)?-1:1;
+    const side=source.z;
+    const local=(x:number,y:number,z:number)=>{
+      const p=worldPoint(frame,{x,z});
+      return new Vector3(p.x,y,p.z);
+    };
+    const spec=chassisSpec(kindOf(motor.deck));
+    const slot=sign*spec.slot;
+    const lane=sign<0?22+side:18-side;
+    const dir=right.dir;
+    const contact=socketPoint(next.parts[dest.part],dest,true);
+    const anchor=new Vector3(contact.x,contact.y,contact.z);
+    const row=side<0?-1:1;
+    const offset=dest.id.endsWith('+')?1.2:-1.2;
+    const low=29+offset;
+    // Run inside the encoder discs until the wires turn out to the motor cans.
+    const channel=(spec.motorZ-22)*row+offset;
+    const points=[start,start.clone().addScaledVector(left.dir,4),local(slot*.98,53,lane),
+      local(slot,48,lane),local(slot,43,lane),local(slot*.94,low,lane),
+      local(slot*.75,low,channel),local(slot*.3,low,channel),
+      anchor.clone().addScaledVector(dir,7).setY(low),anchor.clone().addScaledVector(dir,3),anchor];
+    const samples=jumperCurve(points).getSpacedPoints(120);
+    route.reserve(samples);
+    return {points,lanes:samples,knots:[] as number[],motorLead:true};
+  }
+  let bends=wire.bends;
+  if(!flat&&!bends?.length){
+    const from=rgbWireGuide(next,wire.a,finish);
+    const to=rgbWireGuide(next,wire.b,start);
+    if(from||to)bends=[...(from?[from]:[]),...(to&&source?.part!==dest?.part?[to]:[])];
+  }
+  const {points,knots}=route({...wire,bends},start,finish,!flat);
+  points.unshift(...left.elbow);
+  points.push(...right.elbow.reverse());
+  return {points,lanes:points,knots:wire.bends?.length?knots.map(n=>n+left.elbow.length):[],motorLead:false};
+}
+
+export function jumperCurve(points:Vector3[]){
+  const path=new CatmullRomCurve3(points);
+  path.arcLengthDivisions=Math.min(8192,Math.max(200,points.length*4));
+  return path;
 }

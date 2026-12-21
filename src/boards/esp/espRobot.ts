@@ -3,6 +3,7 @@ import {espBoards} from './espPins.ts';
 
 const profiles={
   esp32:{key:'espDev',pins:[18,19,25,26],labels:['D18','D19','D25','D26'],supply:'VIN'},
+  wroom32u:{key:'wroomU',pins:[18,19,25,26],labels:['IO18','IO19','IO25','IO26'],supply:'5V'},
   nodemcu:{key:'nodeMcu',pins:[18,19,25,26],labels:['P18','P19','P25','P26'],supply:'5V'},
   esp8266:{key:'nodeWifi',pins:[5,4,14,12],labels:['D1','D2','D5','D6'],supply:'VIN'}
 } as const;

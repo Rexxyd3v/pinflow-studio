@@ -1,12 +1,38 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {carExample,driveSpeed,fitDrivetrain} from '../src/robotics/car.ts';
-import {emptyBench,place,rotatePart,removePart,parseBench,deckAt,socketPoint,byId,getSockets,kindOf} from '../src/circuit/bench.ts';
+import {readFileSync} from 'node:fs';
+import {boundsOf,emptyBench,place,rotatePart,removePart,parseBench,deckAt,socketPoint,byId,getSockets,kindOf} from '../src/circuit/bench.ts';
 import {solveDC} from '../src/electronics/dc.ts';
 
 for(const name of ['carTwo','carFour'] as const){
   const four=name==='carFour';
   const deck=four?'chassisFour':'chassisTwo';
+  test(name+' acrylic plate, wheel wells and turning radius match the physical kit',()=>{
+    const [length,width,track]=four?[250,150,126]:[200,140,120];
+    const file=readFileSync(new URL(four?'../PinFlow-3D/chassis-four.glb':'../PinFlow-3D/chassis-two.glb',import.meta.url));
+    const model=JSON.parse(file.toString('utf8',20,20+file.readUInt32LE(12)));
+    for(const mesh of model.meshes){
+      const bounds=model.accessors[mesh.primitives[0].attributes.POSITION];
+      assert.deepEqual([0,2].map(i=>bounds.max[i]-bounds.min[i]),[length,width]);
+      assert.equal(bounds.max[1]-bounds.min[1],3);
+    }
+    assert.deepEqual(boundsOf(deck),[length/2,width/2]);
+    const l=carExample(name).circuit;
+    for(const [id,p] of Object.entries(l.parts)){
+      if(kindOf(id)!=='wheel'||p.hidden)continue;
+      assert.equal(Math.abs(p.z),track/2);
+      for(const dx of [-32.5,0,32.5]){
+        assert.equal(deckAt(l,{x:p.x+dx,z:Math.sign(p.z)*(track/2-12.15)}),undefined);
+      }
+    }
+    const speed=driveSpeed(l,deck,key=>{
+      const {x,z}=l.parts[key];
+      return Math.sign(-x*z)*60;
+    });
+    assert.equal(speed.linear,0);
+    assert.ok(Math.abs(speed.yaw-130*Math.PI/track)<.001);
+  });
   test(name+' mounts real motors, keeps the assembly together and restores its wiring',()=>{
     const l=carExample(name).circuit;
     const saved=parseBench(JSON.parse(JSON.stringify(l)));

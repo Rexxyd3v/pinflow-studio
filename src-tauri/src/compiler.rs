@@ -49,6 +49,21 @@ fn workers(cores: usize, available_mib: usize, background: bool) -> usize {
 pub fn jobs(background: bool) -> String {
     budget(background).to_string()
 }
+// Only reserve extra CPU for live emulators. Standby machines are paused.
+// Keep the compiler permit unchanged so all reservations are returned on drop.
+pub fn live_jobs(jobs:usize, running:usize)->usize {
+    let reserve=running.min(jobs/2);
+    jobs.saturating_sub(reserve).max(1)
+}
+
+#[test]
+fn live_budget_keeps_boards_responsive(){
+    assert_eq!(live_jobs(7,0),7);
+    assert_eq!(live_jobs(7,2),5);
+    assert_eq!(live_jobs(4,6),2);
+    assert_eq!(live_jobs(1,3),1);
+}
+
 fn budget(background: bool) -> usize {
     let cores = thread::available_parallelism().map_or(2, usize::from);
     let mut mib = 3072;
@@ -79,14 +94,17 @@ impl Drop for Simulation {
     }
 }
 fn allocate(total: usize, used: (usize, usize), batch: bool) -> Option<usize> {
+    // Two concurrent toolchains also run their own linkers and flash packers.
+    // Reserve four workers per build on machines that can sustain a pair.
+    let parallel = batch && total >= 8;
     if used.0 == 0 {
-        return Some(if batch && total >= 4 {
+        return Some(if parallel {
             total.div_ceil(2)
         } else {
             total
         });
     }
-    (used.0 < 2 && total >= 4 && total >= used.1 + 2).then(|| total - used.1)
+    (parallel && used.0 < 2 && total >= used.1 + 4).then(|| total - used.1)
 }
 pub fn simulation(idle: bool, batch: bool, wait: impl FnOnce()) -> Result<Simulation, String> {
     let ticket = epoch();
@@ -191,8 +209,11 @@ mod tests {
     #[test]
     fn simulation_shares_budget_only_for_parallel_batches() {
         assert_eq!(allocate(7, (0, 0), false), Some(7));
-        assert_eq!(allocate(7, (0, 0), true), Some(4));
-        assert_eq!(allocate(7, (1, 4), true), Some(3));
+        assert_eq!(allocate(7, (0, 0), true), Some(7));
+        assert_eq!(allocate(7, (1, 4), true), None);
+        assert_eq!(allocate(8, (0, 0), true), Some(4));
+        assert_eq!(allocate(8, (1, 4), true), Some(4));
+        assert_eq!(allocate(8, (1, 4), false), None);
         assert_eq!(allocate(7, (2, 7), true), None);
         assert_eq!(allocate(3, (1, 2), true), None);
     }

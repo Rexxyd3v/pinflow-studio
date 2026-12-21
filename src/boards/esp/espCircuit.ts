@@ -14,9 +14,10 @@ export function stampEsp(key:string,kind:HeaderKind,p:Point,pressed:ReadonlySet<
   });
   const id=(name:string)=>pins.find(s=>s.name===name)!.id;
   const nano=kind==='nano',wifi=kind==='nodeWifi';
-  const ground=id('GND1'),rail=id(nano?'5V':'3V3'),vin=id(kind==='nodeMcu'?'5V':'VIN');
-  const enable=id(nano?'RST1':'EN'),reset=wifi?id('RST'):enable;
-  const boot=wifi?id('D3'):kind==='nodeMcu'?id('P0'):key+':IO0';
+  const cam=kind==='espCam';
+  const ground=id('GND1'),rail=id(nano?'5V':'3V3'),vin=id(kind==='nodeMcu'||kind==='wroomU'||cam?'5V':'VIN');
+  const enable=cam?key+':EN':id(nano?'RST1':'EN'),reset=wifi?id('RST'):enable;
+  const boot=cam?id('D0'):wifi?id('D3'):kind==='wroomU'?id('IO0'):kind==='nodeMcu'?id('P0'):key+':IO0';
   const drive=(a:string,b:string,ohms:number,suffix:string,kind:Element['kind']='resistor')=>
     add({key:key+':'+suffix,a,b,kind,ohms,knee:0});
   for(const s of pins) if(s.name.startsWith('GND') && s.id!==ground) connect(s.id,ground);
@@ -28,12 +29,15 @@ export function stampEsp(key:string,kind:HeaderKind,p:Point,pressed:ReadonlySet<
     if(!hot&&(p.usb!==false || controls[key])) supply(id('3V3'),ground,3.3);
     add({key:key+':aux',a:id('D13'),b:ground,kind:'diode',ohms:1000,knee:1.9});
   } else {
+    if(cam)connect(id('VCC'),rail);
     if(p.usb!==false) supply(vin,ground,5);
     if(!hot&&(p.usb!==false || controls[key+':reg'])) supply(rail,ground,3.3);
     drive(boot,rail,10000,'strap');
     if(pressed.has(key+':Boot')) connect(boot,ground);
     const io2=pins.find(s=>s.gpio===2)!.id;
-    if(kind==='espDev') drive(io2,ground,10000,'strap2');
+    if(kind==='espDev'||kind==='wroomU') drive(io2,ground,10000,'strap2');
+    // DevKitC V4 has a red indicator on the 5 V input, independent of GPIO2 and EN.
+    if(kind==='wroomU') add({key:key+':aux',a:vin,b:ground,kind:'diode',ohms:1000,knee:1.9});
     if(wifi) {
       connect(rail,id('3V3B'));connect(rail,id('3V3C'));
       drive(reset,rail,10000,'rst');
@@ -43,14 +47,17 @@ export function stampEsp(key:string,kind:HeaderKind,p:Point,pressed:ReadonlySet<
       drive(id('A0'),ground,320000,'divider');
       add({key:key+':aux',a:rail,b:id('D0'),kind:'diode',ohms:1000,knee:2.6});
     }
-    add({key:key+':blue',a:wifi?rail:io2,b:wifi?io2:ground,kind:'diode',ohms:1000,knee:2.6});
+    if(cam){
+      drive(id('D4'),ground,10000,'flashGate');
+      if(controls[key+':light'])drive(vin,ground,55,'flashLoad','load');
+    }else if(kind!=='wroomU') add({key:key+':blue',a:wifi?rail:io2,b:wifi?io2:ground,kind:'diode',ohms:1000,knee:2.6});
   }
   drive(vin,ground,1/(.0001+(controls[key+':vinLoad']??0)),'input','load');
-  drive(rail,ground,nano?250:100,'cpu','load');
+  drive(rail,ground,nano?250:cam?35:100,'cpu','load');
   drive(enable,rail,10000,'reset');
   if(pressed.has(key+':Reset')) connect(reset,ground);
   for(const s of pins) {
-    if(s.gpio===undefined || s.inputOnly || !controls[key]) continue;
+    if(s.gpio===undefined || s.flash || s.inputOnly || !controls[key]) continue;
     const mode=p.gpio?.[s.gpio];
     if(mode){
       const duty=averaged.get(s.id);
@@ -76,8 +83,10 @@ export function readEsp(board:ReturnType<typeof stampEsp>,fault:string,next:Cont
   const enabled=power && voltage(enable)>=.75*volts && voltage(reset)>=.75*volts;
   next[key]=Number(enabled);
   const bootLow=!nano && power && voltage(boot)<=.25*volts;
-  const io2=power && current(key+':blue')>.01;
-  const aux=power && current(key+':aux')>.01;
+  const cam=kind==='espCam';
+  if(cam)next[key+':light']=Number(enabled&&input>=4.5&&voltage(pins.find(s=>s.gpio===4)!.id)>2);
+  const io2=cam?!!next[key+':light']:kind!=='wroomU' && power && current(key+':blue')>.01;
+  const aux=(kind==='wroomU'?!fault:power) && current(key+':aux')>.01;
   const contacts=pins.map(s=>{
     const v=!fault && (referenced(s.id,ground)||referenced(s.id,rail)||s.id===vin)?voltage(s.id):undefined;
     const ma=Math.abs(current(key+':io'+s.gpio));

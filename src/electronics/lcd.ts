@@ -101,48 +101,6 @@ export class LcdNetwork {
   frames():LcdFrames {return Object.fromEntries([...this.devices].map(([k,d])=>[k,d.frame()]));}
 }
 
-// Shared with the block generator so only this exact helper is substituted
-// by the ESP preview. The generated hardware sketch still uses Wire.
-export const lcdHelper=`// HD44780 via PCF8574 (0x27), 16 columns and two rows.
-uint8_t pfLight = 8;
-void pfPort(uint8_t value) {
-  Wire.beginTransmission(0x27);
-  Wire.write(value | pfLight);
-  Wire.endTransmission();
-}
-void pfNibble(uint8_t data) {
-  pfPort(data);
-  pfPort(data | 4);
-  pfPort(data);
-  delayMicroseconds(50);
-}
-void pfSend(uint8_t value, uint8_t rs) {
-  pfNibble((value & 0xF0) | rs);
-  pfNibble((value << 4) | rs);
-  if (!rs && value <= 2) delay(2);
-}
-void pfLcdBegin() {
-  Wire.begin();
-  Wire.setClock(100000);
-  delay(50);
-  pfNibble(0x30); delay(5);
-  pfNibble(0x30); delay(1);
-  pfNibble(0x30);
-  pfNibble(0x20);
-  pfSend(0x28, 0);
-  pfSend(0x08, 0);
-  pfSend(1, 0);
-  pfSend(6, 0);
-  pfSend(12, 0);
-}
-void pfLcdPrint(uint8_t row, uint8_t col, const String &text) {
-  pfSend(0x80 | (row ? 0x40 : 0) | col, 0);
-  for (uint8_t i = 0; col + i < 16 && i < text.length(); ++i) {
-    pfSend(text[i], 1);
-  }
-}
-`;
-
 export type EspI2c={key:string;sda:number;scl:number};
 export class EspLcd {
   network=new LcdNetwork();

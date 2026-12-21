@@ -1,55 +1,48 @@
 // Included only in a simulation build. File payloads never enter the compiler.
 #include <Arduino.h>
-#include "PinFlowRadio.h"
+// The simulator handles the mailbox in C. SD-only builds do not need
+// the Wi-Fi, TCP, Bluetooth and BLE headers or global dispatch tables.
+extern "C" int pf_sd_exchange(const char *, size_t, uint8_t *, size_t, bool);
 #define PF_BLOCK 1024
 
-#define FILE_READ 0
+#define FILE_READ "r"
+#define FILE_WRITE "w"
+#define FILE_APPEND "a"
 class PFCardTransport {
 public:
   uint8_t cs=255, data[PF_BLOCK+1];
   bool mounted=false;
+  unsigned generation=0;
   int request(char op, unsigned long offset, const String &path){
-    String q=String(cs)+"|"+op+"|"+String(offset)+"|"+path;
-    if(q.length()>300)return -1;
-    if(!pf::tx("sdreq|"+q))return -1;
-    unsigned long start=millis();
-    while(millis()-start<8000){
-      size_t n=pf_mailbox[1469];
-      if(n){
-        volatile uint8_t *p=(volatile uint8_t*)&pf_mailbox[2496];
-        if(n>=4 && p[0]=='S'&&p[1]=='D'&&p[2]=='!'){
-          int len=(p[3]&&n<=PF_BLOCK+4)?int(n)-4:-1;
-          for(int i=0;i<len;i++)data[i]=p[4+i];
-          pf_mailbox[1469]=0;
-          return len;
-        }
-        pf_air_poll();
-      }
-      delay(1);
-    }
-    return -1;
+    String q="sdreq|"+String(cs)+"|"+op+"|"+String(offset)+"|"+path;
+    return pf_sd_exchange(q.c_str(),q.length(),data,PF_BLOCK,op=='B');
   }
 };
 static PFCardTransport pfCard;
 class File : public Stream {
   String pathName;
+  unsigned generation=pfCard.generation;
+  char access='r';
   unsigned long total=0,cursor=0;
   uint8_t cache[PF_BLOCK];
   int used=0,at=0;
 public:
   File(){}
-  File(String name):pathName(name){
-    if(name!="/"&&pfCard.request('S',0,name)==4)memcpy(&total,pfCard.data,4);
-    else if(name!="/")close();
+  File(String name,char mode='r'):pathName(name),access(mode){
+    if(name=="/"){if(mode!='r')close();return;}
+    char op=mode=='w'?'C':mode=='a'?'A':'S';
+    if(pfCard.request(op,0,name)!=4){close();return;}
+    memcpy(&total,pfCard.data,4);
+    if(mode=='a')cursor=total;
   }
-  operator bool() const{return pfCard.mounted&&pathName.length();}
+  operator bool() const{return pfCard.mounted&&generation==pfCard.generation&&pathName.length();}
   const char* name() const{return pathName.c_str();}
   bool isDirectory() const{return pathName=="/";}
   void close(){pathName="";total=cursor=0;used=at=0;}
   unsigned long size() const{return total;}
   unsigned long position() const{return cursor;}
   bool seek(unsigned long n){if(n>total)return false;cursor=n;used=at=0;return true;}
-  int available() override{return *this?int(min(32767UL,total-cursor)):0;}
+  int available() override{return *this&&access=='r'&&cursor<total?int(min(32767UL,total-cursor)):0;}
   int peek() override{
     if(!available())return -1;
     if(at>=used){
@@ -65,8 +58,30 @@ public:
     while(i<len){int c=read();if(c<0)break;((uint8_t*)dest)[i++]=c;}
     return i;
   }
+  // Each acknowledged block has already committed to card storage.
   void flush() override{}
-  size_t write(uint8_t) override{return 0;}
+  using Print::write;
+  size_t write(uint8_t byte) override{return write(&byte,1);}
+  size_t write(const uint8_t *bytes,size_t len) override{
+    if(!*this||access=='r'||!bytes)return 0;
+    const char *hex="0123456789abcdef";
+    size_t done=0;
+    while(done<len){
+      size_t count=min(size_t(PF_BLOCK),len-done);
+      String payload;
+      if(!payload.reserve(count*2+1+pathName.length()))break;
+      for(size_t i=0;i<count;i++){
+        uint8_t b=bytes[done+i];payload+=hex[b>>4];payload+=hex[b&15];
+      }
+      payload+='|';payload+=pathName;
+      if(pfCard.request(access=='a'?'P':'W',cursor,payload)!=4)break;
+      memcpy(&total,pfCard.data,4);
+      cursor=access=='a'?total:cursor+count;
+      done+=count;
+    }
+    if(done!=len)setWriteError();
+    return done;
+  }
   void rewindDirectory(){cursor=0;}
   File openNextFile(){
     if(!isDirectory())return File();
@@ -79,15 +94,16 @@ public:
 class PFStorage {
 public:
   bool begin(uint8_t pin=5){
+    ++pfCard.generation;
     pfCard.cs=pin;
     pfCard.mounted=pfCard.request('B',0,"")>=0;
     return pfCard.mounted;
   }
   void end(){pfCard.mounted=false;}
-  File open(String name,int mode=FILE_READ){
-    if(!pfCard.mounted||mode!=FILE_READ)return File();
+  File open(String name,const char *mode=FILE_READ){
+    if(!pfCard.mounted||!mode||!mode[0]||mode[1]||!strchr("rwa",mode[0]))return File();
     if(name.length()>1&&name[0]=='/')name.remove(0,1);
-    return File(name);
+    return File(name,mode[0]);
   }
   bool exists(String path){return bool(open(path));}
 };

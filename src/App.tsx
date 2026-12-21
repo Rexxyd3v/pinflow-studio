@@ -8,6 +8,13 @@ import wireExample from '../examples/i2c-esp.pinflow.json';
 import hybridExample from '../examples/hybrid-uno-esp32.pinflow.json';
 import lcdProject from '../examples/uno-lcd.pinflow.json';
 import blink from '../examples/uno-led-blink.pinflow.json';
+import {WebcamControl} from './boards/esp/CameraMonitor';
+import usbRoverSketch from '../examples/Uno-2WD-USB/Uno-2WD-USB.ino?raw';
+import roverSketch from '../examples/ESP32-CAM-2WD/ESP32-CAM-2WD.ino?raw';
+import {packProject,unpackProject} from './app/portable.ts';
+import gestureSketch from '../examples/ESP32-CAM-Gestures/ESP32-CAM-Gestures.ino?raw';
+import cameraSketch from '../examples/ESP32-CAM/ESP32-CAM.ino?raw';
+import {cameraKit,place as placePart} from './circuit/bench';
 import {armCircuit,armSketch,armKeys,jointNames} from './robotics/robotArm';
 import {WebPreview} from './preview/WebPreview';
 
@@ -24,7 +31,7 @@ import type { Build, Port, Toolchain } from './app/desktop.ts';
 import { BlockLibrary, Editor, fitBlocks } from './editor/Editor.tsx';
 import { CodeLibrary, Source } from './editor/Code.tsx';
 import { LibraryManager } from './editor/LibraryManager.tsx';
-import { ProjectMenu } from './app/ProjectMenu.tsx';
+import { ProjectMenu, type ExampleId } from './app/ProjectMenu.tsx';
 import { Appearance, OutputDivider } from './app/Workbench.tsx';
 import { Inspector } from './circuit/Circuit.tsx';
 import { useSimulation, elapsed } from './simulation/useSimulation.ts';
@@ -34,8 +41,8 @@ import {cppWorkspace,cppLibraries} from './editor/cppImport.ts';
 import { generate } from './editor/generator.ts';
 import { createProject, maxProjectBytes, parseProject, projectFilename, restoreProject, serializeProject } from './app/projects.ts';
 import type { Project } from './app/projects.ts';
-import { blankProject, saveSession, startSession } from './app/session.ts';
-import { hasLegacyEsp, emptyBench, pin as socketId, initial, lcdExample, recoveryBench, rememberBench, partCount, kindOf, type Layout } from './circuit/bench';
+import { blankProject, previousSession, saveSession, startSession } from './app/session.ts';
+import { hasLegacyEsp, emptyBench, pin as socketId, initial, powerExample, lcdExample, recoveryBench, rememberBench, partCount, kindOf, type Layout } from './circuit/bench';
 import { SerialMonitor } from './simulation/SerialMonitor.tsx';
 
 const Bench = lazy(()=>import('./circuit/Bench.tsx'));
@@ -83,6 +90,7 @@ export function App() {
   const [session] = useState(startSession);
   const boot = session.project;
   const canvas = useRef<Blockly.WorkspaceSvg | null>(null);
+  const packInput=useRef<HTMLInputElement>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const changeCounter = useRef(0);
   const created = useRef(boot.metadata.createdAt);
@@ -122,7 +130,7 @@ export function App() {
   const benchOpen=mode==='circuit';
   const [panel,setPanel]=useState<'library'|'all'|'part'|''>('library');
   const [snapshot,setSnapshot]=useState<{epoch:number;image:string}>();
-  useEffect(()=>{setPanel('library')},[projectEpoch]);
+  useEffect(()=>{setPanel(board==='esp32cam'&&name.startsWith('ESP32-CAM')?'all':'library')},[projectEpoch]);
   function changePanel(next:typeof panel){
     if(webOpen&&next==='part')return;
     if(webOpen&&next)setPreview('minimized');
@@ -252,6 +260,7 @@ export function App() {
 
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || document.querySelector('.solder-editor[open]')) return;
       if ((mode === 'blocks' || mode === 'circuit') && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
         if(benchOpen)changePanel('library');
@@ -305,13 +314,13 @@ export function App() {
 
   function editCircuit(next:Layout) {
     setLegacy(undefined);
-    const carriers=Object.keys(next.parts).filter(k=>!next.parts[k].hidden&&isEsp(kindOf(k)));
+    const carriers=Object.keys(next.parts).filter(k=>!next.parts[k].hidden&&(isEsp(kindOf(k))||kindOf(k)==='mega'));
     if(!hybrid && keys.length===1 && carriers.length===1 && (!layout.parts[carriers[0]]||layout.parts[carriers[0]].hidden) &&
       !Object.keys(next.parts).some(k=>!next.parts[k].hidden&&['uno','nano'].includes(kindOf(k))) &&
       !busy&&!sim.running&&!sim.starting){
       setPart(carriers[0]);
-      setBoard(kindOf(carriers[0])==='espDev'?'esp32':'nodemcu');
-      setPin('2');
+      setBoard(boardFor(carriers[0])??'esp32');
+      setPin(kindOf(carriers[0])==='mega'?'13':'2');
     }
     setLayout(next);
     changeCounter.current += 1;
@@ -384,12 +393,61 @@ export function App() {
   function newProject() {
     if (mayReplace()) load(blankProject(board), null, 'New project');
   }
+  function restorePrevious(){
+    const saved=previousSession();
+    if(!saved){setError('No earlier autosave is available.');return;}
+    const {name,metadata}=saved.project;
+    if(!window.confirm('Replace the current workspace with “'+name+'” from '+new Date(metadata.updatedAt).toLocaleString()+'? Save your current work first if needed.'))return;
+    try{
+      load(saved.project,null,'Restored previous autosave');
+      setDirty(true);
+    }catch(error){setError(message(error))}
+  }
 
-  function loadExample(example: "blink"|"carTwo"|"carFour"|"arm"|"lcd"|"espDev"|"nodeMcu"|"espLcd"|"nodeLcd"|"nano"|"nanoLcd") {
+  function loadExample(example: ExampleId) {
+    if(example==='uart') return openHybridExample();
+    if(example==='i2c') return openHybridExample('I²C');
+    if(example==='spi') return openHybridExample('SPI');
+    if(example==='wireless') return openWirelessExample();
     if(fileBusy || busy || sim.starting || !mayReplace()) return false;
     try {
+      if(example==='power'){
+        load({...blankProject('uno'),name:'Uno 5V LED',circuit:powerExample(),view:'circuit'},null,'Opened Uno 5V LED example');
+        return true;
+      }
+      if(example==='mega'){
+        const code=`void setup() {
+  pinMode(LED_BUILTIN, OUTPUT);
+  pinMode(53, OUTPUT);
+}
+
+void loop() {
+  digitalWrite(53, HIGH);
+  digitalWrite(LED_BUILTIN, HIGH);
+  delay(500);
+  digitalWrite(53, LOW);
+  digitalWrite(LED_BUILTIN, LOW);
+  delay(500);
+}
+`;
+        const circuit=structuredClone(initial);
+        circuit.parts.uno.hidden=true;
+        circuit.parts.mega={x:-43,z:0};
+        circuit.wires[0].a='MEGA D53';
+        circuit.wires[2].b='MEGA GND 4';
+        circuit.wires[2].a='BB A12';
+        load({...createProject('Mega 2560 Blink','mega',cppWorkspace(code)),code,circuit,view:'circuit'},null,'Mega 2560 · D53 and built-in LED');
+        setPin('53');
+        return true;
+      }
       if(example==='blink'){
         load({...blinkProject(),circuit:initial}, null, 'Opened Uno LED Blink example');
+        return true;
+      }
+      if(example==='usbCar'){
+        const {circuit}=carExample('carTwo');
+        load({...createProject('2WD USB Controller','uno',cppWorkspace(usbRoverSketch)),code:usbRoverSketch,circuit,view:'circuit'},null,'Run simulation → Web Preview → Chrome → Connect USB');
+        setPin('3');setDC(false);setMode('circuit');
         return true;
       }
       if(example==='carTwo'||example==='carFour'){
@@ -398,19 +456,39 @@ export function App() {
         setPin('3');setDC(false);setMode('circuit');
         return true;
       }
+      if(example==='cameraCar'){
+        const {name,code,circuit}=carExample(example,roverSketch);
+        load({...createProject(name,'esp32cam',cppWorkspace(code)),code,circuit,view:'circuit'},null,'Run simulation and choose Virtual camera for the driver view');
+        setPin('12');setDC(false);setMode('circuit');
+        return true;
+      }
+      if(example==='gestures'){
+        const circuit=cameraKit();
+        circuit.parts.espCam.tilt=90;
+        load({...createProject('ESP32-CAM Gestures','esp32cam',cppWorkspace(gestureSketch)),code:gestureSketch,circuit,view:'circuit'},null,'Choose Use webcam, then enable Gestures and Serial. Thumbs up flashes GPIO4.');
+        setPin('4');setDC(false);setMode('circuit');
+        return true;
+      }
+      if(example==='espCam'){
+        const circuit=placePart(cameraKit(),'microSd',{x:0,z:0})!;
+        circuit.parts.espCam.tilt=90;
+        load({...createProject('ESP32-CAM','esp32cam',cppWorkspace(cameraSketch)),code:cameraSketch,circuit,view:'circuit'},null,'Run simulation and choose a camera source');
+        setPin('4');setDC(false);setMode('circuit');
+        return true;
+      }
       if(example==='arm'){
         load({...createProject('4-DOF Robot Arm','uno',cppWorkspace(armSketch)),code:armSketch,circuit:armCircuit(),view:'circuit'},null,'Run simulation, then connect your web controller via Virtual USB at 115200 baud');
         setPin('3');
         return true;
       }
-      const lcdBoard=example==='nanoLcd'?'nano':example==='espLcd'?'espDev':example==='nodeLcd'?'nodeMcu':undefined;
+      const lcdBoard=example==='nanoLcd'?'nano':example==='espLcd'?'espDev':example==='nodeLcd'?'nodeMcu':example==='wroomLcd'?'wroomU':undefined;
       const project=parseProject(JSON.stringify(example==='lcd'||lcdBoard?lcdProject:example==='nano'?nanoBlink:example==='espDev'?devKitBlink:nodeBlink));
       if(example==='lcd'||lcdBoard) project.circuit=lcdExample(lcdBoard);
       if(example==='nodeMcu') project.board='nodemcu';
       if(lcdBoard) {
-        project.board=lcdBoard==='nano'?'nano':lcdBoard==='nodeMcu'?'nodemcu':'esp32';
+        project.board=boardFor(lcdBoard)!;
         project.boardConfiguration={fqbn:boards[project.board].fqbn};
-        project.name=lcdBoard==='nano'?'Arduino Nano LCD':lcdBoard==='espDev'?'ESP32 DevKit LCD':'NodeMCU LCD';
+        project.name=lcdBoard==='nano'?'Arduino Nano LCD':lcdBoard==='espDev'?'ESP32 DevKit LCD':lcdBoard==='wroomU'?'ESP32-WROOM-32U LCD':'NodeMCU LCD';
       }
       load({...project,view:'circuit'},null,project.name+' · Run simulation');
       setPin(isAvr(project.board)?'13':'2');
@@ -447,6 +525,36 @@ export function App() {
     const id = Object.keys(circuit.parts).find(key=>!circuit.parts[key].hidden && boardFor(key));
     load({...blankProject(id ? boardFor(id) : undefined),name:'Recovered circuit',circuit}, null, 'Recovered wiring only');
     changed();
+  }
+
+  async function importPack(event:ChangeEvent<HTMLInputElement>){
+    const selected=event.target.files?.[0];
+    event.target.value='';
+    if(!selected||!mayReplace())return;
+    setError('');setFileBusy(true);
+    try{
+      const project=await unpackProject(selected);
+      load(project,null,'Opened portable project with independent microSD copies');
+    }catch(error){setError(message(error));}
+    finally{setFileBusy(false);}
+  }
+
+  async function exportPack(){
+    const ws=canvas.current;
+    if(!ws)return;
+    setError('');setFileBusy(true);
+    try{
+      const project=snapshotProject(ws);
+      const pack=await packProject(project);
+      const url=URL.createObjectURL(pack);
+      const anchor=document.createElement('a');
+      anchor.href=url;
+      anchor.download=projectFilename(project.name).replace(/\.pinflow\.json$/,'.pinflowpack');
+      anchor.click();
+      setTimeout(()=>URL.revokeObjectURL(url),60000);
+      setStatus('Portable export requested · includes microSD contents');
+    }catch(error){setError(message(error));}
+    finally{setFileBusy(false);}
   }
 
   async function openProject() {
@@ -515,11 +623,11 @@ export function App() {
     setMode(next);
   }
 
-  function snapshotProject(workspace: Blockly.WorkspaceSvg) {
+  function snapshotProject(workspace: Blockly.WorkspaceSvg, circuit=layout) {
     const generation=generate(workspace,board);
     const project={
       ...createProject(name,board,Blockly.serialization.workspaces.save(workspace),generation,created.current),
-      circuit:layout,activePart:currentKey,sketches,
+      circuit,activePart:currentKey,sketches,
       hybrid:hybrid&&pairKey?{...hybrid,key:pairKey,code:sourceFor(pairKey)}:undefined,
       code:draft ?? generation.code,
       view:mode,
@@ -555,20 +663,20 @@ export function App() {
     };
   }, [revision,layout,mode,board,currentKey,sketches,hybrid,draft,name,dirty,projectEpoch,session]);
 
-  async function save(as: boolean) {
+  async function save(as: boolean, circuit=layout) {
     const workspace = canvas.current;
-    if (!workspace) return;
+    if (!workspace) return 'Workspace unavailable';
     setError('');
     setFileBusy(true);
     const counter = changeCounter.current;
     try {
-      const project=snapshotProject(workspace);
+      const project=snapshotProject(workspace,circuit);
       const contents = serializeProject(project);
       const filename = projectFilename(project.name);
-      const summary=partCount(layout)+' parts · '+layout.wires.length+' wires';
+      const summary=partCount(circuit)+' parts · '+circuit.wires.length+' wires';
       if (desktop) {
         const saved = await native.save(as ? null : file, filename, contents);
-        if (!saved) return;
+        if (!saved) return 'Save canceled. Changes remain in the circuit.';
         setFile(saved);
         setStatus('Saved · '+summary);
       } else {
@@ -584,8 +692,10 @@ export function App() {
         setName(project.name);
         setDirty(false);
       }
+      return desktop?'Project saved':'Project exported';
     } catch (failure) {
       setError(message(failure));
+      return 'Save failed. '+message(failure);
     } finally {
       setFileBusy(false);
     }
@@ -654,13 +764,13 @@ export function App() {
     setBusy('upload');
     setTab('upload');
     collapse(false);
-    setUploadLog('');
+    setUploadLog(board==='esp32cam'?'Manual 3.3 V UART · Hold GPIO0 at GND and press RST before connecting. After upload, release GPIO0 and reset again.\n':'');
     setStatus(`Uploading to ${port}…`);
     try {
       if (connected) {
         await native.serialDisconnect();
         setConnected(false);
-        setUploadLog('Serial Monitor disconnected for upload.\n');
+        setUploadLog(previous=>previous+'Serial Monitor disconnected for upload.\n');
       }
       await native.upload(board, port, ready.id, (line) => setUploadLog((previous) => capped(previous, line)),board==='nano'&&oldBootloader);
       setUploadLog((previous) => capped(previous, '\nUpload succeeded.\n'));
@@ -708,8 +818,10 @@ export function App() {
         <div className="identity">
           <img className="logo" src="/pinflow.svg" alt="" width="29" height="29" />
           <strong>PinFlow <span>Studio</span></strong>
-          <ProjectMenu name={name} rename={v=>{setName(v);changed();}} dirty={dirty} locked={locked}
-            create={newProject} open={openProject} recover={!partCount(layout)?recoverCircuit:undefined} example={()=>loadExample('blink')} hybridExample={()=>openHybridExample()} wireExample={()=>openHybridExample('I²C')} wirelessExample={openWirelessExample} spiExample={()=>openHybridExample('SPI')} save={save} />
+          <ProjectMenu name={name} rename={v=>{setName(v);changed();}} dirty={dirty} locked={locked} restorePrevious={restorePrevious}
+            exportPack={exportPack} importPack={()=>packInput.current?.click()}
+            create={newProject} open={openProject} recover={!partCount(layout)?recoverCircuit:undefined} example={loadExample} save={save} />
+          <input type="file" accept=".pinflowpack" hidden ref={packInput} onChange={importPack}/>
           <input ref={fileInput} type="file" accept=".json,application/json" onChange={openBrowserFile} hidden />
         </div>
         <nav className="modes" aria-label="Workspace">
@@ -717,11 +829,12 @@ export function App() {
             <Icon />{label}</button>)}
         </nav>
         <div className="actions">
+          {sim.cameras.map(cam=><WebcamControl key={cam.id} camera={cam.bridge} label={tabLabel(cam.key)}/>)}
           <div className="action-group">
             <button onClick={compile} disabled={!desktop||locked||sim.starting} title={desktop?'Compile sketch':'Compile in Windows app'} aria-label="Compile">
               <Check /><span>{busy==='compile'?'Compiling…':'Compile'}</span></button>
             {busy==='compile'&&<button onClick={()=>{cancelRequested.current=true;void native.cancelCompile().catch(e=>setError(message(e)));}} aria-label="Cancel compilation">Cancel</button>}
-            <button onClick={upload} disabled={!desktop||locked||!canUpload||sim.starting} aria-label="Upload" title={canUpload?'Compile current code and upload to '+port:desktop?'Select a port and enter valid code':'Open the Windows app to upload'}
+            <button onClick={upload} disabled={!desktop||locked||!canUpload||sim.starting} aria-label="Upload" title={canUpload?board==='esp32cam'?'Upload to '+port+' · For manual UART, connect GPIO0 to GND and reset first.':'Compile current code and upload to '+port:desktop?'Select a port and enter valid code':'Open the Windows app to upload'}
               ><Upload /><span>{busy==='upload'?'Uploading…':'Upload'}</span></button>
           </div>
           <button className="primary" data-running={active||sim.starting} onClick={toggleRun}
@@ -752,12 +865,25 @@ export function App() {
       {(error || sim.error) && <div className="inline-error" role="alert">{error || sim.error}
         <button className="quiet" aria-label="Dismiss" onClick={()=>error?setError(''):sim.clearError()}><X /></button></div>}
 
-      <div className="web-layout" hidden={!benchOpen}>{benchOpen && <Suspense fallback={<div style={{flex:1}}>Loading circuit…</div>}>
-        <Bench tracks={sim.tracks} muteTracks={sim.muteTracks} openSketch={switchSketch} key={projectEpoch} layout={layout} setLayout={editCircuit} drives={scene.drives.length?scene.drives:undefined} avrKey={mainAvr?.key} pullups={mainAvr?.pullups} tx={mainAvr?.tx} rx={mainAvr?.rx} esp={mainEsp} buttons={sim.buttons} feedback={sim.feedback} tones={scene.tones} pwm={scene.pwm} servoPulseUs={scene.servoPulseUs} frames={scene.lcd} loadExample={loadExample} outputs={mainAvr?.outputs??0} driven={mainAvr?.driven??0} running={active} dc={dc}
+      <div className="web-layout" hidden={!benchOpen}>{(benchOpen||sim.cameras.length>0) && <Suspense fallback={<div style={{flex:1}}>Loading circuit…</div>}>
+        <Bench saveProject={locked?undefined:save} cameras={sim.cameras.map(cam=>{
+          const port=sim.portFor(cam.key);
+          return {...cam,sendGesture:port.listening&&!port.owned?(text:string)=>sim.sendSerial(text,cam.key):undefined};
+        })} cameraControl={key=>{
+          const rover=sources[key]?.trim()===roverSketch.trim();
+          if(!rover&&sources[key]?.trim()!==cameraSketch.trim())return;
+          const port=sim.portFor(key);
+          const log=sim.outputFor(key);
+          const paused=log.lastIndexOf('Auto capture OFF')>log.lastIndexOf('Auto capture ON');
+          const status=log.match(/Saved \/capture(?:-\d+)?\.jpg|Write failed|No microSD[^\r\n]*/g)?.at(-1);
+          const ready=!port.owned&&(port.listening||rover&&sim.runningKeys.includes(key));
+          return {capture:ready?()=>sim.sendSerial('c',key):undefined,status,rover,paused,
+            toggle:ready?()=>sim.sendSerial(paused?'a':'s',key):undefined};
+        }} tracks={sim.tracks} muteTracks={sim.muteTracks} openSketch={switchSketch} key={projectEpoch} layout={layout} setLayout={editCircuit} drives={scene.drives.length?scene.drives:undefined} avrKey={mainAvr?.key} pullups={mainAvr?.pullups} tx={mainAvr?.tx} rx={mainAvr?.rx} esp={mainEsp} buttons={sim.buttons} feedback={sim.feedback} tones={scene.tones} pwm={scene.pwm} servoPulseUs={scene.servoPulseUs} frames={scene.lcd} outputs={mainAvr?.outputs??0} driven={mainAvr?.driven??0} running={active} dc={dc}
           power={()=>setDC(!dc)} reportDigital={setDigital} reportIssue={setCircuitIssue} library={panel==='library'&&!webOpen} inspector={webOpen||panel==='library'?'':panel} onPanel={changePanel}
           onSnapshot={image=>setSnapshot({image,epoch:projectEpoch})}/>
       </Suspense>}
-        {preview!=='closed' && <WebPreview layout={layout} key={projectEpoch}
+        {preview!=='closed' && <WebPreview usbRover={keys.find(k=>boardFor(k)==='uno'&&sources[k]?.trim()===usbRoverSketch.trim())} layout={layout} key={projectEpoch}
           hidden={!benchOpen || !webOpen || librariesOpen || pairOpen}
           minimize={()=>setPreview('minimized')} sim={sim} board={tabLabel(runKey)} close={()=>setPreview('closed')}/>}
       </div>

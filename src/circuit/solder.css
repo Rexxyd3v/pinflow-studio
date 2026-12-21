@@ -1,0 +1,50 @@
+.solder-editor {
+  border: 1px solid var(--edge);
+  border-radius: 12px;
+  color: var(--text);
+  background: var(--panel);
+  width: min(94vw, 1080px);
+  padding: 0;
+  margin: auto;
+  box-shadow: 0 16px 72px #0005;
+}
+.solder-editor::backdrop,.solder-discard::backdrop { background: #09101590 }
+.solder-discard {
+  width:min(380px,90vw);margin:auto;padding:20px;border:1px solid var(--edge);
+  border-radius:10px;color:var(--text);background:var(--panel)
+}
+.solder-discard h2 {font-size:17px;min-height:0}
+.solder-discard p {margin:8px 0 20px;font-size:14px;color:var(--muted)}
+.solder-discard>div {display:flex;gap:8px;justify-content:flex-end;flex-wrap:wrap}
+.solder-editor .solder-discard button:last-child {background:#ad302a;color:white;border-color:transparent}
+.solder-editor footer span {flex:1 1 240px;overflow-wrap:anywhere}
+.solder-editor :is(header,section,footer) {
+  display:flex; align-items:center; flex-wrap:wrap; gap:6px; padding:10px 16px; font-size:13px;
+}
+.solder-editor header { border-bottom:1px solid var(--line); gap:16px }
+.solder-editor strong { font-size:16px; color:var(--hi) }
+.solder-editor header button,.solder-editor output { margin-left:auto }
+.solder-editor button,.solder-editor select {
+  display:inline-flex; align-items:center; justify-content:center; gap:6px; padding:0 10px;
+  background:var(--tile); color:var(--text); height:32px; border:1px solid var(--line); border-radius:6px;
+}
+.solder-editor button svg { width:16px;height:16px }
+.solder-editor button:hover:not([aria-disabled=true]) { border-color:var(--mint) }
+.solder-editor button[aria-disabled=true] { opacity:.56; cursor:default }
+.solder-editor button[aria-pressed=true],.solder-editor .solder-save { background:var(--primary); color:var(--primary-ink) }
+.solder-editor output { font-family:var(--mono); font-size:12px }
+.solder-editor footer span { color:var(--muted); margin-right:auto }
+.solder-body { display:flex }
+.solder-pins { width:min(265px,30%); overflow:auto; height:calc(56vh + 36px); padding:12px; border-top:1px solid var(--line); border-bottom:1px solid var(--line) }
+.solder-pins strong { font-size:13px }
+.pin-group { margin-top:10px; padding:8px; border-radius:6px; background:var(--tile); border:1px solid transparent; font-size:12px }
+.pin-group[data-active=true] { border-color:var(--mint) }
+.pin-group>div { display:flex; gap:6px; align-items:center; flex-wrap:wrap }
+.pin-group img { width:34px; height:28px; object-fit:contain }
+.pin-list { margin-top:6px }
+.pin-list button { background:var(--panel); padding:4px 7px; gap:5px; height:auto; font:11px var(--mono); }
+.pin-list i { width:8px; height:8px; border-radius:50%; box-shadow:0 0 0 1px #0002 }
+.pin-list b { font-weight:600; border-left:1px solid var(--edge); padding-left:5px }
+.solder-stage { flex:1; min-width:0; align-items:center; background: #20272a; padding:18px; display:flex; justify-content:center; }
+.solder-stage>div { position:relative; box-shadow:0 6px 18px #0006 }
+.solder-stage canvas,.solder-stage svg { width:100%; height:100%; position:absolute; inset:0; touch-action:none; cursor:crosshair }

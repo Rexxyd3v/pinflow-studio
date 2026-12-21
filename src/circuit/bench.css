@@ -63,13 +63,10 @@
 
 
 .bench>.library {grid-column:1}
-.bench .model-grid {display:grid;grid-template-columns:1fr 1fr;gap:6px;padding:0 10px}
-.model-grid .part-pick {flex-direction:column;white-space:normal;cursor:grab;touch-action:none;user-select:none}
-.model-grid img {width:100%;height:68px;object-fit:contain;border-radius:5px;pointer-events:none}
 .model-ghost {position:fixed;transform:translate(-50%,-50%);width:88px;pointer-events:none;z-index:20;opacity:.82}
 .bench .bench-list button {font-size:12px;padding:5px}
 .bench-feedback {max-width:95%; flex-wrap:wrap;pointer-events:none}
-.bench-feedback button {pointer-events:auto}
+.bench-feedback :is(button,select,input,label) {pointer-events:auto}
 .bench-main {container-type:inline-size}
 .bench-feedback .wire-override {padding:2px 7px;background:var(--well);color:var(--hi)}
 .bench-view canvas:focus {outline:none}
@@ -135,19 +132,6 @@
 .bench-pin-picker {position:absolute;top:60px;left:16px;z-index:4;display:flex;gap:8px;align-items:center;padding:10px;background:var(--panel);color:var(--text);border:1px solid #8885;border-radius:8px}
 .bench-pin-picker label {display:flex;gap:5px;align-items:center}
 .bench-pin-picker select {max-width:160px}
-
-.bench-examples-menu {position:relative;display:inline-flex}
-.bench-examples-menu .examples-chevron {width:14px;height:14px;color:var(--muted)}
-.bench-examples-menu > button[aria-expanded=true] {background:var(--well);color:var(--hi)}
-.examples-dropdown {
-    max-height:calc(100vh - 200px);overflow-y:auto;
-  position:absolute;top:calc(100% + 6px);right:0;z-index:12;
-  min-width:168px;padding:6px;display:flex;flex-direction:column;gap:2px;
-  background:var(--panel);color:var(--text);
-  border:1px solid var(--edge);border-radius:10px;
-  box-shadow:0 10px 34px #0e31292b;
-}
-.examples-dropdown button {width:100%;justify-content:flex-start;padding:7px 10px}
 
 .hud-sep {
   width:1px;

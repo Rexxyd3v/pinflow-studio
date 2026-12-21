@@ -2,9 +2,32 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {carExample} from '../src/robotics/car.ts';
 import {selectionSet,transformSelection,duplicateSelection,groupSelection} from '../src/circuit/selection.ts';
-import {parseBench,emptyBench,place,byId} from '../src/circuit/bench.ts';
+import {parseBench,emptyBench,place,placeNear,byId} from '../src/circuit/bench.ts';
 import {initialPose,moveRobot} from '../src/robotics/robotMotion.ts';
 import {routeSearch} from '../src/circuit/routeSearch.ts';
+
+test('Loose LED stands can sit 0.1 mm apart, including rotated and grouped moves',()=>{
+  const a=place(emptyBench(),'led',{x:0,z:0})!;
+  const b=place(a,'led2',{x:20.1,z:0})!;
+  assert.ok(b);
+  assert.equal(place(a,'led2',{x:19.99,z:0}),undefined);
+  assert.ok(place(a,'led2',{x:16.1,z:0},1));
+  assert.equal(place(a,'led2',{x:15.9,z:0},1),undefined);
+  const pair=place(b,'resistor',{x:0,z:20})!;
+  assert.ok(transformSelection(pair,['led','led2'],0,7.9));
+  assert.equal(transformSelection(pair,['led','led2'],0,8.1),undefined);
+  assert.equal(placeNear(a,'led2',{x:19,z:0})?.parts.led2.x,20.1);
+  assert.equal(placeNear(a,'led2',{x:0,z:0}),undefined);
+});
+
+test('An LCD connector blocks only its actual side and moves with the flipped display',()=>{
+  const l=place(emptyBench(),'lcd',{x:0,z:0})!;
+  assert.ok(place(l,'led',{x:-50.1,z:10}));
+  assert.equal(place(l,'led',{x:-50.1,z:-10}),undefined);
+  l.parts.lcd.flipped=true;
+  assert.ok(place(l,'led',{x:-50.1,z:-10}));
+  assert.equal(place(l,'led',{x:50.1,z:-10}),undefined);
+});
 
 test('Distant parts, seated LEDs and bends move and restore together',()=>{
   let l=place(emptyBench(),'breadboard',{x:1300,z:-2200})!;

@@ -1,14 +1,14 @@
-import {armCargo,boxHeight,boxWidth} from './armCargo.ts';
+import {armCargo} from './armCargo.ts';
 import * as T from 'three';
-import {worldPoint,type Layout} from '../circuit/bench.ts';
-import {armKeys,armPose} from './robotArm.ts';
+import {worldPoint,kindOf,lift as baseLift,topOf,contactBoxes,type Layout} from '../circuit/bench.ts';
+import {pedestal,armKeys,armPose} from './robotArm.ts';
 
 const V=T.Vector3;
 const pi=Math.PI;
 
 // Fixed topology: only stream new positions/normals as the arm moves.
 function flex(g:T.BufferGeometry,points:T.Vector3[]){
-  const steps=(points.length-1)*5,sides=7;
+  const steps=(points.length-1)*8,sides=10;
   if(!g.index){
     const indices:number[]=[];
     for(let i=0;i<steps;i++)for(let j=0;j<sides;j++){
@@ -237,28 +237,32 @@ export function makeArm(template:T.Object3D){
   for(const x of [22,64])box(upper,x,0,-32,3,4,2.6);
   const cargo=armCargo();
   let torque:number[]=[];
-  const cartons=[0xe56237,0x078a82,0x3677cc].map((color,i)=>{
-    const item=group(root);
-    const wrap=new T.MeshStandardMaterial({color,roughness:.72});
-    const tape=new T.MeshStandardMaterial({color:0xfff3d7,roughness:.6});
-    const w=boxWidth,h=boxHeight;
-    sheet(item,rect(-w/2,-w/2,w,w,1.3),h,0,h/2,0,true,wrap);
-    box(item,0,h+.12,0,5,.24,w,tape);
-    for(const sign of [-1,1]){
-      box(item,0,h-6,sign*(w/2+.1),5,12,.24,tape);
-      box(item,0,25,sign*(w/2+.1),15,11,.24,tape);
-      for(let n=0;n<=i;n++)box(item,(n-i/2)*3.5,25,sign*(w/2+.32),1.7,6,.24,dark);
-    }
-    return item;
-  });
+  let parcelIds:string[]=[];
+  let placements:Layout['parts']|undefined;
   const last:number[]=[];
   let prev:Layout|undefined;
-  function update(angles:number[],layout:Layout,ms:number){
+  function update(angles:number[],layout:Layout,ms:number,groups?:Record<string,T.Group>){
+    if(placements!==layout.parts){
+      placements=layout.parts;
+      const visible=Object.entries(placements).filter(([,p])=>!p.hidden);
+      const fixed=new Set(visible.filter(([id])=>kindOf(id)!=='parcel').map(([,p])=>p.support));
+      parcelIds=visible.filter(([id,p])=>kindOf(id)==='parcel'&&!p.deck&&!fixed.has(id)).map(([id])=>id);
+      const surfaces=visible.flatMap(([id,p])=>parcelIds.includes(id)||armKeys.includes(id)?[]:
+        contactBoxes(id,p).map(b=>({...b,x:b.x-pedestal.x,z:b.z-pedestal.z,top:topOf(id,p)})));
+      cargo.configure(parcelIds.map(id=>{
+        const p=layout.parts[id];
+        return {x:p.x-pedestal.x,z:p.z-pedestal.z,y:baseLift(id,p),vy:0,yaw:-(p.turn??0)*pi/2};
+      }),surfaces);
+    }
     const pose=armPose(angles);
     const {grip,falling,loads}=cargo.step(pose,ms,layout.physics?.payload,(layout.physics?.grip??65)/100);
     torque=loads;
     cargo.boxes.forEach(({x,y,z,yaw},i)=>{
-      cartons[i].position.set(x,y,z);cartons[i].rotation.y=yaw;
+      const item=groups?.[parcelIds[i]];
+      if(item){
+        item.position.set(x+pedestal.x,y,z+pedestal.z);
+        item.rotation.y=yaw;
+      }
     });
     jaws[0].rotation.y=-grip;jaws[1].rotation.y=grip;
     clawHorn.rotation.y=grip;
@@ -292,12 +296,12 @@ export function makeArm(template:T.Object3D){
         else points.push(new V(-16,9,d),new V(-19,8,13+d));
         if(i!==0)points.push(v(i===3?-15:i===1?11:21,47+d,26),v(i===3?-17:i===1?11:21,45+d,39));
         const end=worldPoint(plug,{x:-9+(j-1)*2.54,z:16});
-        const x=end.x-root.position.x,z=end.z-root.position.z;
+        const x=end.x-root.position.x,z=end.z-root.position.z,h=baseLift(armKeys[i],plug);
         // Keep the moving bundle above the stationary acrylic until it
         // clears the stage edge, including at either end of base travel.
         if(i!==0)points.push(new V(13-10*i+d,44,45),new V(13-10*i+d,31,43));
         points.push(new V(13-10*i+d,15,44),new V(13-10*i+d,7,54),
-          new V(x,2,z-10),new V(x,1.4,z-3),new V(x,4.5,z));
+          new V(x,h+2,z-10),new V(x,h+1.4,z-3),new V(x,h+4.5,z));
         const wire=cables[i][j];
         flex(wire.geometry,points);
       }
@@ -305,7 +309,7 @@ export function makeArm(template:T.Object3D){
     return falling;
   }
   return {root,update,reset:cargo.reset,torque:()=>torque,detail,
-    gripperCenter:()=>motors[3].localToWorld(new V(0,-16,0)),
+
     dispose(){detail(true);distantShell?.dispose();}
   };
 }

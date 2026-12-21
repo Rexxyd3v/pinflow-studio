@@ -46,6 +46,13 @@ export function armPose(angles:number[]){
 function usbArmLayout(){
   const layout=robotCircuit(false,armPins);
   layout.arm=true;
+  for(const [i,angle] of [66,90,114].entries()){
+    const {yaw,cx}=armPose([angle,90,0,0]);
+    const radius=72-cx;
+    layout.parts[i?'parcel'+(i+1):'parcel']={
+      x:pedestal.x-radius*Math.cos(yaw),z:pedestal.z+radius*Math.sin(yaw)
+    };
+  }
   layout.flat=true;
   layout.parts.uno={x:-68,z:116};
   layout.parts.halfboard={x:27,z:116};

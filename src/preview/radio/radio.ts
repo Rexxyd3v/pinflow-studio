@@ -25,6 +25,9 @@ type Characteristic={uuid:string;service:string;flags:number;subscribed:boolean;
 export class RadioDevice {
   key:string;label:string;
   queue:string[]=[];
+  // Bound to the running device, never inherited by a new session at this IP.
+  previewJpeg?:()=>string|undefined|Promise<string|undefined>;
+  wake?:()=>void;
   ap?:Network; join?:Pick<Network,'name'|'password'>;
   network?:Network; ip='';ports=new Set<number>();
   classic='';master=false;peer='';terminal='';
@@ -187,6 +190,7 @@ export class RadioNetwork {
       return error(413,'Simulation queue full or request exceeds 4 KiB');
     return new Promise(resolve=>{
       const timer=setTimeout(()=>this.jobs.get(id)?.finish(error(504,'Timeout. Check server.handleClient() in loop().')),6000);
+      if(!source&&d.wake)queueMicrotask(d.wake);
       this.jobs.set(id,{target:d,source,network:net,finish:result=>{
         clearTimeout(timer);this.jobs.delete(id);resolve(result);
       }});

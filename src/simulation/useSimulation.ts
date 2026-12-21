@@ -6,8 +6,12 @@ import {EspPlayer} from '../boards/esp/espPlayer.ts';
 import type {PlayerEvent} from '../audio/dfSerial.ts';
 import sdHeader from '../storage/PinFlowSD.h?raw';
 import {SdBridge,radioQuery,radioReply} from '../storage/sdBridge.ts';
-const sdInclude=/^[ \t]*#[ \t]*include[ \t]*[<"]SD\.h[>"]/m;
-function simulationCode(code:string){return code.replace(sdInclude,()=>sdHeader);}
+import roverSketch from '../../examples/ESP32-CAM-2WD/ESP32-CAM-2WD.ino?raw';
+import cameraHeader from '../boards/esp/Camera.h?raw';
+import {cameraExchange} from '../boards/esp/cameraExchange.ts';
+import {CameraBridge,cameraUSB,cameraQuery} from '../boards/esp/cameraBridge.ts';
+import {sdInclude,peripheralHeaders} from '../boards/esp/peripheralHeaders.ts';
+function simulationCode(code:string){return peripheralHeaders(code,sdHeader,cameraHeader);}
 import {RadioNetwork} from '../preview/radio/radio.ts';
 import {SpiHub,spiBus,spiCommand,spiEvent,type SpiEvent} from './spi.ts';
 import {WireHub,wireCommand,wireEvent,type WireEvent} from './i2c.ts';
@@ -15,7 +19,7 @@ import {useEffect,useRef,useState} from 'react';
 import {isAvr,type BoardId} from '../boards/boards.ts';
 import {baudMatches} from './hybrid.ts';
 import {boardFor,tabLabel} from '../editor/sketchTabs.ts';
-import {type Layout} from '../circuit/bench.ts';
+import {accessory,type Layout} from '../circuit/bench.ts';
 import {espFirmware,type BenchFeedback} from '../boards/esp/espFirmware.ts';
 import {desktop,message,native} from '../app/desktop.ts';
 import {invoke} from '@tauri-apps/api/core';
@@ -25,13 +29,14 @@ export type {Sample} from './simulationFrame.ts';
 export type Simulation=ReturnType<typeof useSimulation>;
 
 type Session={
+  camera?:CameraBridge;
   uartPlayer?:EspPlayer;
   key:string;board:BoardId;source:string;id:number;mounted:boolean;
   players:Map<string,PlayerAudio>;audioLoad:Record<string,AudioLoad>;sd?:SdBridge;worker?:Worker;cpu?:ReturnType<typeof espFirmware>;
   state:Sample;history:Sample[];log:string;phase:string;
   brownout?:number;address?:number;wireInput?:string;lastInputs?:string;cardPins?:string;busy?:boolean;boot?:number;started?:number;
 };
-type Packet=Sample & {text:string;bytes?:Uint8Array};
+type Packet=Sample & {auxBytes?:Uint8Array[];text:string;bytes?:Uint8Array};
 let sequence=0;
 
 export function useSimulation(part:string,sources:Record<string,string>,layout:Layout,
@@ -101,7 +106,7 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
     wireHub.remove(s.key);setWireStatus('');
     routes.current=routes.current.filter(r=>r.from!==s.key&&r.to!==s.key);
     for(const player of s.players.values())player.stop();
-    s.sd?.dispose();s.worker?.terminate();
+    s.camera?.reset();s.sd?.dispose();s.worker?.terminate();
     if(focusRef.current===s.key){
       setMonitor('');
     }
@@ -149,24 +154,26 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
     const detail=tabLabel(s.key)+' · '+message(e);
     log(detail+'\n');setError(detail);stopBoard(s.key);
   }
-  function deliver(s:Session,bytes:Uint8Array,usb=false){
+  function deliver(s:Session,bytes:Uint8Array,usb=false,port=0){
     try{
       if(s.cpu)s.cpu.writeBytes(bytes);
-      else s.worker?.postMessage(usb?{usb:bytes}:{bytes});
+      else s.worker?.postMessage(usb?{usb:bytes}:{bytes,port});
     }catch(e){setError(message(e));}
   }
   const routes=useRef<ReturnType<typeof solveDC>['routes']>([]);
-  function accept(s:Session,{bytes,text,...sample}:Packet){
+  function accept(s:Session,{bytes,auxBytes,text,...sample}:Packet){
     if(!alive(s))return;
     s.state=sample;
     if(text)s.log=(s.log+text).slice(-80000);
-    if(bytes?.length){
-      sinks.get(s.key)?.(bytes);
-      for(const route of routes.current){
-        if(route.from!==s.key||route.issue)continue;
-        const other=sessions.get(route.to);
-        if(other?.started&&other.state.listening&&baudMatches(sample.baud,other.state.baud))deliver(other,bytes);
-      }
+    if(bytes?.length)sinks.get(s.key)?.(bytes);
+    for(const route of routes.current){
+      if(route.from!==s.key||route.issue)continue;
+      const payload=route.fromPort?auxBytes?.[route.fromPort-1]:bytes;
+      if(!payload?.length)continue;
+      const other=sessions.get(route.to);
+      const source=route.fromPort?sample.aux?.[route.fromPort-1]:sample;
+      const receiver=route.toPort?other?.state.aux?.[route.toPort-1]:other?.state;
+      if(other?.started&&receiver?.listening&&baudMatches(source?.baud,receiver.baud))deliver(other,payload,false,route.toPort);
     }
     if(sample.ms<(s.history.at(-1)?.ms??0))s.history=[];
     s.history.push(sample);
@@ -191,9 +198,16 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
     };
     const result=measure(group);
     const uartRoutes=result.players.flatMap(p=>p.routes);
-    for(const s of group)if(s.uartPlayer){
-      s.uartPlayer.update(uartRoutes);
-      for(const [key,player] of s.players)player.check(result.players.find(p=>p.key===key));
+    for(const s of group){
+      s.uartPlayer?.update(uartRoutes);
+      for(const [key,player] of s.players){
+        const module=result.players.find(p=>p.key===key);
+        if(!module || (module.routes.length && !module.routes.some(r=>r.board===s.key))){
+          player.stop();
+          s.players.delete(key);
+          delete s.audioLoad[key];
+        }
+      }
     }
     for(const module of result.players){
       const owner=group.find(s=>s.players.has(module.key))??
@@ -227,11 +241,15 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
       return tabLabel(s.key)+' · 0x'+s.address!.toString(16).padStart(2,'0')+' · '+info;
     }).join(' / '));
     const status=result.routes.map(r=>{
-      const a=sessions.get(r.from)?.state.baud,b=sessions.get(r.to)?.state.baud;
+      const from=sessions.get(r.from)?.state,to=sessions.get(r.to)?.state;
+      const a=r.fromPort?from?.aux?.[r.fromPort-1]?.baud:from?.baud;
+      const b=r.toPort?to?.aux?.[r.toPort-1]?.baud:to?.baud;
       return r.issue||(!a||!b?'waiting for Serial.begin':!baudMatches(a,b)?'baud mismatch':'');
     }).find(Boolean);
     setLink(group.length<2?'':status?'UART · '+status:result.routes.length?'UART · '+result.routes.length+' active links':'UART · no link');
     for(const s of group){
+      if(s.board==='esp32cam'&&!cameraUSB(circuit.current,s.key))sinks.delete(s.key);
+      if(s.camera?.active&&!accessory(circuit.current,s.key,'ovLens'))s.camera.reset();
       s.sd?.check(result);
       if(s.worker){
         const view=result.ports.get(s.key)!;
@@ -262,6 +280,7 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
         const power=result.esp.find(b=>b.key===s.key);
         if(power&&!power.enabled){
           if(s.brownout===undefined){
+            s.camera?.reset();
             s.phase='Waiting for power or EN';
             log(tabLabel(s.key)+' · '+s.phase+'\n');
             s.started=undefined;
@@ -290,11 +309,28 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
         void (async()=>{
           try{
             const {input,levels}=cpu.exchange(result);
-            const outgoing=input+(s.wireInput??'')+air.take(s.key);s.wireInput='';
-            const lines=await native.espExchange(s.id,outgoing);
-            if(!alive(s))return;
+            const radioPacket=air.take(s.key);
+            const control=radioPacket.startsWith('radio 687474707c');
+            const outgoing=input+(s.wireInput??'')+radioPacket;s.wireInput='';
+            const id=s.id;
+            const active=()=>alive(s)&&s.id===id&&s.brownout===undefined;
+            let lines=await native.espExchange(id,outgoing);
+            if(!active())return;
+            if(s.board==='esp32cam'&&lines.some(line=>line.startsWith('radio 63616d7c'))){
+              const camera=s.camera??=new CameraBridge(s.key);
+              lines=await cameraExchange(lines,input=>native.espExchange(id,input),
+                query=>camera.request(query,circuit.current,power?.kind==='espCam'&&power.enabled),active);
+              if(!active())return;
+            }
             const {panic,...data}=cpu.receive(lines);
             for(const line of lines)if(line.startsWith('radio ')){
+              const request=cameraQuery(line);
+              if(request!==undefined){
+                const camera=s.camera??=new CameraBridge(s.key);
+                const data=camera.request(request,circuit.current,power?.kind==='espCam'&&power.enabled);
+                s.wireInput=(s.wireInput??'')+radioReply(data);
+                continue;
+              }
               const query=s.sd&&radioQuery(line);
               if(s.sd&&query!==undefined){
                 const resultBytes=await s.sd.request(query,result);
@@ -320,8 +356,14 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
             }
             if(!s.started&&now-s.boot!>90000)throw new Error('ESP32 boot timed out.');
             accept(s,{...data,levels,ms:s.started?Math.round(now-s.started):0});
+            if(control||lines.some(line=>line.startsWith('gpio '))&&s.board==='esp32cam')redraw();
           }catch(e){fail(s,e);}
-          finally{s.busy=false;}
+          finally{
+            s.busy=false;
+            const radio=air.devices.get(s.key);
+            if(alive(s)&&radio?.queue[0]?.startsWith('radio 687474707c')&&radio.wake)
+              queueMicrotask(radio.wake);
+          }
         })();
       }
     }
@@ -393,6 +435,12 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
         authorized.set(key,source);
         await native.espBoot(s.id,key,board,simulationCode(source),'run',report,!solo);
         if(!alive(s)){await native.espStop(s.id);return;}
+        const radio=air.devices.get(key);
+        if(radio&&board==='esp32cam'&&source.trim().replaceAll('\r\n','\n')===roverSketch.trim().replaceAll('\r\n','\n')){
+          radio.previewJpeg=()=>alive(s)&&s.started&&s.brownout===undefined?s.camera?.nextJpeg():undefined;
+          // Submit a new control immediately instead of waiting for the next 32 ms tick.
+          radio.wake=()=>{if(alive(s)&&!s.busy&&radio.queue.length)tick.current()};
+        }
         s.boot=performance.now();s.phase='Booting ESP32…';
       }else{
         // Arduino CLI shares its build slot with upload. Queue compilations,
@@ -443,7 +491,7 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
         if(cards.length)await Promise.all(cards.map(([,id])=>pendingCardWrites(String(id))));
         if(!alive(s))return;
         s.cardPins=JSON.stringify(cards);
-        worker.postMessage({hex,players,cards,bus:inputs.bus,wiring:inputs.digital});
+        worker.postMessage({hex,mega:board==='mega',players,cards,bus:inputs.bus,wiring:inputs.digital});
       }
     }catch(e){fail(s,e);}
   }
@@ -484,13 +532,13 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
     focus,qemu,
     portFor:(key:string)=>{
       const s=sessions.get(key);
-      const ready=s?.started!==undefined&&s.state.listening&&!s.state.loader;
+      const ready=s?.started!==undefined&&s.state.listening&&!s.state.loader&&(s.board!=='esp32cam'||cameraUSB(circuit.current,key));
       return {id:s?.id,baud:ready?s.state.baud:undefined,queued:s?.state.queued??0,
         mounted:mounted(key),owned:sinks.has(key),listening:!!ready};
     },
     claim:(key:string,id:number,receive:(bytes:Uint8Array)=>void)=>{
       const s=sessions.get(key);
-      if(!s||s.id!==id||!s.state.listening||sinks.has(key))return;
+      if(!s||s.id!==id||!s.state.listening||sinks.has(key)||s.board==='esp32cam'&&!cameraUSB(circuit.current,key))return;
       sinks.set(key,receive);redraw();
       return {
         active:()=>alive(s)&&sinks.get(key)===receive,
@@ -501,6 +549,7 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
       };
     },
     selectMonitor:(key:string)=>{if(sessions.has(key))setMonitor(key);},
+    cameras:list.flatMap(s=>s.camera?.active?[{key:s.key,id:s.id,bridge:s.camera}]:[]),
     keys:list.map(s=>s.key),runningKeys:ready.map(s=>s.key),frame,
     serialOutput:current?.log??'',outputFor:(key:string)=>sessions.get(key)?.log??'',
     samples:current?.history??[],latest:current?.history.at(-1),

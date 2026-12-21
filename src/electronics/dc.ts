@@ -1,8 +1,9 @@
-import {boardProtection,jumperOhms,pwmRipple,spread,thermalStep} from './physicalEffects.ts';
+import {solderLinks} from '../circuit/perfboard.ts';
+import {boardProtection,routedOhms,pwmRipple,spread,thermalStep} from './physicalEffects.ts';
 import {silence,type AudioLoad} from './speaker.ts';
 import {cellVoltage,initialCapacity,pinLoads,filteredPwm} from './electronics.ts';
 import {wireRoutes} from '../simulation/i2c.ts';
-import {avrPin,signals,serialRoutes,type BoardDrive} from '../boards/boardSignals.ts';
+import {avrWidth,avrName,channelStride,outputMode,avrPin,signals,serialRoutes,type BoardDrive} from '../boards/boardSignals.ts';
 import {stampEsp,readEsp} from '../boards/esp/espCircuit.ts';
 import {isCarrier,headerPins,type GpioMode} from '../boards/esp/espPins.ts';
 import {defaultOhms,ledLimits,ledProfile} from './componentValues.ts';
@@ -32,15 +33,16 @@ export function solveDC(layout:Layout,outputs=0,driven=outputs,failed:ReadonlySe
   if(failed.size){
     const masks=new Map<string,number>();
     for(const id of failed){
-      const match=/^((?:uno|nano)\d*):io(\d+)$/.exec(id);
-      if(match)masks.set(match[1],(masks.get(match[1])??0)|(1<<Number(match[2])));
+      const match=/^((?:uno|mega|nano)\d*):io(\d+)$/.exec(id);
+      if(match&&Number(match[2])<32)masks.set(match[1],(masks.get(match[1])??0)|(1<<Number(match[2])));
     }
-    if(masks.size){
+    if(masks.size||boards?.some(b=>b.extended)){
       boards=boards?.map(b=>{
         const mask=masks.get(b.key);
-        return mask?{...b,driven:b.driven&~mask,pullups:(b.pullups??0)&~mask}:b;
+        const drive=mask?{...b,driven:b.driven&~mask,pullups:(b.pullups??0)&~mask}:b;
+        return !b.extended?drive:{...drive,extended:b.extended.map((v,i)=>failed.has(b.key+':io'+(i+32))?0:v)};
       });
-      const key=avr?.key??Object.keys(layout.parts).find(k=>!layout.parts[k].hidden&&['uno','nano'].includes(kindOf(k)));
+      const key=avr?.key??Object.keys(layout.parts).find(k=>!layout.parts[k].hidden&&['uno','nano','mega'].includes(kindOf(k)));
       if(key)driven&=~(masks.get(key)??0);
     }
   }
@@ -94,20 +96,20 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
   }
   const branches:Branch[]=[];
   const pots:{key:string;w:string;percent:number}[]=[];
-  const target=avr?.key??(i2c||boards?undefined:Object.keys(layout.parts).find(k=>!layout.parts[k].hidden && ['uno','nano'].includes(kindOf(k))));
+  const target=avr?.key??(i2c||boards?undefined:Object.keys(layout.parts).find(k=>!layout.parts[k].hidden && ['uno','nano','mega'].includes(kindOf(k))));
   const controllers:string[]=[];
   const espBoards:ReturnType<typeof stampEsp>[]=[];
   const unoBoards:{key:string;gnd:string;rail:string;p:Layout['parts'][string]}[]=[];
   const frequencies=new Map<string,number>();
   const channelDuties=new Map<string,number>();
   for(const [channel,value] of Object.entries(pwm??{})){
-    const index=Math.floor(Number(channel)/64),n=Number(channel)%64;
+    const index=Math.floor(Number(channel)/channelStride),n=Number(channel)%channelStride;
     const drive=boards?.[index];
     if(drive){for(const c of signals(drive,index).contacts)if(c.n===n){channelDuties.set(c.id,value);frequencies.set(c.id,drive.tones?.[n]?.hz??(drive.esp?1000:n===5||n===6?980:490));}}
     else if(!boards){
       if(i2c)for(const p of headerPins(kindOf(i2c.key) as Parameters<typeof headerPins>[0]))
         if(p.gpio===n&&index===0)channelDuties.set(pin(i2c.key,p.id),value);
-      for(const [key,p] of Object.entries(layout.parts))if(!p.hidden&&kindOf(key)==='uno')channelDuties.set(pin(key,n<14?'D'+n:'A'+(n-14)),value);
+      for(const [key,p] of Object.entries(layout.parts))if(!p.hidden&&['uno','mega'].includes(kindOf(key)))channelDuties.set(pin(key,avrName(key,n)),value);
     }
   }
   const averaged=channelDuties.size?filteredPwm(layout,channelDuties):new Map<string,number>();
@@ -120,17 +122,22 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
     const drive=boards?.find(b=>b.key===key);
     const selected=boards?!!drive:key===target;
     const mask=drive?.driven??driven,high=drive?.outputs??outputs;
-    if(key===target && (kind==='uno'||kind==='nano')) controllers.push(key);
+    if(key===target && (kind==='uno'||kind==='mega'||kind==='nano')) controllers.push(key);
     if(kind==='encoderDisc'&&part.pickup&&part.deck){
       const {board}=part.pickup;
       if(layout.parts[board]&&!layout.parts[board].hidden){
         branches.push({key:key+':pickup',kind:'resistor',a:avrPin(board,'5V'),b:avrPin(board,'GND 1'),ohms:500,knee:0});
       }
     }
-    if(kind==='uno') {
+    if(kind==='uno'||kind==='mega') {
       const gnd=pin(key,'GND');
-      connect(pin(key,'SDA'),pin(key,'A4'));
-      connect(pin(key,'SCL'),pin(key,'A5'));
+      connect(pin(key,'SDA'),pin(key,kind==='mega'?'D20':'A4'));
+      connect(pin(key,'SCL'),pin(key,kind==='mega'?'D21':'A5'));
+      if(kind==='mega'){
+        for(const [alias,id] of Object.entries({'GND 3':'GND','GND 4':'GND','5V 1':'5V','5V 2':'5V',
+          'ICSP MISO':'D50','ICSP SCK':'D52','ICSP MOSI':'D51','ICSP GND':'GND','ICSP 5V':'5V','ICSP RESET':'RESET'}))
+          connect(pin(key,alias),pin(key,id));
+      }
       connect(pin(key,'IOREF'),pin(key,'5V'));
       branches.push({key:key+':resetPull',kind:'resistor',a:pin(key,'RESET'),b:pin(key,'5V'),ohms:10000,knee:0});
       function supply(id:string,v:number) {
@@ -146,19 +153,27 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
       if(p.usb===false)branches.push({key:key+':vin',a:pin(key,'VIN'),b:gnd,
         kind:'load',ohms:1/(.0001+(controls[key+':vinLoad']??0)),knee:0});
       if(selected&&controls[key]) {
-        for(let i=0;i<20;i++){
-          const id=i<14?'D'+i:'A'+(i-14);
-          if(mask&(1<<i)){
+        for(let i=0;i<avrWidth(key);i++){
+          const id=avrName(key,i);
+          const mode=outputMode(i,mask,high,drive?.extended);
+          if(mode){
             const pad=pin(key,id),duty=averaged.get(pad);
-            branches.push({key:key+':io'+i,a:pad,b:duty!==undefined||high&(1<<i)?pin(key,'5V'):gnd,
+            branches.push({key:key+':io'+i,a:pad,b:duty!==undefined||mode==='high'?pin(key,'5V'):gnd,
               kind:'resistor',ohms:25,knee:duty!==undefined?(duty-1)*5:0});
-            if(high&(1<<i))sources.push(pad);
+            if(mode==='high')sources.push(pad);
           }
-          else if((drive?.pullups??0)&(1<<i))branches.push({a:pin(key,id),b:pin(key,'5V'),kind:'resistor',key:key+':pull'+i,ohms:30000,knee:0});
+          else if(i>=32?drive?.extended?.[i-32]===3:((drive?.pullups??avr?.pullups??0)&(1<<i)))branches.push({a:pin(key,id),b:pin(key,'5V'),kind:'resistor',key:key+':pull'+i,ohms:30000,knee:0});
         }
       }
     } else if(isCarrier(kind)) {
       let state=p;
+      if(kind==='espCam'){
+        const base=Object.entries(layout.parts).find(([id,t])=>t.host===key&&!t.hidden&&kindOf(id)==='camMb')?.[0];
+        state={...p,usb:!!base&&p.usb!==false};
+        if(base&&['Boot','Reset'].some(name=>pressed.has(base+':'+name))){
+          pressed=new Set([...pressed,...['Boot','Reset'].filter(name=>pressed.has(base+':'+name)).map(name=>key+':'+name)]);
+        }
+      }
       if(kind==='nano' && selected && (drive||avr?.firmware||driven)) {
         const gpio:Record<string,GpioMode>={};
         for(const {gpio:n,id} of headerPins(kind)) {
@@ -249,12 +264,14 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
         ohms:led?ledLimits.dynamicOhms:p.resistance??defaultOhms});
     }
   }
+  solderLinks(layout,connect);
   const ideal=env?.losses?new Map([...links].map(([id,set])=>[id,new Set(set)])):links;
+  const resistance=env?.losses?routedOhms(layout):undefined;
   for(const [i,w] of layout.wires.entries()){
     const a=net(w.a),b=net(w.b);
-    if(!env?.losses||a===b){connect(a,b);continue;}
+    if(!resistance||a===b){connect(a,b);continue;}
     link(a,b);link(b,a);
-    branches.push({key:'$wire'+i,a,b,kind:'load',ohms:jumperOhms(layout,w),knee:0});
+    branches.push({key:'$wire'+i,a,b,kind:'load',ohms:resistance[i],knee:0});
   }
   if(env?.variation)for(const b of branches){
     if(b.kind==='resistor'&&layout.parts[b.key]&&kindOf(b.key)==='resistor')b.ohms*=1+.05*spread(b.key);
@@ -395,7 +412,7 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
       state:burned?'Burned out':fault?'Off':trace(c.a,false).has(c.b)?'Bypassed':ma>.001?'On':v<-.01?'Reversed':'Off'});
   }
   const nano=espBoards.find(b=>b.key===target && b.kind==='nano');
-  const reset=(!!nano&&!controls[nano.key])||(!!target&&kindOf(target)==='uno'&&!controls[target]);
+  const reset=(!!nano&&!controls[nano.key])||(!!target&&['uno','mega'].includes(kindOf(target))&&!controls[target]);
   const servos=components.filter(c=>c.kind==='servo').map(c=>{
     const key=c.key,v=fault?0:drop(c);
     // Trace actual connections: the solver ties every driven HIGH to the
@@ -408,14 +425,14 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
       [...groundPins,'5V','3V3'].some(name=>signal.has(avrPin(id,name))));
     if(terminals){
       for(const b of terminals){
-        if(!ground.has(b.ground)||(kindOf(b.key)!=='uno'&&!controls[b.key]))continue;
+        if(!ground.has(b.ground)||!controls[b.key])continue;
         for(const pad of b.contacts)if(!pad.inputOnly&&signal.has(pad.id))outputs.push(pad.channel);
       }
     }else if(activeEsp && controls[activeEsp.key] && ground.has(activeEsp.ground)) {
       for(const s of activeEsp.pins) if(s.gpio!==undefined && !s.inputOnly && signal.has(s.id)) outputs.push(s.gpio);
     }
     if(!terminals && !reset && controller && groundPins.some(name=>ground.has(avrPin(controller,name)))) {
-      for(let i=0;i<20;i++) if(signal.has(avrPin(controller,i<14?'D'+i:'A'+(i-14)))) outputs.push(activeEsp?64+i:i);
+      for(let i=0;i<avrWidth(controller);i++) if(signal.has(avrPin(controller,avrName(controller,i)))) outputs.push(activeEsp?64+i:i);
     }
     const issue=fault?'Supply fault':v<-.1?'Reversed supply':v<.1?'Check VCC and GND':
       v<4.5?'Low supply':v>6?'Overvoltage':tied?'Signal tied to supply':
@@ -424,7 +441,7 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
     return {key,volts:v,ma:Math.abs(v)*1000/c.ohms,speed:motor.speed,stalled:!issue&&!!charge[key+':signal']&&(motor.stalled||!!charge[key+':contact']),issue,pin:issue?undefined:outputs[0]};
   });
   const controller=controllers[0];
-  const gpio=controller?Array.from({length:20},(_,i)=>avrPin(controller,i<14?'D'+i:'A'+(i-14))):[];
+  const gpio=controller?Array.from({length:avrWidth(controller)},(_,i)=>avrPin(controller,avrName(controller,i))):[];
   const grounds=controller?groundPins.map(name=>avrPin(controller,name)):[];
   const rails=controller?[avrPin(controller,'5V'),avrPin(controller,'3V3')]:[];
   // UART0 uses separate TX and RX nets. Trace wires and breadboard strips,
@@ -461,8 +478,8 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
   function inspect(controller:string|undefined,i2c:EspI2c|undefined,driven:number){
     const activeEsp=i2c?espBoards.find(b=>b.key===i2c.key):undefined;
     const nano=espBoards.find(b=>b.key===controller&&b.kind==='nano');
-    const reset=(!!nano&&!controls[nano.key])||(!!controller&&kindOf(controller)==='uno'&&!controls[controller]);
-    const gpio=controller?Array.from({length:20},(_,i)=>avrPin(controller,i<14?'D'+i:'A'+(i-14))):[];
+    const reset=(!!nano&&!controls[nano.key])||(!!controller&&['uno','mega'].includes(kindOf(controller))&&!controls[controller]);
+    const gpio=controller?Array.from({length:avrWidth(controller)},(_,i)=>avrPin(controller,avrName(controller,i))):[];
     const grounds=controller?groundPins.map(name=>avrPin(controller,name)):[];
     const rails=controller?[avrPin(controller,'5V'),avrPin(controller,'3V3')]:[];
     const bus:LcdBus={},avrBus:LcdBus={};
@@ -508,7 +525,7 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
       if(!Array.from(connected).some(name=>root(name).id===reference)) return;
       return Math.round((potential(id)-potential(referencePin))*1e6)/1e6;
     }
-    const channels=controller?Array.from({length:nano?8:6},(_,i)=>avrPin(controller,'A'+i)):[];
+    const channels=controller?Array.from({length:nano?8:kindOf(controller)==='mega'?16:6},(_,i)=>avrPin(controller,'A'+i)):[];
     if(controller){
       const voltage=fault?0:potential(avrPin(controller,'5V'))-potential(grounds[0]);
       digital.avcc=Math.max(0,voltage);
@@ -592,7 +609,7 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
           break;
         }
       }
-      const echoDriven=activeEsp?['high','low'].includes(layout.parts[activeEsp.key].gpio?.[echo]??''):!!(driven&(1<<echo));
+      const echoDriven=activeEsp?['high','low'].includes(layout.parts[activeEsp.key].gpio?.[echo]??''):!!outputMode(echo,driven,0,boards?.find(b=>b.key===controller)?.extended);
       const issue=fault?'Supply fault':volts<-.1?'Reversed supply':volts<4.5?'Connect 5 V and GND':
         volts>5.5?'Overvoltage':!returns.some(name=>ground.has(name))?'Connect common GND':
         tied || (trig>=0 && trig===echo)?'TRIG or ECHO shorted':trig<0 || echo<0?'Connect TRIG and ECHO to controller pins':
@@ -619,7 +636,7 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
   function storage(board:string,cs:number){
     const b=enabled.find(b=>b.key===board);
     if(!b)return;
-    const pins=b.esp?[cs,18,23,19]:[cs,13,11,12];
+    const pins=b.esp?[cs,18,23,19]:kindOf(board)==='mega'?[cs,52,51,50]:[cs,13,11,12];
     if(new Set(pins).size!==4||pins.some(n=>failed.has(board+':io'+n)))return;
     const paths=pins.map(n=>b.contacts.find(c=>c.n===n)?.id);
     const matched=readers.filter(r=>r.volts>=4.3&&r.volts<=5.5&&physical(pin(r.key,'SD GND')).has(b.ground)&&
@@ -699,7 +716,7 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
   const buzzers=components.filter(c=>c.kind==='speaker'||c.kind==='activeBuzzer'||c.kind==='passiveBuzzer').map(c=>{
     const plus=signalPath(c.a),minus=signalPath(c.b);
     const pins=pads?.filter(p=>p.output&&(plus.has(p.id)||minus.has(p.id))).map(p=>p.channel)??activeEsp?.pins.flatMap(s=>s.gpio!==undefined && (plus.has(s.id)||minus.has(s.id))?[s.gpio]:[])??[];
-    if(!terminals)gpio.forEach((id,i)=>{if((driven&(1<<i)) && (plus.has(id)||minus.has(id)))pins.push(activeEsp?64+i:i);});
+    if(!terminals)gpio.forEach((id,i)=>{if(i<32&&(driven&(1<<i)) && (plus.has(id)||minus.has(id)))pins.push(activeEsp?64+i:i);});
     const amplifier=players.find(p=>p.speaker===c.key&&!p.issue);
     const volts=amplifier?amplifier.rms:fault?0:drop(c);
     const ma=amplifier?1000*amplifier.amps:1000*Math.abs(volts)/c.ohms;
@@ -882,10 +899,10 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
     next[board.key+':reg']=Number(vin>=7&&vin<=12);
     next[board.key+':vinLoad']=board.p.usb===false&&vin>=7&&vin<=12?
       Math.round(Math.max(0,delivered(board.rail))*1000/vin)/1e6:0;
-    const currents=Array.from({length:20},(_,i)=>-current(board.key+':io'+i));
+    const currents=Array.from({length:avrWidth(board.key)},(_,i)=>-current(board.key+':io'+i));
     const usage=pinLoads(currents,'uno');
     const contacts=currents.map((ma,n)=>({pin:n,ma:Math.abs(ma),overload:Math.abs(ma)>20+1e-4}));
-    const portOverload=[[0,1,2,3,4,14,15],[5,6,7,8,9,10,11,12,13,16,17,18,19]]
+    const portOverload=kindOf(board.key)==='uno'&&[[0,1,2,3,4,14,15],[5,6,7,8,9,10,11,12,13,16,17,18,19]]
       .some(group=>group.reduce((sum,n)=>sum+Math.abs(currents[n]),0)>100);
     const usb=layout.parts[board.key].usb!==false;
     const aux=Math.max(0,delivered(pin(board.key,'3V3')));
@@ -901,6 +918,11 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
     const reference=root(b).id;
     return root(a).id===reference || Array.from(trace(a,true)).some(id=>root(id).id===reference);
   },delivered));
+  for(const b of esp)if(b.kind==='espCam'&&b.enabled){
+    const card=Object.values(layout.parts).find(p=>p.reader===b.key&&!p.hidden)?.cardId;
+    if(card)for(const [cs,pins] of [[254,[2,14,15]],[253,[2,4,12,13,14,15]]] as const)
+      if(!b.contacts.some(c=>pins.some(n=>c.gpio===n)&&(c.issue||['high','low'].includes(layout.parts[b.key].gpio?.[c.gpio!]??''))))storageCards.set(b.key+':'+cs,card);
+  }
   const resistors=components.filter(c=>c.kind==='resistor'&&layout.parts[c.key]&&kindOf(c.key)==='resistor').map(c=>{
     const watts=fault?0:drop(c)**2/c.ohms;
     const temperature=heat(c.key,watts,300,15,155);
@@ -908,7 +930,7 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
   });
   for(const [i,b] of esp.entries()){
     const {rail,vin,key,kind}=espBoards[i];
-    const usb=layout.parts[key].usb!==false;
+    const usb=layout.parts[key].usb!==false&&(kind!=='espCam'||Object.entries(layout.parts).some(([id,p])=>p.host===key&&kindOf(id)==='camMb'&&!p.hidden));
     const railMa=Math.max(0,delivered(rail));
     const inputMa=Math.max(0,delivered(vin));
     const loss=kind==='nano'&&usb?0:Math.max(0,b.input-b.volts)*railMa/1000;
@@ -922,5 +944,12 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
   const wireLoss=components.filter(c=>c.key.startsWith('$wire')).map(c=>({
     index:Number(c.key.slice(5)),ohms:c.ohms,drop:Math.abs(drop(c)),ma:Math.abs(milliamps(c))
   }));
-  return {protectedBoards,wireLoss,thermal,ports,spi,wireLinks,routes,uart,avrBus,esp,uno,resistors,devices,charges,trimmers,readings,fault,bus,displays,servos,sonars,digital,buzzers,readers,storageCards,players};
+  return {links,protectedBoards,wireLoss,thermal,ports,spi,wireLinks,routes,uart,avrBus,esp,uno,resistors,devices,charges,trimmers,readings,fault,bus,displays,servos,sonars,digital,buzzers,readers,storageCards,players};
+}
+
+// Include closed switches and solder bridges, but stop at loads and sources.
+export function connectedNet(links:Map<string,Set<string>>,socket:string){
+  const ids=new Set([net(socket)]);
+  for(const id of ids)for(const to of links.get(id)??[])ids.add(to);
+  return ids;
 }

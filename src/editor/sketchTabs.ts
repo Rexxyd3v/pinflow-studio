@@ -1,13 +1,13 @@
 import {kindOf,type Layout} from '../circuit/bench.ts';
 import {boards,type BoardId} from '../boards/boards.ts';
 
-const types={uno:'uno',nano:'nano',espDev:'esp32',nodeMcu:'nodemcu'} as const;
+const types={uno:'uno',mega:'mega',nano:'nano',espDev:'esp32',nodeMcu:'nodemcu',wroomU:'wroom32u',espCam:'esp32cam'} as const;
 export function boardFor(key:string):BoardId|undefined {
-  if(!/^(uno|nano|espDev|nodeMcu)(?:[2-9]|[1-9]\d+)?$/.test(key))return;
+  if(!/^(uno|mega|nano|espDev|espCam|nodeMcu|wroomU)(?:[2-9]|[1-9]\d+)?$/.test(key))return;
   return types[kindOf(key) as keyof typeof types];
 }
 export function defaultKey(board:BoardId){
-  return {uno:'uno',nano:'nano',esp32:'espDev',nodemcu:'nodeMcu',esp8266:'nodeWifi'}[board];
+  return {uno:'uno',mega:'mega',nano:'nano',esp32:'espDev',nodemcu:'nodeMcu',wroom32u:'wroomU',esp32cam:'espCam',esp8266:'nodeWifi'}[board];
 }
 export function tabLabel(key:string){
   const board=boardFor(key)!;

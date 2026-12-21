@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {blankProject, saveSession, startSession} from '../src/app/session.ts';
+import {blankProject, saveSession, startSession,previousSession} from '../src/app/session.ts';
 import {rememberBench, partCount, recoveryBench} from '../src/circuit/bench.ts';
 import {cppWorkspace} from '../src/editor/cppImport.ts';
 import {carExample} from '../src/robotics/car.ts';
@@ -11,6 +11,7 @@ function memory(t: import('node:test').TestContext) {
   Object.defineProperty(globalThis,'localStorage',{configurable:true,value:{
     getItem:(key:string)=>values.get(key)??null,
     setItem:(key:string,value:string)=>values.set(key,value),
+    removeItem:(key:string)=>values.delete(key),
   }});
   t.after(()=>{
     if(previous) Object.defineProperty(globalThis,'localStorage',previous);
@@ -56,4 +57,49 @@ test('invalid autosave is kept intact and never paired with unrelated wiring',t=
   assert.ok(restored.warning);
   assert.equal(partCount(restored.project.circuit),0);
   assert.equal(values.get(key),'{broken');
+});
+
+test('Invalid wheel links cannot replace either recoverable snapshot',t=>{
+  memory(t);
+  const {circuit}=carExample('carTwo');
+  const good={...blankProject(),name:'Rover',circuit};
+  saveSession(good,true);
+  rememberBench(circuit);
+  const broken=structuredClone(good);
+  broken.circuit.parts.wheel.x+=200;
+  assert.throws(()=>saveSession(broken,true),/invalid circuit layout/);
+  rememberBench(broken.circuit);
+  assert.equal(startSession().project.circuit.parts.wheel.x,circuit.parts.wheel.x);
+  assert.equal(recoveryBench()!.parts.wheel.x,circuit.parts.wheel.x);
+});
+
+test('Closing, changing tabs and a malformed latest autosave retain the previous version',t=>{
+  const values=memory(t);
+  const one={...blankProject(),name:'Rover',code:'void setup() {}'};
+  saveSession(one,true);
+  const key=[...values.keys()][0];
+  const two={...one,code:'void setup() { delay(10); }'};
+  saveSession(two,true);
+  saveSession({...two,view:'blocks',metadata:{...two.metadata,updatedAt:new Date().toISOString()}},false);
+  assert.equal(previousSession()?.project.code,one.code);
+  values.set(key,'{broken');
+  const restored=startSession();
+  assert.ok(restored.warning);
+  assert.ok(restored.dirty);
+  assert.equal(restored.project.code,one.code);
+});
+
+test('A full storage quota cannot discard the only good copy when retry fails',t=>{
+  const values=memory(t);
+  const one={...blankProject(),name:'First'};
+  saveSession(one,true);
+  const key=[...values.keys()][0];
+  saveSession({...one,name:'Second'},true);
+  values.set(key,'{broken');
+  localStorage.setItem=(id,json)=>{
+    if(id===key)throw new DOMException('Storage full','QuotaExceededError');
+    values.set(id,json);
+  };
+  assert.throws(()=>saveSession({...one,name:'Third'},true),/Storage full/);
+  assert.equal(startSession().project.name,'First');
 });

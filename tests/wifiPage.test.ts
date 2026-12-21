@@ -35,6 +35,29 @@ test('The standalone HTML controller and the ready-to-run project match the sket
   assert.equal((await promise).body,'{"angle":126}');
 });
 
+test('Rover preview keeps frames off the MCU queue without bypassing controls or SD',async()=>{
+  const {air,url,read,start}=fixture();
+  const page=wifiPage(air,url);
+  const device=air.devices.get('espDev')!;
+  let wakes=0;
+  device.wake=()=>{wakes++;};
+  device.previewJpeg=()=>undefined;
+  assert.equal((await page.request('GET','/frame','')).status,503);
+  device.previewJpeg=()=>'abcd';
+  assert.equal((await page.request('GET','/frame?n=123','')).body,'abcd');
+  assert.equal(read(),'');
+  let id=0;
+  for(const path of ['/drive?dir=R','/drive?dir=S','/photo']){
+    const reply=page.request('POST',path,'');
+    assert.equal(read(),'http|80|'+(++id)+'|POST|'+path+'|');
+    air.receive('espDev',packet('reply|'+id+'|200|text/plain|ok'));
+    assert.equal((await reply).body,'ok');
+  }
+  assert.equal(wakes,3);
+  start();
+  assert.equal((await page.request('GET','/frame','')).status,410);
+});
+
 test('WebServer scripts use the first response once, then make real GET and POST requests',async()=>{
   const {air,url,read}=fixture();
   const html={status:200,type:'text/html; charset=utf-8',body:'<input oninput="fetch(\'/servo\')">'};

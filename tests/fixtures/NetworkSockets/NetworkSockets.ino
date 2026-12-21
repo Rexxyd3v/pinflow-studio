@@ -9,6 +9,17 @@ WiFiClient client;
 NetworkUDP aliasUdp;
 WiFiMulti multi;
 bool isServer=false,started=false;
+bool held=false;
+void sendButtonRequest(){
+   WiFiClient http;
+   if(!http.connect("192.168.4.2",80)){Serial.println("HTTP FAIL");return;}
+   http.println("GET /on HTTP/1.1");
+   http.println("Host: 192.168.4.2");
+   http.println("Connection: close");
+   http.println();
+   http.stop();
+   Serial.println("HTTP SENT");
+}
 const uint8_t payload[] = {0,124,255,10,65};
 void setup(){
  Serial.begin(115200);
@@ -19,6 +30,7 @@ void loop(){
   if(!Serial.available()) {delay(10);return;}
   isServer=Serial.read()=='s';
   if(isServer){
+   pinMode(18,INPUT_PULLUP);
    WiFi.setHostname("socket-server");
    WiFi.softAP("Socket Lab","12345678");
    udp.begin(8888);server.begin();
@@ -47,18 +59,20 @@ void loop(){
   started=true;
  }
  web.handleClient();
+ if(isServer){
+  bool pressed=digitalRead(18)==LOW;
+  if(pressed && !held)sendButtonRequest();
+  held=pressed;
+ }else if(Serial.available() && Serial.read()=='r'){
+  digitalWrite(23,LOW);
+  WiFi.disconnect();
+  delay(250);
+  WiFi.begin("Socket Lab","12345678");
+  while(!WiFi.isConnected())delay(10);
+  Serial.println("REJOINED");
+ }
  if(isServer&&!client)client=server.available();
  if(client.available()>=5){
-  if(isServer){
-   WiFiClient http;
-   if(!http.connect("192.168.4.2",80))Serial.println("HTTP FAIL");
-   http.println("GET /on HTTP/1.1");
-   http.println("Host: 192.168.4.2");
-   http.println("Connection: close");
-   http.println();
-   http.stop();
-   Serial.println("HTTP SENT");
-  }
   uint8_t data[5];client.read(data,5);
   bool ok=memcmp(data,payload,5)==0;
   Serial.printf("TCP %s\n",ok?"PASS":"FAIL");

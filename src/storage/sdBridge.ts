@@ -1,11 +1,19 @@
-import {cardDirectory,readCardFile} from './cardStorage.ts';
+import {cardDirectory,readCardFile,persistCard,pendingCardWrites,planUpload} from './cardStorage.ts';
 import type {solveDC} from '../electronics/dc.ts';
 
 type Circuit=Pick<ReturnType<typeof solveDC>,'storageCards'>;
 const ok=new Uint8Array();
+function fileSize(size:number){
+  const bytes=new Uint8Array(4);
+  new DataView(bytes.buffer).setUint32(0,size,true);
+  return bytes;
+}
+const hex=Array.from({length:256},(_,i)=>i.toString(16).padStart(2,'0'));
 export function radioReply(data:Uint8Array|null){
-  const bytes=[83,68,33,data?1:0,...data??[]];
-  return 'radio '+bytes.map(n=>n.toString(16).padStart(2,'0')).join('')+'\n';
+  if(!data)return 'radio 53442100\n';
+  let line='radio 53442101';
+  for(let i=0;i<data.length;i++)line+=hex[data[i]];
+  return line+'\n';
 }
 export function radioQuery(line:string){
   if(!line.startsWith('radio 73647265717c'))return;
@@ -22,9 +30,12 @@ export class SdBridge{
   constructor(board:string,esp:boolean,report:(s:string)=>void){
     this.key=board;this.chunk=esp?1024:64;this.report=report;
   }
-  dispose(){this.disposed=true;}
+  private mount=new AbortController();
+  dispose(){this.disposed=true;this.mount.abort();}
   check(c:Circuit){
-    if(this.mounted&&this.mounted!==c.storageCards.get(this.key+':'+this.cs)){this.mounted=undefined;}
+    if(this.mounted&&this.mounted!==c.storageCards.get(this.key+':'+this.cs)){
+      this.mounted=undefined;this.mount.abort();
+    }
   }
   async request(q:string,c:Circuit):Promise<Uint8Array|null>{
     const [pin,op,n,...rest]=q.split('|');
@@ -32,33 +43,55 @@ export class SdBridge{
     if(this.disposed||!Number.isInteger(cs)||!Number.isInteger(offset)||offset<0)return null;
     const card=c.storageCards.get(this.key+':'+cs);
     if(op==='B'){
+      this.mount.abort();this.mount=new AbortController();
       this.cs=cs;this.mounted=card;
       if(!card)this.report('SD.begin failed. Check card, 5V, GND, CS and SPI pins.');
       return card?ok:null;
     }
     if(!card||card!==this.mounted||cs!==this.cs)return null;
+    const {signal}=this.mount;
     try{
+      await pendingCardWrites(card);
       const entries=await cardDirectory(card);
+      if(signal.aborted)return null;
       if(op==='L'){
         const name=entries[offset]?.name;
         if(!name)return null;
         const data=new TextEncoder().encode(name);
         return data.length<=this.chunk?data:null;
       }
-      const name=rest.join('|').replace(/^\//,'').toLowerCase();
-      const file=entries.find(f=>f.name.toLowerCase()===name);
-      if(!file)return null;
-      if(op==='S'){
-        const bytes=new Uint8Array(4);
-        new DataView(bytes.buffer).setUint32(0,file.size,true);
-        return bytes;
+      const writing=op==='W'||op==='P';
+      const hex=writing?rest.shift():'';
+      const path=rest.join('|').replace(/^\//,'');
+      const file=entries.find(f=>f.name.toLowerCase()===path.toLowerCase());
+      if(file?.directory)return null;
+      if(op==='S')return file?fileSize(file.size):null;
+      if(op==='C'||op==='A'||writing){
+        if(!path||/[\\:*?"<>|\x00-\x1f]/.test(path)||path.split('/').some(p=>!p||p==='.'||p==='..'||p.length>255))return null;
+        if(!file&&(writing||planUpload(entries,[{name:path,size:0}])[0]!==path))return null;
+        const previous=file?.modified;
+        const modified=Math.max(Date.now(),(previous??0)+1);
+        let blob=new Blob();
+        if(file&&op!=='C'){
+          const old=await readCardFile(file);
+          if(signal.aborted)return null;
+          if(op==='A')return fileSize(old.size);
+          if(!hex||hex.length>2*this.chunk||hex.length%2||!/^[a-f0-9]+$/i.test(hex))return null;
+          const start=op==='P'?old.size:offset;
+          if(start>old.size)return null;
+          const bytes=Uint8Array.from(hex.match(/../g)!,s=>parseInt(s,16));
+          blob=new Blob([old.slice(0,start),bytes,old.slice(start+bytes.length)]);
+        }
+        await persistCard({card,name:file?.name??path,blob,previous,modified},signal);
+        return fileSize(blob.size);
       }
+      if(!file)return null;
       const blob=await readCardFile(file);
-      if(this.disposed||this.mounted!==card)return null;
+      if(signal.aborted)return null;
       if(op==='R')return new Uint8Array(await blob.slice(offset,offset+this.chunk).arrayBuffer());
       return null;
     }catch(e){
-      if(!this.disposed)this.report(String(e));
+      if(!signal.aborted)this.report(String(e));
       return null;
     }
   }

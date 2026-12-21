@@ -12,6 +12,7 @@ import {Monitor,Smartphone,Wifi,ArrowLeft,ArrowRight,Globe,Maximize2,Minimize2,M
 import {desktop} from '../app/desktop';
 import {browserAddress} from './webProject';
 import './web.css';
+import {RoverController} from './RoverController';
 import {VirtualUsb} from './VirtualUsb';
 import type {Simulation} from '../simulation/useSimulation';
 
@@ -49,7 +50,7 @@ function VirtualSite({air,visit,location,navigation}:{
   </div>;
 }
 
-export function WebPreview({layout,hidden,minimize,close,board,sim}:{layout:Layout;hidden:boolean;minimize:()=>void;close:()=>void;board:string;sim:Simulation}) {
+export function WebPreview({usbRover,layout,hidden,minimize,close,board,sim}:{usbRover?:string;layout:Layout;hidden:boolean;minimize:()=>void;close:()=>void;board:string;sim:Simulation}) {
   const workspace=useDesktop();
   const {tab,openApp}=workspace;
   const [phone,setPhone]=useState(false);
@@ -230,13 +231,14 @@ export function WebPreview({layout,hidden,minimize,close,board,sim}:{layout:Layo
             <button onClick={()=>chooseHtml(sim.air,local.url,page=>openVirtual(page.origin+page.path,page),report)}>Open HTML</button>
           </div>}
           <div style={{display:local?'none':'contents'}}>
-            {desktop&&url&&<VirtualUsb url={url} sim={sim} board={board}/>}
+            {desktop&&url&&<VirtualUsb url={url} sim={sim} board={board} hidden={hidden||!browsing||!!local}/>}
           </div>
           {error&&<small role="alert">{error}</small>}
           {!desktop&&url&&<small>Some sites block embedded pages. <a href={url} target="_blank" rel="noopener noreferrer">Open in a new tab</a></small>}
           {local&&<VirtualSite air={sim.air} visit={local} navigation={navigation} location={updateLocal}/>}
           <div ref={host} className="web-content" hidden={!!local}>
-            {!url?<div><i className="desk-chrome"/><strong>New tab</strong><span>Search or enter a website or virtual board address above.</span>
+            {!url&&usbRover&&!hidden&&browsing&&!local?<RoverController sim={sim} board={usbRover}/>:
+              !url?<div><i className="desk-chrome"/><strong>New tab</strong><span>Search or enter a website or virtual board address above.</span>
               {desktop&&[...sim.air.devices.values()].flatMap(d=>d.addresses.flatMap(ip=>[...d.ports].map(port=>{
                 const target='http://'+ip+(port===80?'':':'+port)+'/';
                 return <div className="usb-bar" key={target}><button onClick={()=>openVirtual(target)}>{d.label} · {ip}{port===80?'':':'+port}</button></div>;

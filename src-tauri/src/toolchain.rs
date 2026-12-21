@@ -31,38 +31,43 @@ fn cache_directory(app:&AppHandle)->Result<PathBuf,String>{
 #[serde(rename_all = "lowercase")]
 pub enum Board {
     Uno,
+    Mega,
     Nano,
     Esp32,
     Nodemcu,
+    Wroom32u,
+    Esp32cam,
 }
 
 impl Board {
     fn fqbn(self) -> &'static str {
         match self {
             Self::Uno => "arduino:avr:uno",
+            Self::Mega => "arduino:avr:mega:cpu=atmega2560",
             Self::Nano => "arduino:avr:nano:cpu=atmega328",
-            Self::Esp32 | Self::Nodemcu => "esp32:esp32:esp32",
+            Self::Esp32 | Self::Wroom32u | Self::Nodemcu => "esp32:esp32:esp32",
+            Self::Esp32cam => "esp32:esp32:esp32cam",
         }
     }
 
     fn core(self) -> &'static str {
         match self {
-            Self::Uno | Self::Nano => "arduino:avr",
-            Self::Esp32 | Self::Nodemcu => "esp32:esp32",
+            Self::Uno | Self::Mega | Self::Nano => "arduino:avr",
+            Self::Esp32 | Self::Wroom32u | Self::Nodemcu | Self::Esp32cam => "esp32:esp32",
         }
     }
 
     fn artifact(self) -> &'static str {
         match self {
-            Self::Uno | Self::Nano => "PinFlowSketch.ino.hex",
-            Self::Esp32 | Self::Nodemcu => "PinFlowSketch.ino.bin",
+            Self::Uno | Self::Mega | Self::Nano => "PinFlowSketch.ino.hex",
+            Self::Esp32 | Self::Wroom32u | Self::Nodemcu | Self::Esp32cam => "PinFlowSketch.ino.bin",
         }
     }
 
     fn install(self) -> String {
         match self {
-            Self::Uno | Self::Nano => "arduino-cli core update-index\narduino-cli core install arduino:avr".into(),
-            Self::Esp32 | Self::Nodemcu => format!(
+            Self::Uno | Self::Mega | Self::Nano => "arduino-cli core update-index\narduino-cli core install arduino:avr".into(),
+            Self::Esp32 | Self::Wroom32u | Self::Nodemcu | Self::Esp32cam => format!(
                 "arduino-cli core update-index --additional-urls {ESP32_INDEX}\narduino-cli core install esp32:esp32 --additional-urls {ESP32_INDEX}"
             ),
         }
@@ -316,7 +321,7 @@ fn rejects_terminal_upload_errors_without_rejecting_retries(){
 
 #[tauri::command]
 pub async fn prepare_esp_sdk(app: AppHandle, board: Board, headers: Option<Vec<String>>) -> Result<String, String> {
-    if !matches!(board,Board::Esp32|Board::Nodemcu) {return Err("Expected ESP32".into());}
+    if !matches!(board,Board::Esp32|Board::Wroom32u|Board::Nodemcu|Board::Esp32cam) {return Err("Expected ESP32".into());}
     tauri::async_runtime::spawn_blocking(move || {
         let cli=arduino_cli()?;
         let version=installed(&cores(&cli)?,board).ok_or("ESP32 core not installed")?;
@@ -341,7 +346,7 @@ pub async fn compile_sketch(
     }
     tauri::async_runtime::spawn_blocking(move || {
         let started=std::time::Instant::now();
-        let esp=matches!(board,Board::Esp32|Board::Nodemcu);
+        let esp=matches!(board,Board::Esp32|Board::Wroom32u|Board::Nodemcu|Board::Esp32cam);
         let headers=if esp {esp_sdk::headers(&source)}else{vec![]};
         let _slot=compiler::requested(esp.then(||headers.clone()),||{let _=output.send("Waiting for the compiler…\n".into());});
         if ticket!=compiler::epoch(){return Err("Compilation cancelled.".into());}
@@ -352,7 +357,7 @@ pub async fn compile_sketch(
         let _ = output.send(format!("Checking {}…\n", board.core()));
         let version = installed(&cores(&cli)?, board)
             .ok_or_else(|| format!("The {} board core is missing. Install it using:\n{}", board.core(), board.install()))?;
-        if matches!(board, Board::Esp32 | Board::Nodemcu) && version.split('.').next().and_then(|major| major.parse::<u32>().ok()).unwrap_or(0) < 3 {
+        if matches!(board, Board::Esp32 | Board::Wroom32u | Board::Nodemcu | Board::Esp32cam) && version.split('.').next().and_then(|major| major.parse::<u32>().ok()).unwrap_or(0) < 3 {
             return Err(format!("Update the ESP32 core to version 3 or newer for the ESP32 blocks.\n{}", board.install()));
         }
         let folder = tempfile::Builder::new().prefix("pinflow-").tempdir().map_err(|error| error.to_string())?;
@@ -439,7 +444,7 @@ pub async fn compile_sketch(
             .filter(|path| path.extension().and_then(OsStr::to_str).is_some_and(|ext| matches!(ext, "hex" | "bin")))
             .map(|path| path.to_string_lossy().into_owned()).collect();
         artifacts.sort();
-        let uno_hex = if matches!(board, Board::Uno | Board::Nano) {
+        let uno_hex = if matches!(board, Board::Uno | Board::Mega | Board::Nano) {
             Some(fs::read_to_string(&primary)
                 .map_err(|error| format!("Could not read AVR firmware: {error}"))?)
         } else {

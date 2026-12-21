@@ -1,3 +1,4 @@
+import {solderLinks} from '../circuit/perfboard.ts';
 import {byId,getSockets,kindOf,pin,type Layout,type Point} from '../circuit/bench.ts';
 export const ambient=25;
 export function initialCapacity(p:Point){return (p.capacityMah??2500)*(p.chargePercent??60)/100;}
@@ -14,14 +15,14 @@ export function motorThermal(old:number,amps:number,ohms:number,dt:number){
   // Representative small brushed motor. Not a manufacturer's thermal rating.
   return ambient+(old-ambient)*Math.exp(-dt/35)+amps*amps*ohms*24*(-Math.expm1(-dt/35));
 }
-export function outputRating(kind:string){return kind==='uno'||kind==='nano'?20:kind==='nodeWifi'?12:40;}
+export function outputRating(kind:string){return kind==='uno'||kind==='mega'||kind==='nano'?20:kind==='nodeWifi'?12:40;}
 export function pinLoads(currents:number[],kind:string){
   const source=currents.filter(i=>i>0).reduce((s,i)=>s+i,0);
   const sink=-currents.filter(i=>i<0).reduce((s,i)=>s+i,0);
   const limit=outputRating(kind);
   // AVR's chip-wide current budget, with per-port grouping checked separately.
   return {source,sink,total:source+sink,limit,overload:currents.some(i=>Math.abs(i)>limit+1e-4)||
-    ((kind==='uno'||kind==='nano')&&source+sink>200)};
+    ((kind==='uno'||kind==='mega'||kind==='nano')&&source+sink>200)};
 }
 // Use the DC mean only on a PWM net feeding a real RC network. Lamp and motor
 // paths keep their existing peak-current and duty-based load calculations.
@@ -32,6 +33,7 @@ export function filteredPwm(layout:Layout,channels:Map<string,number>){
     if(!graph.has(a))graph.set(a,new Set());if(!graph.has(b))graph.set(b,new Set());
     graph.get(a)!.add(b);graph.get(b)!.add(a);
   };
+  solderLinks(layout,edge);
   for(const w of layout.wires)edge(w.a,w.b);
   for(const [key,p] of Object.entries(layout.parts)){
     if(p.hidden)continue;

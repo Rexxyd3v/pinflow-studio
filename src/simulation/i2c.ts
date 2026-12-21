@@ -10,7 +10,7 @@ export type WireRoute={from:string;to:string;address:number;issue:string};
 export function wireRoutes(boards:ReturnType<typeof signals>[],trace:(id:string)=>Set<string>,rails:Set<string>,voltage:(id:string)=>number){
   const routes:WireRoute[]=[];
   const lines=boards.map(b=>{
-    const pins=[b.esp?.sda??18,b.esp?.scl??19].map(n=>b.contacts.find(c=>c.n===n&&!c.inputOnly)?.id);
+    const pins=(b.key.startsWith('mega')?[20,21]:[b.esp?.sda??18,b.esp?.scl??19]).map(n=>b.contacts.find(c=>c.n===n&&!c.inputOnly)?.id);
     return {...b,sda:pins[0],scl:pins[1]};
   });
   for(const a of lines){

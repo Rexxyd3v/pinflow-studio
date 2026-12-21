@@ -152,9 +152,19 @@ pub fn import(ws:&Workspace,cli:&Path,version:&str)->io::Result<bool>{
         std::env::current_exe().unwrap_or_default().parent().unwrap_or(Path::new(".")).join("esp-sdk"));
     let bundle=if ws.sketch.ends_with("Simulation") {bundle.join("qemu")}else{bundle};
     let manifest=bundle.join("manifest.json");
-    if !manifest.exists(){return Ok(false)}
     let data=PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("Arduino15");
-    import_from(ws,cli,version,&bundle,&data)
+    if manifest.exists(){return import_from(ws,cli,version,&bundle,&data)}
+    if !ws.native_cache() || !ws.sketch.ends_with("Simulation") || std::env::var_os("PINFLOW_ESP_SDK").is_some(){
+        return Ok(false)
+    }
+    // Always run the normal target, dependency and object checks. Never
+    // substitute a simulation archive for a hardware compile or upload.
+    const PORTABLE:&[(&str,&[u8])]=include!(concat!(env!("OUT_DIR"),"/portable_sdk.rs"));
+    if PORTABLE.is_empty(){return Ok(false)}
+    let staging=tempfile::tempdir_in(&ws.root)?;
+    fs::create_dir_all(staging.path().join("build/core"))?;
+    for (name,bytes) in PORTABLE{fs::write(staging.path().join(name),bytes)?;}
+    import_from(ws,cli,version,staging.path(),&data)
 }
 
 fn import_from(ws:&Workspace,cli:&Path,version:&str,bundle:&Path,data:&Path)->io::Result<bool>{
@@ -171,7 +181,7 @@ fn import_from(ws:&Workspace,cli:&Path,version:&str,bundle:&Path,data:&Path)->io
     if !m.files.contains_key("core/core.a"){return Ok(false)}
     // The per-board CLI cache consumes the archive, not its individual
     // compiler objects. Only unpack artifacts that will actually be used.
-    let needed=|name:&str| !simulation || !name.starts_with("sketch/") &&
+    let needed=|name:&str| !simulation || !name.starts_with("sketch/") && !name.starts_with("libraries/Network/") &&
         (!ws.native_cache() || !name.starts_with("core/") || name=="core/core.a");
     let stage=tempfile::tempdir_in(&ws.root)?;
     for (name,expected) in &m.files{
@@ -302,11 +312,20 @@ fn prepare_verified_files(ws:&Workspace,version:&str)->io::Result<Option<Vec<Str
     let mut options:serde_json::Value=serde_json::from_slice(&fs::read(&path)?)?;
     let target=if simulation {crate::esp_cache::FQBN}else{"esp32:esp32:esp32"};
     if options["fqbn"]!=target{return Ok(None)}
-    let properties=(1..=8).map(|n|format!("recipe.hooks.prebuild.{n}.pattern=")).collect::<Vec<_>>();
+    let mut properties=(1..=8).map(|n|format!("recipe.hooks.prebuild.{n}.pattern=")).collect::<Vec<_>>();
+    // Only the verified, fixed-layout DIO simulator can use a local merge.
+    // Keep the platform's flash_args and boot_app0 hooks for validation.
+    if simulation {properties.push(crate::esp_cache::LOCAL_MERGE.into());}
     let original=if simulation {crate::esp_cache::flags()}else{String::new()};
-    let key=if simulation {format!("{},{}",crate::esp_cache::runtime_flags(),properties.join(","))}else{properties.join(",")};
-    if options["customBuildProperties"].as_str().is_some_and(|s|s!=original&&s!=key){return Ok(None)}
-    fs::write(ws.build.join("file_opts"),b"")?;
+    let prior=if simulation {format!("{},{}",crate::esp_cache::runtime_flags(),properties.join(","))}else{properties.join(",")};
+    let key=if simulation && crate::esp_cache::default_partitions(&ws.build){
+        properties.push(crate::esp_cache::FIXED_PARTITIONS.into());
+        format!("{prior},{}",crate::esp_cache::FIXED_PARTITIONS)
+    }else{prior.clone()};
+    if options["customBuildProperties"].as_str().is_some_and(|s|s!=original&&s!=prior&&s!=key){return Ok(None)}
+    // The simulator consumes flash and a linker map. Omit debug sections
+    // discarded by the linker. Core hooks manage their own response file.
+    fs::write(ws.build.join("file_opts"),if simulation {"-g0\n"}else{""})?;
     options["customBuildProperties"]=serde_json::json!(key);
     fs::write(path,serde_json::to_vec(&options)?)?;
     Ok(Some(properties))

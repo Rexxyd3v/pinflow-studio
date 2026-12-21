@@ -8,9 +8,10 @@ export type AvrWire={
   receive?:(command:WireCommand)=>void;
 };
 
-export function installWire(cpu:CPU,bus:LcdNetwork,port?:AvrWire){
-  const twi=new AVRTWI(cpu,twiConfig,16_000_000);
-  const {TWCR,TWDR,TWSR,TWAR,twiInterrupt}=twiConfig;
+export function installWire(cpu:CPU,bus:LcdNetwork,port?:AvrWire,mega=false){
+  const config=mega?{...twiConfig,twiInterrupt:78}:twiConfig;
+  const twi=new AVRTWI(cpu,config,16_000_000);
+  const {TWCR,TWDR,TWSR,TWAR,twiInterrupt}=config;
   const transfer=(fn:()=>void)=>cpu.addClockEvent(fn,Math.round(9*16_000_000/twi.sclFrequency));
   let address=0,out:number[]=[],input:number[]=[],sequence=0;
   let waiting:((data:number[]|null)=>void)|undefined;

@@ -33,6 +33,12 @@ pub fn main() {
         qemu_bridge::run().unwrap();
         return;
     }
+    if args.first().is_some_and(|p|p==Path::new("--check-merge")){
+        let build=&args[1];
+        assert!(esp_cache::merge_image(build).unwrap()==fs::read(build.join(esp_cache::FLASH)).unwrap());
+        println!("QEMU image matches esptool byte for byte");
+        return;
+    }
     assert_eq!(args.len(), 3);
     if args[0] == Path::new("--export") {
         fs::OpenOptions::new()
@@ -49,7 +55,7 @@ pub fn main() {
     let orig = fs::read_to_string(&args[2]).unwrap();
     let single = std::env::var("PINFLOW_BENCH_BOARD").ok();
     let build = |key: &str, tag: &str, batch: bool| {
-        let board = if key.starts_with("nodeMcu") {"nodemcu"} else {"esp32"};
+        let board = if key.starts_with("espCam") {"esp32cam"} else if key.starts_with("nodeMcu") {"nodemcu"} else {"esp32"};
         let root = esp_cache::board_path(base, board, key).unwrap();
         let source = if single.is_some() {orig.clone()} else {format!("#define ROLE_TEXT \"ROLE?{tag}\"\n{}",orig.replace("\"ROLE?\"","ROLE_TEXT"))};
         let mut built = false;
@@ -63,7 +69,10 @@ pub fn main() {
             |_, _| {
                 built = true;
                 let slot = compiler::simulation(false, batch, || {}).unwrap();
-                let options = esp_cache::build_args(&root, cli, slot.jobs, log)?;
+                let running=std::env::var("PINFLOW_BENCH_RUNNING").ok().and_then(|n|n.parse().ok()).unwrap_or(0);
+                let jobs=compiler::live_jobs(slot.jobs,running);
+                let options = esp_cache::build_args(&root, cli, jobs, log)?;
+                println!("{} jobs, setup {:.2?}",jobs,now.elapsed());
                 let status = native_cache::command(cli,&root)
                     .args(options)
                     .status()

@@ -1,9 +1,19 @@
 // Component side, antenna at the top. scripts/esp_boards.py reads this table too.
 export const espBoards = {
+  "wroomU": {
+    "name":"ESP32-WROOM-32U","prefix":"WROOM","span":10,"width":27.94,"length":48.26,
+    "left":["3V3","EN","VP","VN","IO34","IO35","IO32","IO33","IO25","IO26","IO27","IO14","IO12","GND1","IO13","SD2","SD3","CMD","5V"],
+    "right":["GND2","IO23","IO22","TX","RX","IO21","GND3","IO19","IO18","IO5","IO17","IO16","IO4","IO0","IO2","IO15","SD1","SD0","CLK"]
+  },
   "espDev": {
     "name":"ESP32 DevKit V1","prefix":"ESP","span":10,"width":28.2,"length":51.8,
     "left":["EN","VP","VN","D34","D35","D32","D33","D25","D26","D27","D14","D12","D13","GND1","VIN"],
     "right":["D23","D22","TX0","RX0","D21","D19","D18","D5","TX2","RX2","D4","D2","D15","GND2","3V3"]
+  },
+  "espCam": {
+    "name":"ESP32-CAM","prefix":"CAM","span":9,"width":27,"length":40.5,
+    "left":["5V","GND1","D12","D13","D15","D14","D2","D4"],
+    "right":["3V3","D16","D0","GND2","VCC","RX0","TX0","GND3"]
   },
   "nodeMcu": {
     "name":"NodeMCU ESP-32S","prefix":"MCU","span":9,"width":25.4,"length":48.25,
@@ -46,12 +56,12 @@ export function headerPins(kind:HeaderKind) {
   return [left,right].flatMap((row,side)=>row.map((name,i)=>{
     const gpio:number|undefined=kind==='nodeWifi'?wifiPins[name]:
       kind==='nano'?(name==='RX0'?0:name==='TX1'?1:/^A[0-7]$/.test(name)?14+Number(name.slice(1)):/^D/.test(name)?Number(name.slice(1)):undefined):
-      /^[DP]\d+$/.test(name)?Number(name.slice(1)):aliases[name];
+      /^(?:IO|[DP])\d+$/.test(name)?Number(name.replace(/^\D+/,'')):aliases[name];
     return {id:prefix+' '+name,name,gpio,dx:side*span,dz:i,
       x:(side-.5)*span*espPitch,z:(i-(row.length-1)/2)*espPitch,
       inputOnly:gpio!==undefined && (kind==='nano'?gpio>=20:kind==='nodeWifi'?gpio===17:gpio>=34),
       adc:gpio!==undefined && (kind==='nano'?gpio>=14:kind==='nodeWifi'?gpio===17:[0,2,4,12,13,14,15,25,26,27,32,33,34,35,36,39].includes(gpio)),
-      flash:/^(SD[0-3]|CMD|CLK)$/.test(name)};
+      flash:kind==='espCam'&&gpio===16||/^(SD[0-3]|CMD|CLK)$/.test(name)};
   }));
 }
 export const espPins=headerPins;

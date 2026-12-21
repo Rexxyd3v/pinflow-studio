@@ -67,8 +67,11 @@ export class RadioSockets {
   }
   sweep(){
     const live=new Set(this.devices());
-    for(const [key,b] of this.udp)if(!live.has(b.device)||!networks(b.device).length)this.udp.delete(key);
-    for(const [key,s] of this.servers)if(!live.has(s.device)||!networks(s.device).length)this.servers.delete(key);
+    // Losing association closes streams, but wildcard servers and UDP
+    // endpoints still belong to the sketch when it regains an address.
+    for(const [key,b] of this.udp)if(!live.has(b.device)||
+      (b.address && b.address!=='0.0.0.0' && !b.device.addresses.includes(b.address)))this.udp.delete(key);
+    for(const [key,s] of this.servers)if(!live.has(s.device))this.servers.delete(key);
     for(const c of [...this.connections])if(!live.has(c.a.device)||!live.has(c.b.device)||!owns(c.a.device,c.network)||!owns(c.b.device,c.network))this.close(c);
     for(const [key,s] of this.external)if(!live.has(s.device)||!this.permitted(s.device))this.dropExternal(key);
   }
@@ -98,7 +101,7 @@ export class RadioSockets {
       case 'udpSend':{
         const [host,p,hex='']=args;
         const b=this.udp.get(key);
-        if(!b||!port(p)||!binary(hex)){d.send('udpSent|'+socket+'|0');break;}
+        if(!b||!networks(d).length||!port(p)||!binary(hex)){d.send('udpSent|'+socket+'|0');break;}
         const route=this.resolve(d,host);
         for(const dest of this.udp.values()){
           if(dest.port!==+p)continue;

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {espFirmware} from '../src/boards/esp/espFirmware.ts';
 import {emptyBench} from '../src/circuit/bench.ts';
 
-for(const key of ['espDev','nodeMcu']) test(key+' firmware GPIO and UART bridge',()=>{
+for(const key of ['espDev','nodeMcu','wroomU']) test(key+' firmware GPIO and UART bridge',()=>{
   const board=emptyBench();
   board.parts[key]={x:0,z:0};
   const cpu=espFirmware(key);
@@ -24,7 +24,7 @@ for(const key of ['espDev','nodeMcu']) test(key+' firmware GPIO and UART bridge'
 import {hasLegacyEsp} from '../src/circuit/bench.ts';
 import {supportedBoards} from '../src/boards/boards.ts';
 test('Only AVR and ESP32 targets are available and legacy detection ignores hidden parts',()=>{
-  assert.deepEqual(supportedBoards,['uno','nano','esp32','nodemcu']);
+  assert.deepEqual(supportedBoards,['uno','nano','mega','esp32','nodemcu','wroom32u','esp32cam']);
   const l=emptyBench();
   l.parts.nodeWifi={x:0,z:0,hidden:true};
   assert.equal(hasLegacyEsp(l),false);

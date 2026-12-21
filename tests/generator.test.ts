@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { readFileSync } from 'node:fs';
+import { readFileSync, readdirSync } from 'node:fs';
+import { join } from 'node:path';
 import * as Blockly from 'blockly';
 import { blockTypes, numberBlock } from '../src/editor/blocks.ts';
 import { generate } from '../src/editor/generator.ts';
@@ -76,7 +77,7 @@ test('GPIO mode, reads, HIGH and LOW, delays, variables and PWM generate typed s
   ], 'uno', true);
   assert.deepEqual(result.diagnostics, []);
   for (const code of ['double pf_var_0 = 0;', 'pinMode(2, INPUT_PULLUP);', 'digitalRead(2)', 'digitalWrite(13, HIGH)',
-    'delay(1000)', 'digitalWrite(13, LOW)', 'analogRead(A0)', 'analogWrite(9, pfClamp(pf_var_0, 255))']) {
+    'delay(1000)', 'digitalWrite(13, LOW)', 'analogRead(A0)', 'analogWrite(9, (unsigned long)constrain(pf_var_0, 0.0, 255.0))']) {
     assert.ok(result.code.includes(code), code);
   }
   assert.deepEqual(result.pins.A0, ['analog']);
@@ -105,18 +106,20 @@ test('if, if / else, bounded repeat, both booleans and all comparison and logica
   assert.match(result.code, /for \(unsigned long pf_i\d = 0, pf_limit\d = 3;/);
 });
 
-test('servo and ultrasonic generate their helpers and board-specific code', () => {
-  for (const target of ['uno', 'esp32'] as const) {
-    const servo = target === 'uno' ? '9' : '23';
-    const [trig, echo] = target === 'uno' ? ['7', '8'] : ['19', '35'];
+test('servo and ultrasonic use standard APIs on AVR and ESP32', () => {
+  for (const target of ['uno', 'nano', 'mega', 'esp32', 'nodemcu'] as const) {
+    const avr = ['uno','nano','mega'].includes(target);
+    const servo = avr ? '9' : '23';
+    const [trig, echo] = avr ? ['7', '8'] : ['19', '35'];
     const result = fromBlocks([block('pf_loop', undefined, { DO: stack(
       block('pf_servo', { PIN: servo }, { ANGLE: value(90) }),
       block('variables_set', field, { VALUE: block('pf_distance', { TRIG: trig, ECHO: echo }) }),
     ) })], target, true);
     assert.deepEqual(result.diagnostics, []);
-    assert.ok(result.code.includes(`pfDistance(${trig}, ${echo})`));
-    assert.match(result.code, /pulseIn\(echo, HIGH, 30000\)/);
-    if (target === 'uno') {
+    assert.ok(result.code.includes(`pinMode(${trig}, OUTPUT)`));
+    assert.ok(result.code.includes(`pulseIn(${echo}, HIGH, 30000UL)`));
+    assert.doesNotMatch(result.code, /\bpf[A-Z]\w*\s*\(/);
+    if (avr) {
       assert.deepEqual(result.libraries, ['Servo']);
       assert.match(result.code, /#include <Servo.h>/);
       assert.match(result.code, /pf_servo_9\.attach\(9\)/);
@@ -124,7 +127,7 @@ test('servo and ultrasonic generate their helpers and board-specific code', () =
     } else {
       assert.deepEqual(result.libraries, []);
       assert.match(result.code, /ledcAttach\(23, 50, 16\)/);
-      assert.match(result.code, /ledcWrite\(23, pfServoDuty\(90\)\)/);
+      assert.match(result.code, /ledcWrite\(23, \(544UL \+ 90 \* 1856UL/);
     }
   }
 });
@@ -223,7 +226,7 @@ test('passive buzzer blocks generate tone and stop on the selected pin',()=>{
   assert.match(result.code,/tone\(8, .*440.*\);[\s\S]*noTone\(8\);/);
 });
 
-test('LCD blocks use the board core Wire library and cover the block catalog', () => {
+test('LCD blocks use LiquidCrystal_I2C and cover the block catalog', () => {
   const result=fromBlocks([
     block('pf_setup',undefined,{DO:stack(
       block('pf_lcd_clear'),
@@ -234,8 +237,12 @@ test('LCD blocks use the board core Wire library and cover the block catalog', (
   assert.deepEqual(result.diagnostics,[]);
   assert.ok(result.libraries.includes('Wire'));
   assert.match(result.code, /#include <Wire\.h>/);
-  assert.match(result.code, /pfLcdPrint\(1, 2, String\("Hi"\)\)/);
-  assert.match(result.code, /pfLight = 0; pfPort\(0\)/);
+  assert.ok(result.libraries.includes('LiquidCrystal_I2C'));
+  assert.match(result.code, /#include <LiquidCrystal_I2C\.h>/);
+  assert.match(result.code, /blockLcd\.setCursor\(2, 1\)/);
+  assert.match(result.code, /blockLcd\.print\(String\("Hi"\)\.substring\(0, 14\)\)/);
+  assert.match(result.code, /blockLcd\.noBacklight\(\)/);
+  assert.doesNotMatch(result.code, /\bpf[A-Z]\w*\s*\(/);
 
   const map=fromBlocks([block('pf_setup',undefined,{DO:block('pf_lcd_print',{ROW:'1',COL:1},{VALUE:
     block('pf_map',undefined,Object.fromEntries(['VALUE','LOW','HIGH','FROM','TO'].map((key,i)=>[key,numberBlock([42,0,1023,0,255][i])])))
@@ -243,4 +250,33 @@ test('LCD blocks use the board core Wire library and cover the block catalog', (
   assert.match(map.code,/map\(42, 0, 1023, 0, 255\)/);
   assert.deepEqual([...blockTypes].filter((type) => !type.startsWith('pf_cpp_') && !covered.has(type)), []);
 
+});
+
+test('bounded blocks read sensors and serial only once before constrain',()=>{
+  const result=fromBlocks([
+    block('pf_setup',undefined,{DO:block('pf_serial_begin',{BAUD:'9600'})}),
+    block('pf_loop',undefined,{DO:stack(
+      block('pf_wait',undefined,{MS:block('pf_serial_read')}),
+      block('pf_servo',{PIN:'9'},{ANGLE:block('pf_analog',{PIN:'A0'})}),
+    )}),
+  ]);
+  assert.deepEqual(result.diagnostics,[]);
+  assert.equal(result.code.split('Serial.read()').length,2);
+  assert.equal(result.code.split('analogRead(A0)').length,2);
+  assert.ok(result.code.includes('constrain(reading0, 0.0, 86400000.0)'));
+  assert.ok(result.code.includes('constrain(reading1, 0.0, 180.0)'));
+});
+
+test('shipped sketches and project tabs never call simulator-only component APIs',()=>{
+  const root='examples';
+  const internal=/\b(?:SD(?:_MMC)?\s*\.\s*(?:playMP3|pauseMP3|stopMP3|resumeMP3)|pf[A-Z]\w*|pf_\w+|pinflow\w*)\s*\(|#\s*include\s*[<"]PinFlow/i;
+  for(const file of readdirSync(root,{recursive:true,encoding:'utf8'})){
+    if(!/\.(?:ino|pinflow\.json)$/.test(file))continue;
+    const raw=readFileSync(join(root,file),'utf8');
+    if(file.endsWith('.ino')) assert.doesNotMatch(raw,internal,file);
+    else JSON.parse(raw,(key,value)=>{
+      if(key.toLowerCase()==='code'&&typeof value==='string')assert.doesNotMatch(value,internal,file);
+      return value;
+    });
+  }
 });

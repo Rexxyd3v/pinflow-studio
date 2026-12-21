@@ -1,0 +1,193 @@
+import {accessory,type Layout} from '../../circuit/bench.ts';
+
+type SceneCapture=(key:string,ctx:CanvasRenderingContext2D)=>boolean;
+let sceneCapture:SceneCapture|undefined;
+export function registerSceneCamera(capture:SceneCapture){
+  sceneCapture=capture;
+  return ()=>{if(sceneCapture===capture)sceneCapture=undefined;};
+}
+const previews=new Map<string,string>();
+const events=new EventTarget();
+export function cameraPreview(key:string){return previews.get(key);}
+export function watchCamera(key:string,update:()=>void){
+  events.addEventListener(key,update);
+  return ()=>events.removeEventListener(key,update);
+}
+export function cameraUSB(layout:Layout,key:string){
+  return !!accessory(layout,key,'camMb')&&layout.parts[key]?.usb!==false;
+}
+export function cameraQuery(line:string){
+  if(!line.startsWith('radio 63616d7c'))return;
+  return new TextDecoder().decode(Uint8Array.from(line.slice(14).match(/../g)??[],x=>parseInt(x,16)));
+}
+
+function paint(key:string,ctx:CanvasRenderingContext2D,video?:HTMLVideoElement){
+  if(!video)return !!sceneCapture?.(key,ctx);
+  const track=(video.srcObject as MediaStream|null)?.getVideoTracks()[0];
+  if(!track||track.readyState!=='live'||track.muted||!track.enabled||video.readyState<2||!video.videoWidth||!video.videoHeight)return false;
+  const {width,height}=ctx.canvas;
+  const scale=Math.max(width/video.videoWidth,height/video.videoHeight);
+  const w=video.videoWidth*scale,h=video.videoHeight*scale;
+  ctx.drawImage(video,(width-w)/2,(height-h)/2,w,h);
+  return true;
+}
+
+function jpeg(canvas:HTMLCanvasElement,quality:number){
+  const url=canvas.toDataURL('image/jpeg',.95-quality*.012);
+  const raw=atob(url.slice(url.indexOf(',')+1));
+  if(!raw.length||raw.length>65536)return;
+  return {url,bytes:Uint8Array.from(raw,c=>c.charCodeAt(0))};
+}
+
+export class CameraBridge{
+  private key:string;
+  private sensor?:string;
+  private frame?:ReturnType<typeof jpeg>;
+  private video?:HTMLVideoElement;
+  private virtual=false;
+  private preview?:CanvasRenderingContext2D;
+  private scaled?:CanvasRenderingContext2D;
+  private largeUntil=-Infinity;
+  private nextPaint=-Infinity;
+  private paintedFrame=-1;
+  private sentFrame=-1;
+  private encoded?:string;
+  private previewFrame(width:number){
+    if(!this.sensor||!this.source||(this.virtual&&!sceneCapture))return;
+    const now=performance.now();
+    // One render/readback per frame, shared by the circuit and Wi-Fi viewers.
+    if(width>320)this.largeUntil=now+150;
+    else if(width===320&&now<this.largeUntil)width=640;
+    if(!this.preview||this.preview.canvas.width!==width){
+      const canvas=document.createElement('canvas');
+      canvas.width=width; canvas.height=width*3/4;
+      this.paintedFrame=-1;
+      this.preview=canvas.getContext('2d')??undefined;
+      this.nextPaint=-Infinity;
+    }
+    if(!this.preview)return;
+    // Share one frame across viewers without skipping the next one when
+    // the previous paint ran a few milliseconds late.
+    const frame=this.video?.getVideoPlaybackQuality?.().totalVideoFrames??0;
+    if(frame?frame!==this.paintedFrame:now>=this.nextPaint){
+      if(!paint(this.key,this.preview,this.video))return;
+      this.paintedFrame=frame;
+      this.nextPaint=Math.max(now+1000/30-8,this.nextPaint+1000/30);
+      this.encoded=undefined;
+    }
+    return this.preview;
+  }
+  private qvga(){
+    const ctx=this.previewFrame(320);
+    if(!ctx)return;
+    // The preview already needs base64. Avoid decoding and sending JPEG bytes
+    // back through the SD mailbox, then re-encoding them for WebView2.
+    if(this.encoded&&this.scaled&&ctx.canvas.width!==320)return this.scaled.canvas;
+    let output=ctx;
+    if(ctx.canvas.width!==320){
+      // Keep the controller at QVGA even when the local monitor is expanded.
+      if(!this.scaled){
+        const canvas=document.createElement('canvas');
+        canvas.width=320;canvas.height=240;
+        this.scaled=canvas.getContext('2d')??undefined;
+      }
+      if(!this.scaled)return;
+      output=this.scaled;
+      output.drawImage(ctx.canvas,0,0,320,240);
+    }
+    return output.canvas;
+  }
+  async nextJpeg(){
+    const video=this.video;
+    // A camera and an HTTP timer can run at 30 Hz with different phases.
+    // Wait briefly for a new video frame instead of sending a duplicate.
+    // This never blocks the rover's independent drive requests.
+    if(video&&this.sentFrame>0&&video.getVideoPlaybackQuality?.().totalVideoFrames===this.sentFrame
+       &&typeof video.requestVideoFrameCallback==='function'){
+      await new Promise<void>(resolve=>{
+        const id=video.requestVideoFrameCallback(()=>{clearTimeout(timer);resolve();});
+        const timer=setTimeout(()=>{video.cancelVideoFrameCallback(id);resolve();},22);
+      });
+      if(this.video!==video)return;
+    }
+    const data=this.liveJpeg();
+    if(data)this.sentFrame=this.paintedFrame;
+    return data;
+  }
+  liveJpeg(){
+    const canvas=this.qvga();
+    if(!canvas)return;
+    return this.encoded??=canvas.toDataURL('image/jpeg',.78).split(',')[1];
+  }
+  useScene(){
+    this.disconnect();
+    this.virtual=true;
+    events.dispatchEvent(new Event(this.key));
+  }
+  get source(){return this.virtual?'Virtual camera':this.video?'Webcam':'';}
+  live(ctx:CanvasRenderingContext2D){
+    if(!this.sensor||!this.source)return false;
+    const frame=this.previewFrame(ctx.canvas.width);
+    if(!frame)return false;
+    ctx.drawImage(frame.canvas,0,0,ctx.canvas.width,ctx.canvas.height);
+    return true;
+  }
+  get active(){return !!this.sensor;}
+  attach(video:HTMLVideoElement){
+    this.disconnect();
+    this.video=video;
+    events.dispatchEvent(new Event(this.key));
+  }
+  disconnect(){
+    this.virtual=false;
+    this.paintedFrame=this.sentFrame=-1;
+    this.preview=this.scaled=undefined;
+    this.largeUntil=-Infinity;
+    this.encoded=undefined;
+    this.nextPaint=-Infinity;
+    const stream=this.video?.srcObject as MediaStream|null;
+    if(this.video)this.video.srcObject=null;
+    this.video=undefined;
+    stream?.getTracks().forEach(track=>track.stop());
+    this.frame=undefined;
+    previews.delete(this.key);
+    events.dispatchEvent(new Event(this.key));
+  }
+  private offset=0;
+  constructor(key:string){this.key=key;}
+  reset(){
+    this.sensor=undefined;
+    this.disconnect();
+  }
+  request(command:string,layout:Layout,enabled:boolean){
+    const [op,arg,q]=command.split('|');
+    const sensor=accessory(layout,this.key,'ovLens');
+    if(!enabled||!sensor){this.reset();return null;}
+    if(op==='open'){
+      this.reset();this.sensor=sensor;
+      return new Uint8Array();
+    }
+    if(this.sensor!==sensor)return null;
+    const n=Number(arg);
+    if(op==='frame'){
+      if(![160,320,640].includes(n)||!Number.isInteger(Number(q))||Number(q)<0||Number(q)>63)return null;
+      if(!this.video&&!this.virtual)return null;
+      const canvas=n===320?this.qvga():this.previewFrame(n)?.canvas;
+      this.frame=canvas&&jpeg(canvas,Number(q));
+      this.offset=0;
+      if(!this.frame)return null;
+      const length=new Uint8Array(4);
+      new DataView(length.buffer).setUint32(0,this.frame.bytes.length,true);
+      return length;
+    }
+    if(op!=='read'||!this.frame||this.offset!==n)return null;
+    const data=this.frame.bytes.subarray(n,n+3000);
+    this.offset+=data.length;
+    if(this.offset===this.frame.bytes.length){
+      previews.set(this.key,this.frame.url);
+      events.dispatchEvent(new Event(this.key));
+      this.frame=undefined;
+    }
+    return data;
+  }
+}

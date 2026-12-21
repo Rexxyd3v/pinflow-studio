@@ -12,11 +12,13 @@ import { echoDuration, emptyDigitalWiring, type DigitalWiring } from '../../elec
 import { ServoPulses } from '../../electronics/servo.ts';
 import type { LcdNetwork } from '../../electronics/lcd.ts';
 
+import {megaPorts,megaAdc,megaTimers,megaSerial} from './mega.ts';
 export const cyclesPerMs = 16000;
 
 // Arduino CLI emits Intel HEX with byte addresses. The AVR CPU addresses 16-bit words.
-export function decodeUno(hex: string) {
-  const program = new Uint16Array(16384);
+export function decodeUno(hex: string,mega=false) {
+  let base=0;
+  const program = new Uint16Array(mega?131072:16384);
   const bytes = new Uint8Array(program.buffer);
   let ended = false;
   let hasCode = false;
@@ -27,14 +29,19 @@ export function decodeUno(hex: string) {
     if (record.length !== length + 5 || record.reduce((sum, b) => sum + b, 0) % 256) {
       throw new Error('Corrupt firmware record.');
     }
-    const address = high * 256 + low;
+    const address = base+high * 256 + low;
+    if((type===2||type===4)&&length===2&&!high&&!low){
+      base=(record[4]*256+record[5])*(type===2?16:65536);
+      if(base>=bytes.length)throw new Error('Firmware is outside '+(mega?'Mega':'Uno')+' flash memory.');
+      continue;
+    }
     if (type === 0 && address + length <= bytes.length) {
       bytes.set(record.slice(4, -1), address);
       hasCode ||= length > 0;
-    } else if (type === 1 && length === 0 && address === 0) {
+    } else if (type === 1 && length === 0 && !high && !low) {
       ended = true;
-    } else if (!([2, 4].includes(type) && length === 2 && !record[4] && !record[5])) {
-      throw new Error('Firmware is outside Uno flash memory.');
+    } else {
+      throw new Error('Firmware is outside '+(mega?'Mega':'Uno')+' flash memory.');
     }
   }
   if (!ended || !hasCode) throw new Error('Incomplete Uno firmware.');
@@ -46,9 +53,9 @@ export type UnoSerial = { incoming:number[]; outgoing:number[]; listening:boolea
 // AVR8js 0.21 clears RXC on writes to UCSR0A/B, including the Arduino core's
 // transmit interrupt toggles. A byte received during Serial.print must remain
 // pending until UDR is read or the receiver is disabled.
-export function createUnoUart(cpu:CPU) {
-  const uart=new AVRUSART(cpu,usart0Config,cyclesPerMs*1000);
-  const {UCSRA,UCSRB,rxCompleteInterrupt}=usart0Config;
+export function createUnoUart(cpu:CPU,config=usart0Config) {
+  const uart=new AVRUSART(cpu,config,cyclesPerMs*1000);
+  const {UCSRA,UCSRB,rxCompleteInterrupt}=config;
   const rx={address:rxCompleteInterrupt,flagRegister:UCSRA,flagMask:0x80,
     enableRegister:UCSRB,enableMask:0x80,constant:true};
   for(const address of [UCSRA,UCSRB]){
@@ -84,23 +91,25 @@ export function runUsbSlice(runFor:(ms:number)=>number,ms:number,serial:UnoSeria
   return outputs;
 }
 
-export function createUno(hex: string, pins?:{driven:number;pullups?:number;servoPulseUs?:Record<number,number>;pwm?:Record<number,number>;tones?:Record<number,{hz:number;duty:number}>}, bus?:LcdNetwork, inputs?:{wiring:DigitalWiring;serial?:UnoSerial;wire?:AvrWire;spi?:SpiPort;players?:PlayerLink[];player?:(event:PlayerEvent)=>void;finish?:(key:string,index:number,cmd?:number)=>void}) {
-  const cpu = new CPU(decodeUno(hex));
-  const b = new AVRIOPort(cpu, portBConfig);
-  const c = new AVRIOPort(cpu, portCConfig);
-  const d = new AVRIOPort(cpu, portDConfig);
+export function createUno(hex: string, pins?:{extended?:number[];levels?:number[];driven:number;pullups?:number;servoPulseUs?:Record<number,number>;pwm?:Record<number,number>;tones?:Record<number,{hz:number;duty:number}>}, bus?:LcdNetwork, inputs?:{mega?:boolean;aux?:UnoSerial[];wiring:DigitalWiring;serial?:UnoSerial;wire?:AvrWire;spi?:SpiPort;players?:PlayerLink[];player?:(event:PlayerEvent)=>void;finish?:(key:string,index:number,cmd?:number)=>void}) {
+  const mega=!!inputs?.mega;
+  // Extended I/O occupies 0x100..0x1ff before the Mega's 8 KiB SRAM.
+  const cpu=new CPU(decodeUno(hex,mega),mega?8192+256:2048);
   const pulses=new ServoPulses();
-  const gpio=Array.from({length:20},(_,pin)=>({port:pin<8?d:pin<14?b:c,bit:pin<8?pin:pin<14?pin-8:pin-14}));
+  const gpio=mega?megaPorts(cpu):(()=>{
+    const b=new AVRIOPort(cpu,portBConfig),c=new AVRIOPort(cpu,portCConfig),d=new AVRIOPort(cpu,portDConfig);
+    return Array.from({length:20},(_,pin)=>({port:pin<8?d:pin<14?b:c,bit:pin<8?pin:pin<14?pin-8:pin-14}));
+  })();
   const state=(pin:number)=>gpio[pin].port.pinState(gpio[pin].bit);
   const players=inputs?.player&&dfSerial(cpu,n=>state(n)===PinState.High,updateInputs,inputs.player);
   if(inputs&&players)inputs.finish=players.ended;
   let previousLinks:PlayerLink[]|undefined;
   const spiTarget=inputs?.spi&&installSpi(cpu,inputs.spi,()=>
-    gpio.flatMap((_,n)=>state(n)===PinState.Low?[n]:[]));
-  const rising=new Float64Array(20).fill(-Infinity);
-  const falling=new Float64Array(20).fill(-Infinity);
-  const duty=new Float64Array(20);
-  const periods=new Float64Array(20), widths=new Float64Array(20);
+    gpio.flatMap((_,n)=>state(n)===PinState.Low?[n]:[]),mega);
+  const rising=new Float64Array(gpio.length).fill(-Infinity);
+  const falling=new Float64Array(gpio.length).fill(-Infinity);
+  const duty=new Float64Array(gpio.length);
+  const periods=new Float64Array(gpio.length), widths=new Float64Array(gpio.length);
   let wiring=emptyDigitalWiring;
   const echoes=new Map<string,{start:number;busy:boolean;high:boolean}>();
 
@@ -186,11 +195,12 @@ export function createUno(hex: string, pins?:{driven:number;pullups?:number;serv
       },3200);
     }
   }
-  if(pins || inputs) for(const [port,base,count] of [[d,0,8],[b,8,6],[c,14,6]] as const) {
+  if(pins || inputs) for(const port of new Set(gpio.map(s=>s.port))) {
+    const channels=gpio.flatMap((s,pin)=>s.port===port?[{bit:s.bit,pin}]:[]);
     port.addListener((value,old)=>{
       const changed=value^old;
-      for(let bit=0;bit<count;bit++) if(changed&(1<<bit)) {
-        const pin=base+bit, high=!!(value&(1<<bit));
+      for(const {bit,pin} of channels) if(changed&(1<<bit)) {
+        const high=!!(value&(1<<bit));
         if(high)inputs?.spi?.cards?.get(pin)?.deselect?.();
         if(state(pin)!==PinState.High && state(pin)!==PinState.Low) continue;
         const us=cpu.cycles/(cyclesPerMs/1000);
@@ -212,8 +222,21 @@ export function createUno(hex: string, pins?:{driven:number;pullups?:number;serv
       if(inputs) updateInputs();
     });
   }
-  for (const config of [timer0Config, timer1Config, timer2Config]) new AVRTimer(cpu, config);
-  const uart=createUnoUart(cpu);
+  for (const config of mega?megaTimers:[timer0Config, timer1Config, timer2Config]) new AVRTimer(cpu, config);
+  const uart=createUnoUart(cpu,mega?megaSerial[0]:usart0Config);
+  const aux=mega?megaSerial.slice(1).map((cfg,i)=>{
+    const u=createUnoUart(cpu,cfg);
+    const link=inputs?.aux?.[i];
+    if(link)u.onByteTransmit=value=>{if(u.txEnable)link.outgoing.push(value)};
+    const receive=()=>{
+      if(link){
+        link.listening=u.rxEnable;link.baud=u.baudRate;
+        if(u.rxEnable&&!u.rxBusy&&link.incoming.length)u.writeByte(link.incoming.shift()!);
+      }
+    };
+    u.onRxComplete=receive;
+    return receive;
+  }):[];
   const serial=inputs?.serial;
   // Each byte takes one frame at the baud rate set by the sketch. Queue the
   // next frame only after the AVR receives this one, even within a single tick.
@@ -226,7 +249,7 @@ export function createUno(hex: string, pins?:{driven:number;pullups?:number;serv
     uart.onByteTransmit=byte=>{if(uart.txEnable) serial.outgoing.push(byte);};
     uart.onRxComplete=receive;
   }
-  const adc=new AVRADC(cpu, adcConfig);
+  const adc=new AVRADC(cpu,mega?megaAdc:adcConfig);
   // A grounded reference cannot produce a meaningful conversion. Avoid a
   // divide by zero in AVR8js and use zero as an invalid reading.
   const convert=adc.onADCRead.bind(adc);
@@ -234,7 +257,7 @@ export function createUno(hex: string, pins?:{driven:number;pullups?:number;serv
     if(adc.avcc>0&&adc.referenceVoltage>0)convert(input);
     else cpu.addClockEvent(()=>adc.completeADCRead(0),adc.sampleCycles);
   };
-  if(bus)installWire(cpu,bus,inputs?.wire);
+  if(bus)installWire(cpu,bus,inputs?.wire,mega);
   let target = 0;
   return function runFor(ms: number) {
     if(players&&inputs?.players!==previousLinks){
@@ -248,7 +271,7 @@ export function createUno(hex: string, pins?:{driven:number;pullups?:number;serv
       updatePickups();
       adc.avcc=wiring.avcc??5;
       adc.aref=wiring.aref??adc.avcc;
-      for(let i=0;i<8;i++) adc.channelValues[i]=wiring.analog?.[i]??0;
+      for(let i=0;i<(mega?16:8);i++) adc.channelValues[i]=wiring.analog?.[i]??0;
       for(const [key] of echoes) if(!wiring.sonar.some(sensor=>sensor.key===key)) echoes.delete(key);
       for(const sensor of wiring.sonar) {
         const old=previous.sonar.find(previous=>previous.key===sensor.key);
@@ -258,6 +281,7 @@ export function createUno(hex: string, pins?:{driven:number;pullups?:number;serv
       updateInputs();
     }
     receive();
+    for(const read of aux)read();
     target += ms * cyclesPerMs;
     while (cpu.cycles < target) {
       avrInstruction(cpu);
@@ -265,26 +289,36 @@ export function createUno(hex: string, pins?:{driven:number;pullups?:number;serv
     }
     if(serial) {serial.listening=uart.rxEnable;serial.baud=uart.baudRate;}
     let outputs = 0, driven=0,pullups=0;
+    const extended=mega?new Array<number>(gpio.length-32).fill(0):undefined;
     for (const [pin,{port,bit}] of gpio.entries()) {
       // The SPI adapter shifts MISO independently of the PORT latch.
-      if(pin===12&&spiTarget?.())continue;
+      if(pin===(mega?50:12)&&spiTarget?.())continue;
       const state=port.pinState(bit);
+      if(pin>=32&&extended){
+        extended[pin-32]=state===PinState.High?2:state===PinState.Low?1:state===PinState.InputPullUp?3:0;
+        continue;
+      }
       if(state===PinState.InputPullUp) pullups|=1<<pin;
       if(state===PinState.High || state===PinState.Low) driven|=1<<pin;
       if (state === PinState.High) outputs |= 1 << pin;
     }
     if(pins) {
+      if(extended){
+        pins.extended=extended;
+        pins.levels=gpio.flatMap(({port,bit},n)=>port.pinState(bit)===PinState.High?[n]:[]);
+      }
       pins.driven=driven;
       pins.pullups=pullups;
       const us=cpu.cycles/(cyclesPerMs/1000);
-      pins.servoPulseUs=pulses.sample(us,driven);
+      pins.servoPulseUs=pulses.sample(us,driven,extended);
       pins.pwm={};
       pins.tones={};
-      for(let pin=0;pin<20;pin++) {
+      for(let pin=0;pin<gpio.length;pin++) {
+        if(pin>=32?![1,2].includes(extended![pin-32]):!(driven&(1<<pin)))continue;
         const period=periods[pin];
-        if((driven&(1<<pin)) && period && us-rising[pin]<period*1.55)
+        if(period && us-rising[pin]<period*1.55)
           pins.tones[pin]={hz:Math.round(1e6/period),duty:widths[pin]/period};
-        if((driven&(1<<pin)) && duty[pin]>0 && us-rising[pin]<period*1.55) pins.pwm[pin]=duty[pin];
+        if(duty[pin]>0 && us-rising[pin]<period*1.55) pins.pwm[pin]=duty[pin];
       }
     }
     return outputs;

@@ -17,7 +17,7 @@ void setup(){
   lcd.setCursor(0,1); lcd.print(123);
 }
 void loop(){delay(500);lcd.noBacklight();delay(500);lcd.clear();lcd.backlight();}`;
-for(const key of ['espDev','nodeMcu'] as const) {
+for(const key of ['espDev','nodeMcu','wroomU'] as const) {
   test(key+' LCD sketch accepts only powered, addressed and correctly wired screens',()=>{
     const l=parseBench(lcdExample(key));
     const fresh=(source=code)=>espSketch(source,key).tick(0,l,new Set()).lcd.lcd;
@@ -40,7 +40,7 @@ for(const key of ['espDev','nodeMcu'] as const) {
     const workspace=new Blockly.Workspace();
     try {
       restoreProject(workspace,project);
-      const result=generate(workspace,key==='nodeMcu'?'nodemcu':'esp32');
+      const result=generate(workspace,key==='nodeMcu'?'nodemcu':key==='wroomU'?'wroom32u':'esp32');
       assert.ok(result.code,JSON.stringify(result.diagnostics));
       const sketch=espSketch(result.code,key);
       const l=lcdExample(key);

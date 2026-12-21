@@ -94,6 +94,24 @@ test('Classic has one peer per endpoint, disconnect and terminal are isolated',(
   emit('a','data|ok');assert.match(a.terminal,/ok/);
 });
 
+test('100 WiFi and BLE reconnects keep stations and subscriptions isolated',()=>{
+  const {air,a,b,emit,read}=setup();
+  emit('a','ap|Lab|12345678');emit('b','join|Lab|12345678');
+  assert.equal(read('a'),'ap|192.168.4.1');
+  emit('a','ble|Servo');emit('a','char|0|ffe0|ffe1|5|start');
+  for(let cycle=0;cycle<100;cycle++){
+    assert.ok(air.connectWifi('Lab','12345678'));
+    emit('a','advertise');air.bleLink(a);
+    assert.equal(read('a'),'bleLink|1');
+    a.chars.get('0')!.subscribed=true;
+    air.bleLink(a);
+    assert.equal(read('a'),'bleLink|0');
+    assert.equal(a.chars.get('0')!.subscribed,false);
+    air.disconnectWifi();
+    assert.equal(b.ip,'192.168.4.2');
+  }
+});
+
 test('BLE checks connections, properties, subscriptions and fresh sessions',()=>{
   const {air,a,emit,read}=setup();
   emit('a','ble|Servo');emit('a','char|0|ffe0|ffe1|5|start');

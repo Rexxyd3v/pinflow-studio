@@ -180,15 +180,16 @@ function Classic({air,d}:{air:RadioNetwork;d:RadioDevice}){
 }
 
 function Ble({air,d}:{air:RadioNetwork;d:RadioDevice}){
+  const [,refresh]=useState(0);
   return <>
     <div className="radio-row"><b>{d.ble}</b>
-      <button onClick={()=>air.bleLink(d)}>{d.connected?'Disconnect':'Connect'}</button>
+      <button onClick={()=>{air.bleLink(d);refresh(n=>n+1)}}>{d.connected?'Disconnect':'Connect'}</button>
     </div>
     {d.connected&&[...d.chars].map(([id,c])=><section key={id}>
       <p>Service {c.service} · Characteristic {c.uuid}</p>
       <div className="radio-row">
         {!!(c.flags&1)&&<button onClick={()=>air.access(d,id)}>Read</button>}
-        {!!(c.flags&4)&&<button aria-pressed={c.subscribed} onClick={()=>{c.subscribed=!c.subscribed}}>{c.subscribed?'Unsubscribe':'Subscribe'}</button>}
+        {!!(c.flags&4)&&<button aria-pressed={c.subscribed} onClick={()=>{c.subscribed=!c.subscribed;refresh(n=>n+1)}}>{c.subscribed?'Unsubscribe':'Subscribe'}</button>}
         <output>{c.value}</output>
       </div>
       {!!(c.flags&10)&&<form onSubmit={e=>{

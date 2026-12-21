@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-6 -7 82 44">
+<defs><linearGradient id="mask" x2="1" y2="1"><stop stop-color="#bc5818"/><stop offset="1" stop-color="#773713"/></linearGradient></defs>
+<g transform="translate(2.6999999999999997 1) rotate(-9 35 15) skewX(-11) scale(1 .88)">
+<rect y="1.5" width="70" height="30" fill="#773713" rx=".7"/><rect width="70" height="30" fill="url(#mask)" rx=".7"/>
+<g fill="none" stroke-dasharray=".02 2.52" stroke-linecap="round" stroke="#ffca8b" stroke-width="1.9"><path id="dots" d="M5.79 4.84h58.47M5.79 7.38h58.47M5.79 9.92h58.47M5.79 12.46h58.47M5.79 15.00h58.47M5.79 17.54h58.47M5.79 20.08h58.47M5.79 22.62h58.47M5.79 25.16h58.47"/><use href="#dots" stroke="#262628" stroke-width=".82"/></g>
+<circle cx="2" cy="2" r="1.35" fill="#151d20" stroke="#ffcc89" stroke-width=".2"/><circle cx="2" cy="28" r="1.35" fill="#151d20" stroke="#ffcc89" stroke-width=".2"/><path d="M2 5v20" stroke="#ffcc89" stroke-dasharray="1.8 .74" stroke-width="2.6"/><circle cx="68" cy="2" r="1.35" fill="#151d20" stroke="#ffcc89" stroke-width=".2"/><circle cx="68" cy="28" r="1.35" fill="#151d20" stroke="#ffcc89" stroke-width=".2"/><path d="M68 5v20" stroke="#ffcc89" stroke-dasharray="1.8 .74" stroke-width="2.6"/>
+<path d="M4.52 2.5700000000000003h60.96M4.52 27.43h60.96" stroke="#fff" stroke-dasharray=".6 1.94" stroke-width="1"/></g></svg>

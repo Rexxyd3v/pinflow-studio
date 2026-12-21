@@ -10,11 +10,13 @@ test('each sample carton can be picked, carried, dropped and reset',()=>{
     const initial=structuredClone(cargo.boxes);
     assert.equal(move(base,0,0).held,-1);
     assert.equal(move(base,0,90).held,index);
-    assert.equal(move(132,100,90).held,index);
+    // Lift clear of the other cartons before sweeping sideways.
+    assert.equal(move(base,135,90).held,index);
+    assert.equal(move(132,135,90).held,index);
     const box=cargo.boxes[index];
     assert.ok(box.y>30);
     const x=box.x;
-    assert.ok(move(132,100,0).falling);
+    assert.ok(move(132,135,0).falling);
     for(let i=0;i<32;i++)move(90,90,0);
     assert.equal(box.y,0);
     assert.equal(box.x,x);

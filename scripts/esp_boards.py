@@ -128,7 +128,7 @@ def radio(top,node):
     cyl(rubber,-6.18,c-6.74,h,.53,.04,n=24)
     ring(plate,-6.18,c-6.74,h+.03,.65,.5,.05,n=24)
 
-def usb(y):
+def usb(y,contacts=gold):
     # Hollow Micro-B shield with folded bottom edges and inset contact tongue.
     t=z+1.55
     box(steel,0,y,t+1.34,7.5,5.7,.26,.09)
@@ -142,7 +142,7 @@ def usb(y):
     box(absblack,0,y+1.76,t,6.88,1.92,2.4,.15)
     box(rubber,0,y-.65,t+.23,5.67,3.55,.68,.12)
     for i in range(-2,3):
-        box(gold,i*.65,y-.85,t-.12,.28,3.06,.11)
+        box(contacts,i*.65,y-.85,t-.12,.28,3.06,.11)
         box(silver,i*.65,y+3.17,z+.19,.34,.96,.29,.05)
 
 def electronics(node,bottom):

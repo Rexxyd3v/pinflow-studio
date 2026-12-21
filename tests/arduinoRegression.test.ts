@@ -223,7 +223,9 @@ test('all non-ESP parts retain physics and group identity across movement, copy 
 test('caster swivels on pivot turns, reverses and stops at contact',()=>{
   const p={x:0,z:0,angle:0};
   const spin=casterStep(p,{...p,angle:.1},0,.2);
-  assert.ok(spin.swivel>1&&spin.roll>.5);
+  assert.ok(spin.swivel>1);
+  // Project the chord travelled by the 65 mm offset caster onto its rolling axis.
+  assert.ok(Math.abs(spin.roll-2*65*Math.sin(.05)*Math.sin(spin.swivel)/13)<1e-6);
   const reverse=casterStep(p,{...p,x:13},0,.01);
   assert.ok(reverse.roll<0);
   assert.deepEqual(casterStep(p,p,reverse.swivel,.2),{swivel:reverse.swivel,roll:0});
@@ -237,14 +239,14 @@ for(const name of ['carTwo','carFour'] as const)test(name+' mounting holes, enco
     Math.hypot(p.x-x,p.z-z)<.001);
   for(const seat of gearSeats(deck)){
     const axle=seat.x+(seat.turn?22:-22);
-    assert.ok(find('encoderDisc',axle,38.8*seat.side));
-    assert.ok(find('wheel',axle,78.5*seat.side));
+    assert.ok(find('encoderDisc',axle,(name==='carTwo'?20.3:23.3)*seat.side));
+    assert.ok(find('wheel',axle,(name==='carTwo'?60:63)*seat.side));
     for(const side of [-1,1])assert.ok(find('motorBracket',seat.x,seat.z+side*10.55));
   }
-  if(name==='carTwo')assert.ok(find('caster',80,0));
+  if(name==='carTwo')assert.ok(find('caster',65,0));
   else for(const x of [-1,1])for(const z of [-1,1]){
-    assert.ok(find('spacer',101*x,58*z));
-    assert.ok(find('spacer',17*x,84*z));
+    assert.ok(find('spacer',91*x,45*z));
+    assert.ok(find('spacer',16*x,64*z));
   }
 });
 

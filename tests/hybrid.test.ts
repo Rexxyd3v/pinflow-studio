@@ -57,6 +57,7 @@ test('hybrid GPIO follows live voltage on a common ground in both directions',()
 });
 test('UART tolerates clock rounding and actuator channels stay separate',()=>{
   assert.ok(baudMatches(117647,115942));
+  assert.ok(baudMatches(117647,115200)); // Uno double-speed UART and the 2WD USB controller
   assert.ok(!baudMatches(9600,115200));
   assert.ok(!baudMatches(0,0));
   assert.deepEqual(combined({9:1200},{9:1700}),{9:1200,73:1700});

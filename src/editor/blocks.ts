@@ -90,7 +90,7 @@ for(const [type,title] of [['pf_cpp_call','Call'],['pf_cpp_map','Map range'],['p
 
 type Menu = [string, string][];
 const menu = (options: string[]): Menu => options.map((item) => [item, item]);
-const pinValues = [...Array.from({ length: 40 }, (_, i) => String(i)), 'A0', 'A1', 'A2', 'A3', 'A4', 'A5', 'A6', 'A7', ...Array.from({length:9},(_,i)=>'D'+i)];
+const pinValues = [...Array.from({ length: 54 }, (_, i) => String(i)), ...Array.from({length:16},(_,i)=>'A'+i), ...Array.from({length:9},(_,i)=>'D'+i)];
 const pins = (name = 'PIN', initial = '13') => ({
   type: 'field_dropdown', name, options: menu([initial, ...pinValues.filter((pin) => pin !== initial)]),
 });

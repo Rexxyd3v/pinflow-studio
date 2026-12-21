@@ -39,7 +39,7 @@ export const native = {
   upload: (board: BoardId, port: string, buildId: number, onLog: (text: string) => void, oldBootloader=false) => {
     const send=(log:(text:string)=>void)=>invoke<void>('upload_sketch',
       {board,port,buildId,oldBootloader,output:outputChannel(log)});
-    return board==='uno'||board==='nano'?checkAvrUpload(send,onLog):send(onLog);
+    return board==='uno'||board==='mega'||board==='nano'?checkAvrUpload(send,onLog):send(onLog);
   },
   serialConnect: (port: string, baud: number) => invoke<void>('serial_connect', { port, baud }),
   serialDisconnect: () => invoke<void>('serial_disconnect'),

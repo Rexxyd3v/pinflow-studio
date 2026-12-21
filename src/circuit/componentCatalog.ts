@@ -1,8 +1,10 @@
+import {perfKinds,perfKind} from './perfboard.ts';
 import type { Part } from './bench.ts';
 export type Item=Part|'wire';
 export const categories=[
-  {name:'Microcontrollers', icon:'Cpu', items:['uno','nano','espDev','nodeMcu']},
+  {name:'Microcontrollers', icon:'Cpu', items:['uno','nano','mega','espDev','nodeMcu','wroomU','espCam','camMb','ovLens']},
   {name:'Breadboards & wires', icon:'Cable', items:['breadboard','halfboard','fullboard','wire']},
+  {name:'Perfboards',icon:'CircuitBoard',items:perfKinds},
   {name:'Basic components', icon:'Component', items:['resistor','capacitor','diode','led','rgb']},
   {name:'Inputs & sensors', icon:'Radio', items:['button','sonar','ldr','trimmer']},
   {name:'Motors & drivers', icon:'Gauge', items:['servo','ttMotor','driver']},
@@ -10,12 +12,19 @@ export const categories=[
   {name:'Audio & displays', icon:'Volume2', items:['activeBuzzer','passiveBuzzer','lcd','speaker','dfPlayer']},
   {name:'Storage', icon:'HardDrive', items:['microSd','sdModule']},
   {name:'Chassis & wheels', icon:'CarFront', items:['chassisTwo','chassisFour','wheel','caster','encoderDisc','motorBracket','spacer']},
+  {name:'Props',icon:'Box',items:['parcel']},
 ] as const;
 export const names={
+  perfGreenS:'Green · 3 × 7 cm',perfGreenM:'Green · 5 × 7 cm',perfGreenL:'Green · 7 × 9 cm',
+  perfBrownS:'Brown · 3 × 7 cm',perfBrownM:'Brown · 5 × 7 cm',perfBrownL:'Brown · 7 × 9 cm',
+  parcel:'Cargo box',
   nodeWifi:'Legacy ESP8266',
   uno:'Arduino Uno R3',
+  mega:'Arduino Mega 2560 R3',
   nano:'Arduino Nano',
+  espCam:'ESP32-CAM',camMb:'ESP32-CAM-MB',ovLens:'OV2640 camera',
   espDev:'ESP32 DevKit V1',
+  wroomU:'ESP32-WROOM-32U',
   nodeMcu:'NodeMCU ESP-32S',
   breadboard:'Mini · 170',
   halfboard:'Half · 400',
@@ -57,12 +66,25 @@ export const names={
 export const partName=(item:Item)=>names[item];
 export const categoryOf=(item:Item)=>categories.find(c=>(c.items as readonly Item[]).includes(item))!;
 export const allParts=categories.flatMap<Item>(c=>[...c.items]);
-export const thumbnail=(item:Item)=>item==='wire'?new URL('../../PinFlow-3D/jumper-wires.png',import.meta.url).href:'/parts/'+item+'.png';
+export function catalogItems({filter,sort,query,recent,favorites}:{
+  filter:'All'|'Recent'|'Favorites'; sort:'Category'|'Name · A to Z'; query:string;
+  recent:readonly Item[]; favorites:readonly Item[];
+}){
+  const source=filter==='Recent'?recent:filter==='Favorites'?allParts.filter(p=>favorites.includes(p)):allParts;
+  const items=source.filter(item=>!query.trim()||matches(item,query));
+  if(filter!=='Recent'&&sort==='Name · A to Z'){
+    items.sort((a,b)=>partName(a).localeCompare(partName(b),'en',{numeric:true}));
+  }
+  return items;
+}
+export const thumbnail=(item:Item)=>perfKind(item)?'/parts/'+item+'.svg':item==='parcel'?'/parts/parcel.svg':item==='wire'?new URL('../../PinFlow-3D/jumper-wires.png',import.meta.url).href:'/parts/'+item+'.png';
 
-const aliases:Partial<Record<Item,string>>={uno:'atmega328p',sonar:'ultrasonic',ldr:'ldr gl5528',wheel:'65 mm',spacer:'brass standoff',speaker:'mini speaker',lcd:'16x2 i²c',relay:'5v 12v',trimmer:'potentiometer',sdModule:'microsd module'};
+const aliases:Partial<Record<Item,string>>={uno:'atmega328p',mega:'atmega2560 mega2560 rev3',sonar:'ultrasonic',ldr:'ldr gl5528',wheel:'65 mm',spacer:'brass standoff',speaker:'mini speaker',lcd:'16x2 i²c',relay:'5v 12v',trimmer:'potentiometer',sdModule:'microsd module'};
 const keywords:Partial<Record<Item,string>>={
+    parcel:'package parcel cardboard carton robot arm gripper box',
     nano:'arduino nano atmega328p classic mini usb',
-    espDev:'esp-32 doit esp32 devkit v1 30 pin',nodeMcu:'node mcu esp32 wroom esp32s 38 pin',
+    espCam:'camera ai thinker esp32cam',camMb:'usb programmer ch340',ovLens:'camera sensor ribbon flex lens',
+    espDev:'esp-32 doit esp32 devkit v1 30 pin',wroomU:'esp32 wroom 32u devkitc v4 38 pin u.fl external antenna',nodeMcu:'node mcu esp32 wroom esp32s 38 pin',
     diode:'schottky rectifier 1n5820 1n5821 1n5817 1n5818 1n5819 1n4001 1n4004 1n4007 silicon',capacitor:'electrolytic 160v polarized 1uf',ldr:'photoresistor light sensor',
     dfPlayer:'amplifier mp3 decoder sd card audio DFR0299',speaker:'audio sound 8 ohm',microSd:'sd card 4 gb files storage mp3',sdModule:'sd card reader spi adapter',
     chassisTwo:'robot car clear acrylic 2 wheel',chassisFour:'robot car clear acrylic 4 wheel',caster:'ball wheel roller robot car',encoderDisc:'black wheel speed robot car',spacer:'rod hex pillar robot car',motorBracket:'motor mount holder robot car',
@@ -71,6 +93,7 @@ const keywords:Partial<Record<Item,string>>={
 
 export function matches(item:Item,query:string){
   const fields=[partName(item),categoryOf(item).name,item,aliases[item],keywords[item]];
+  if(perfKind(item))fields.push('pcb dot matrix prototype protoboard solder perf board through hole 2.54 mm',partName(item).replace(/\s/g,'').replace('×','x'));
   if(item.startsWith('battery'))fields.push('18650 slot battery holder li-ion');
   if(item==='trimmer')fields.push('trimmer 10 kΩ trimpot pot 10k 10 k ohm 103 variable resistor');
   if(item==='servo')fields.push('motor micro 9g 180 deg');

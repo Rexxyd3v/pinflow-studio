@@ -1,18 +1,19 @@
 import {AVRSPI,spiConfig,portBConfig,type CPU} from 'avr8js';
 import type {SpiPort} from '../../simulation/spi.ts';
 
-export function installSpi(cpu:CPU,port:SpiPort,lowPins:()=>number[]){
-  const spi=new AVRSPI(cpu,spiConfig,16_000_000);
+export function installSpi(cpu:CPU,port:SpiPort,lowPins:()=>number[],mega=false){
+  const outputMask=mega?6:0x28,misoMask=mega?8:16;
+  const spi=new AVRSPI(cpu,mega?{...spiConfig,spiInterrupt:48}:spiConfig,16_000_000);
   const {SPCR,SPSR,SPDR}=spiConfig;
   const target=()=>!!(cpu.data[SPCR]&0x40)&&!spi.isMaster;
-  const config=()=>({mode:(cpu.data[SPCR]>>2)&3,lsb:!!(cpu.data[SPCR]&0x20),mosi:11,miso:12,sck:13});
+  const config=()=>({mode:(cpu.data[SPCR]>>2)&3,lsb:!!(cpu.data[SPCR]&0x20),mosi:mega?51:11,miso:mega?50:12,sck:mega?52:13});
   const control=cpu.writeHooks[SPCR]!,write=cpu.writeHooks[SPDR]!;
   let pending=0,next=0,preload=0,readStatus=false;
   cpu.writeHooks[SPCR]=(value,old,addr,mask)=>{
     const wasTarget=target();
     control(value,old,addr,mask);
     cpu.data[SPCR]=value;
-    if(target()||wasTarget)port.send({target:target()?{...config(),cs:10}:null});
+    if(target()||wasTarget)port.send({target:target()?{...config(),cs:mega?53:10}:null});
     if(!(value&0x40)||target()){pending=0;spi.reset();}
     return true;
   };
@@ -39,13 +40,13 @@ export function installSpi(cpu:CPU,port:SpiPort,lowPins:()=>number[]){
     pending=++next;
     const low=lowPins();
     const ddr=cpu.data[portBConfig.DDR];
-    if((ddr&0x28)!==0x28){
+    if((ddr&outputMask)!==outputMask){
       pending=0;cpu.addClockEvent(()=>spi.completeTransfer(255),spi.transferCycles);return;
     }
     if(port.cards?.size){
       const selected=[...port.cards].filter(([cs])=>low.includes(cs));
       if(selected.length||byte===255&&low.length===0){
-        const result=selected.length===1&&!(cpu.data[SPCR]&0x2c)&&!(ddr&16)?selected[0][1](byte):255;
+        const result=selected.length===1&&!(cpu.data[SPCR]&0x2c)&&!(ddr&misoMask)?selected[0][1](byte):255;
         pending=0;
         cpu.addClockEvent(()=>spi.completeTransfer(result),spi.transferCycles);
         return;
@@ -62,7 +63,7 @@ export function installSpi(cpu:CPU,port:SpiPort,lowPins:()=>number[]){
     }
     const {id,byte}=command.shift;
     const enabled=target();
-    const result=enabled&&(cpu.data[portBConfig.DDR]&0x10)?preload:255;
+    const result=enabled&&(cpu.data[portBConfig.DDR]&misoMask)?preload:255;
     if(enabled){
       preload=byte;
       readStatus=false;

@@ -18,7 +18,7 @@ async function boot(native:boolean,standby:boolean){
   const child=spawn(native?runner:python,[...args,runtime,flash,'--private-flash',...standby?['--standby']:[]],
     {stdio:['pipe','pipe','inherit'],env:{...process.env,TEMP:dir,TMP:dir}});
   const timeout=setTimeout(()=>child.kill(),45000);
-  let resumed=0,ready=false;
+  let resumed=0,ready=false,serial='';
   try{
     for await(const line of createInterface({input:child.stdout})){
       if(line==='standby'){
@@ -30,10 +30,18 @@ async function boot(native:boolean,standby:boolean){
         assert.equal(Boolean(resumed),standby);
         console.log(native?'Rust':'Python',standby?'resume':'cold',Math.round(performance.now()-(resumed||begin)),'ms');
         ready=true;
+        if(process.env.PINFLOW_READY_TEXT)continue;
+        break;
+      }
+      if(ready && line.startsWith('serial ') && process.env.PINFLOW_READY_TEXT){
+        serial=(serial+String.fromCharCode(parseInt(line.slice(7),16))).slice(-256);
+        if(!serial.includes(process.env.PINFLOW_READY_TEXT))continue;
+        console.log('Sketch serial',Math.round(performance.now()-(resumed||begin)),'ms');
         break;
       }
     }
     assert.ok(ready,'No firmware readiness signal');
+    if(process.env.PINFLOW_READY_TEXT)assert.ok(serial.includes(process.env.PINFLOW_READY_TEXT),'No sketch output');
   }finally{
     clearTimeout(timeout);
     if(child.exitCode===null&&child.signalCode===null){

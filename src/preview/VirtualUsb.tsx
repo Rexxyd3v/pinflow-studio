@@ -4,14 +4,16 @@ import {listen} from '@tauri-apps/api/event';
 import {tabLabel} from '../editor/sketchTabs.ts';
 import type {Simulation} from '../simulation/useSimulation';
 
-type Props={url:string;sim:Simulation;board:string};
+type Props={url:string;sim:Simulation;board:string;hidden?:boolean};
 type Grant={key:string;rate:number;out:number[];channel:NonNullable<ReturnType<Simulation['claim']>>};
 type Reply={id:string;seq:number;request:boolean;ports:{token:string;open:boolean;baud:number;bytes:number[]}[]};
 let sequence=0;
 
-export function VirtualUsb({url,sim,board}:Props){
+export function VirtualUsb({url,sim,board,hidden=false}:Props){
   const live=useRef(sim);
   live.current=sim;
+  const background=useRef(hidden);
+  background.current=hidden;
   const [asking,ask]=useState(false);
   const [physical,physicalMode]=useState(false);
   const [notice,show]=useState('');
@@ -24,7 +26,7 @@ export function VirtualUsb({url,sim,board}:Props){
     return p.mounted&&p.baud&&!p.owned;
   });
   useEffect(()=>{
-    let id='',disposed=false,busy=0,last=0;
+    let id='',disposed=false,busy=0,deadline=0,backgroundWait=false;
     const grants=new Map<string,Grant>();
     function release(token:string){
       grants.get(token)?.channel.close();
@@ -59,10 +61,17 @@ export function VirtualUsb({url,sim,board}:Props){
     });
     function poll(){
       const now=performance.now();
-      if(busy&&now-last<1500)return;
+      // WebView2 may delay a callback while a child view is hidden. Keep
+      // its sequence number and wait rather than sending a second packet.
+      if(busy&&(background.current||document.hidden)&&!backgroundWait){
+        deadline+=8500;
+        backgroundWait=true;
+      }
+      if(busy&&now<deadline)return;
       if(busy&&grants.size){reset();show('USB connection timed out');}
       const seq=busy=++sequence;
-      last=now;
+      backgroundWait=background.current||document.hidden;
+      deadline=now+(backgroundWait?10000:1500);
       const choice=answer.current;
       answer.current=null;
       let action=choice?'deny':'';
