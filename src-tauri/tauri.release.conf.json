@@ -1,0 +1,16 @@
+{
+  "bundle": {
+    "resources": {
+      "resources/esp-sdk/": "esp-sdk/",
+      "resources/tools/": "tools/",
+      "../releases/picsimlab_win64/": "picsimlab_win64/"
+    },
+    "windows": {
+      "webviewInstallMode": { "type": "downloadBootstrapper", "silent": true },
+      "nsis": {
+        "installMode": "currentUser",
+        "installerHooks": "./installer-hooks.nsh"
+      }
+    }
+  }
+}

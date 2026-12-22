@@ -121,6 +121,14 @@ pub(crate) fn arduino_cli() -> Result<PathBuf, String> {
         return Err("PINFLOW_ARDUINO_CLI must point to an existing, absolute Arduino CLI executable.".into());
     }
     let binary = if cfg!(windows) { "arduino-cli.exe" } else { "arduino-cli" };
+    if cfg!(windows) {
+        if let Some(cli) = env::current_exe().ok()
+            .and_then(|exe| exe.parent().map(|dir| dir.join("tools").join(binary)))
+            .filter(|file| file.is_file())
+        {
+            return Ok(cli);
+        }
+    }
     if let Some(path) = env::var_os("PATH")
         .into_iter()
         .flat_map(|path| env::split_paths(&path).collect::<Vec<_>>())

@@ -1,47 +1,54 @@
 # PinFlow Studio
 
-An interactive 3D electronics workbench for building Arduino circuits, programming with blocks or C++, and working with real hardware.
+PinFlow Studio is a Windows desktop app for building 3D circuits, programming Arduino and ESP32 boards, and testing firmware before uploading it to hardware.
 
-PinFlow Studio brings circuit assembly, visual programming, firmware simulation, library management, and Arduino uploading into one desktop application. It is designed for learning electronics and experimenting with projects before building them on a physical breadboard.
+Wire a pushbutton to an input, write a sketch, then press the button in the simulation and watch the pin change. The circuit, visual blocks, and C++ code stay together in one project.
 
-## Interactive 3D circuits
+![Four-axis robot arm with a separate motor supply and three boxes in the PinFlow Studio workspace](docs/screenshots/circuit-3d-light.png)
 
-Build circuits with detailed component models, connect individual pins, and explore the workspace through top and orbit views. Components can be moved, rotated, and placed on breadboards.
+## Build and inspect a circuit
 
-Jumper wires support adjustable bends, flat and raised routing, 24 preset colors, and custom colors. Selection highlighting and keyboard controls help with precise placement.
+Place parts on a breadboard or solder connections on a perforated PCB. Switch between top and orbit views to trace a wire, check a pin label, or inspect a component from underneath. Wires can lie flat, arch over parts, or follow bends you set by hand.
 
-![Top view of an Arduino and breadboard circuit in dark mode](docs/screenshots/circuit-top-dark.png)
+| Orbit view | Top view |
+| --- | --- |
+| ![Four-wheel robot with two motor drivers on a clear acrylic chassis](docs/screenshots/circuit-3d-dark.png) | ![Overhead view of the same robot showing the battery, regulator, Arduino and motor wiring](docs/screenshots/circuit-top-dark.png) |
 
-![Interactive 3D circuit workspace in dark mode](docs/screenshots/circuit-3d-dark.png)
+The built-in examples range from a blinking LED to a four-axis arm, two- and four-wheel robots, and an ESP32-CAM rover. The **Examples** submenu groups them by topic in the project menu.
 
-## Blocks and Arduino C++
+## Program with blocks or C++
 
-Create programs with visual blocks or type and paste Arduino C++ sketches in the code editor. Supported C++ syntax can be represented as editable blocks, while unsupported syntax remains available in C++ blocks.
+Build a sketch with blocks or paste Arduino C++ into the editor. PinFlow converts supported statements into visual blocks and keeps other syntax in editable C++ blocks.
 
-The editor includes syntax highlighting, a program outline, and access to the libraries used by a sketch.
+| Blocks | Code |
+| --- | --- |
+| ![Visual programming workspace with an LCD sketch and circuit preview](docs/screenshots/blocks.png) | ![Arduino C++ editor with syntax highlighting and a sketch outline](docs/screenshots/code.png) |
 
-![Visual block programming workspace](docs/screenshots/blocks.png)
+## Simulate and debug
 
-![Arduino C++ code editor with syntax highlighting](docs/screenshots/code.png)
+PinFlow runs compiled AVR firmware with AVR8js and ESP32 firmware with QEMU. The circuit simulation models breadboard connections, LED polarity and current, power limits, and motor loads. A serial monitor shows board messages and accepts commands. The pin monitor plots digital signals and estimates frequency and duty cycle.
 
-## Circuit simulation
+![Arduino Uno wired to a 16×2 I²C character display](docs/screenshots/lcd-circuit.png)
 
-Run Arduino Uno firmware and observe supported components respond to the program. The workbench includes LEDs, RGB LEDs, resistors, pushbuttons, an I2C 16×2 LCD, an SG90 servo, and an HC-SR04 ultrasonic sensor.
+**Hybrid projects** give each board its own sketch. Boards can run together, exchange data over UART, I²C, or SPI, and display their serial output in separate panes.
 
-Electrical models account for breadboard connections, resistor values, LED current and polarity, RGB channel mixing, and power and signal requirements for supported components. DC power mode allows basic powered circuits to be explored without a sketch.
+## Control a project from the web
 
-Simulation uses simplified component models and supports a limited set of hardware behaviors.
+Web Preview includes desktop and phone views. A compatible Web Serial page can connect to a simulated board over Virtual USB. ESP32 projects can also serve a controller page over simulated Wi-Fi or exchange messages through the Bluetooth terminal.
 
-![Arduino Uno connected to an I2C 16×2 LCD in the simulation workspace](docs/screenshots/lcd-circuit.png)
+The ESP32-CAM can capture the virtual scene or use a computer webcam with permission. Its virtual microSD card stores images you can inspect in the Files app.
 
-## Real hardware and debugging
+![ESP32-CAM mounted on a two-wheel rover in the 3D workspace](docs/screenshots/rover.png)
 
-Compile sketches and upload them to a connected Arduino from the Windows application. The library manager provides Arduino library search, version selection, and installation.
+## Supported boards and hardware
 
-A serial monitor can receive output and send commands to the simulated Uno or a connected physical board. The pin monitor displays digital pin states, signal traces, and estimated frequency and duty cycle.
+| Family | Boards |
+| --- | --- |
+| Arduino AVR | Uno R3, classic Nano, Mega 2560 |
+| ESP32 | DevKit V1, NodeMCU ESP-32S, ESP32-WROOM-32U, AI Thinker ESP32-CAM |
 
-## Light and dark workspaces
+The desktop app can search for Arduino libraries, install specific versions, compile sketches, and upload them to a connected board. Simulation covers selected peripherals and library behavior. Electrical and mechanical models are approximations, so verify the design on hardware.
 
-PinFlow Studio includes light and dark themes, adjustable panels, project saving, and searchable component and block libraries.
+## Save and share
 
-![Interactive 3D circuit workspace in light mode](docs/screenshots/circuit-3d-light.png)
+PinFlow restores the last workspace from autosave. A `.pinflow` project keeps the circuit layout, wiring, blocks, and sketches together. A portable export can also include the virtual SD card files.
