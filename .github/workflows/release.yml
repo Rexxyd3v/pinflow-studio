@@ -47,7 +47,7 @@ jobs:
           ./scripts/build-windows-release.ps1 -ArduinoCli $env:CLI -GplText .verification/release-inputs/cli/LICENSE.txt
       - name: Verify installer payload
         run: |
-          7z x releases/PinFlow-Studio-Setup.exe -o.verification/unpacked -y
+          7z x releases/PinFlow-Studio-Setup.exe '-o.verification/unpacked' -y
           if ($LASTEXITCODE) { throw 'Installer extraction failed' }
           foreach ($file in @('pinflow-studio-3d.exe','uninstall.exe','esp-sdk/manifest.json','tools/arduino-cli.exe','picsimlab_win64/lib/qemu/libqemu-xtensa.dll')) {
             if (!(Test-Path ".verification/unpacked/$file" -PathType Leaf)) { throw "Missing $file" }
