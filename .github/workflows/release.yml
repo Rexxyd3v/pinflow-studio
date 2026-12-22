@@ -1,0 +1,80 @@
+name: Windows installer
+on:
+  push:
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Validate release version
+        if: github.event_name == 'push'
+        run: |
+          $version = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          if ($env:GITHUB_REF_NAME -cne "v$version") { throw "Expected tag v$version" }
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - run: npm run build
+      - name: Prepare verified runtime and board compiler
+        run: |
+          ./scripts/prepare-release-runtime.ps1
+          $cli = (Resolve-Path .verification/release-inputs/cli/arduino-cli.exe).Path
+          "CLI=$cli" >> $env:GITHUB_ENV
+          $index = 'https://espressif.github.io/arduino-esp32/package_esp32_index.json'
+          & $cli core update-index --additional-urls $index
+          if ($LASTEXITCODE) { throw 'Board index download failed' }
+          & $cli core install esp32:esp32@3.3.12 --additional-urls $index
+          if ($LASTEXITCODE) { throw 'ESP32 installation failed' }
+      - name: Compile SDKs and Windows installer
+        run: |
+          New-Item -ItemType Directory -Force src-tauri/resources/esp-sdk | Out-Null
+          rustup default stable
+          ./scripts/build-qemu-sdk.ps1 -Cli $env:CLI
+          cargo build --release --locked --manifest-path src-tauri/Cargo.toml --bin pinflow-studio-3d
+          if ($LASTEXITCODE) { throw 'SDK exporter compilation failed' }
+          ./scripts/build-esp-sdk.ps1 -Cli $env:CLI
+          ./scripts/build-windows-release.ps1 -ArduinoCli $env:CLI -GplText .verification/release-inputs/cli/LICENSE.txt
+      - name: Verify installer payload
+        run: |
+          7z x releases/PinFlow-Studio-Setup.exe -o.verification/unpacked -y
+          if ($LASTEXITCODE) { throw 'Installer extraction failed' }
+          foreach ($file in @('pinflow-studio-3d.exe','uninstall.exe','esp-sdk/manifest.json','tools/arduino-cli.exe','picsimlab_win64/lib/qemu/libqemu-xtensa.dll')) {
+            if (!(Test-Path ".verification/unpacked/$file" -PathType Leaf)) { throw "Missing $file" }
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-installer
+          path: |
+            releases/PinFlow-Studio-Setup.exe
+            releases/PinFlow-Studio-Setup.exe.sha256
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-installer
+      - name: Publish installer and checksum
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum --check PinFlow-Studio-Setup.exe.sha256
+          gh release create "$GITHUB_REF_NAME" PinFlow-Studio-Setup.exe PinFlow-Studio-Setup.exe.sha256 \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --title "PinFlow Studio $GITHUB_REF_NAME" \
+            --notes "Download and run PinFlow-Studio-Setup.exe on Windows x64. Internet access is required during installation." --generate-notes
