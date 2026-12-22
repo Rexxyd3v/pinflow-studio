@@ -1,4 +1,4 @@
-# PinFlow Studio
+# <img src="public/pinflow.svg" width="36" height="36" align="absmiddle" alt=""> PinFlow Studio
 
 PinFlow Studio is a Windows desktop app for building 3D circuits, programming Arduino and ESP32 boards, and testing firmware before uploading it to hardware.
 
