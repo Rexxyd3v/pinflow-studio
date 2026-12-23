@@ -1,0 +1,155 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PinFlow Studio — 3D circuit simulator for Arduino and ESP32</title>
+  <meta name="description" content="Download PinFlow Studio for Windows. Wire 3D circuits, program Arduino and ESP32 boards with blocks or C++, and test your firmware in simulation.">
+  <meta name="theme-color" content="#ffffff">
+  <link rel="icon" href="../public/pinflow.svg" type="image/svg+xml">
+  <link rel="preload" href="assets/manrope.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="site.css">
+  <script src="site.js" defer></script>
+</head>
+<body>
+  <svg class="symbols" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+    <symbol id="windows" viewBox="0 0 20 20"><path fill="currentColor" stroke="none" d="M1 1h8.3v8.3H1zm9.7 0H19v8.3h-8.3zM1 10.7h8.3V19H1zm9.7 0H19V19h-8.3z"/></symbol>
+    <symbol id="github" viewBox="0 0 24 24"><path stroke="none" fill="currentColor" d="M12 .7a11.6 11.6 0 0 0-3.67 22.6c.58.1.79-.25.79-.56v-2.16c-3.23.7-3.91-1.38-3.91-1.38-.53-1.35-1.29-1.71-1.29-1.71-1.05-.72.08-.71.08-.71 1.17.08 1.79 1.2 1.79 1.2 1.04 1.78 2.72 1.27 3.38.97.1-.75.41-1.27.74-1.56-2.58-.29-5.29-1.29-5.29-5.73 0-1.27.45-2.3 1.2-3.12-.12-.3-.52-1.48.11-3.08 0 0 .98-.31 3.2 1.19a11.07 11.07 0 0 1 5.78 0c2.22-1.5 3.2-1.19 3.2-1.19.63 1.6.23 2.78.11 3.08a4.5 4.5 0 0 1 1.2 3.12c0 4.45-2.72 5.43-5.3 5.72.42.36.79 1.07.79 2.15v3.21c0 .31.21.67.8.56A11.6 11.6 0 0 0 12 .7Z"/></symbol>
+    <symbol id="external" viewBox="0 0 24 24"><path d="M5 19 19 5M6 5h13v13"/></symbol>
+    <symbol id="play" viewBox="0 0 24 24"><path d="M6 4.5a1 1 0 0 1 1.5-.86l13 7.5a1 1 0 0 1 0 1.72l-13 7.5a1 1 0 0 1-1.5-.86z"/></symbol>
+    <symbol id="stop" viewBox="0 0 24 24"><rect x="5" y="5" height="14" width="14" rx="2" fill="currentColor"/></symbol>
+    <symbol id="circuit" viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><circle cx="8" cy="9" r="1.8"/><circle cx="16" cy="15" r="1.8"/><path d="M10 9h4l2-2M14 15H9l-2 2"/></symbol>
+    <symbol id="blocks" viewBox="0 0 24 24"><rect x="3" y="13" width="8" height="8" rx="1.3"/><rect x="3" y="3" width="8" height="7" rx="1.3"/><rect x="14" y="13" width="7" height="8" rx="1.3"/><path d="m17.5 2 4.5 5-4.5 4-4.5-4.5z"/></symbol>
+    <symbol id="code" viewBox="0 0 24 24"><path d="m6 7-5 5 5 5M18 7l5 5-5 5M15 4 9 20"/></symbol>
+    <symbol id="arrow" viewBox="0 0 24 24"><path d="M3 12h18m-7-7 7 7-7 7"/></symbol>
+    <symbol id="expand" viewBox="0 0 24 24"><path d="M4 9V4h5m6 0h5v5m0 6v5h-5M9 20H4v-5"/></symbol>
+    <symbol id="cross" viewBox="0 0 24 24"><path d="M5 5l14 14M19 5 5 19"/></symbol>
+  </svg>
+  <a class="skip" href="#overview">Skip to content</a>
+  <header>
+    <div class="shell bar">
+      <a class="brand" href="#overview"><img src="../public/pinflow.svg" width="38" height="38" alt="">PinFlow Studio</a>
+      <nav id="navigation" aria-label="Main">
+        <a href="#overview" aria-current="location">Overview</a>
+        <a href="#studio">Studio</a>
+        <a href="#boards">Boards</a>
+        <a href="#faq">FAQ</a>
+      </nav>
+      <a class="github" href="https://github.com/Rexxyd3v/pinflow-studio" aria-label="PinFlow Studio on GitHub">
+        <svg aria-hidden="true"><use href="#github"/></svg>GitHub<svg class="external" aria-hidden="true"><use href="#external"/></svg>
+      </a>
+      <button id="menu" aria-controls="navigation" aria-label="Toggle navigation" aria-expanded="false"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7h18M3 12h18M3 17h18"/></svg></button>
+    </div>
+  </header>
+  <main>
+    <section id="overview" class="hero">
+      <div class="shell intro">
+        <div class="pitch">
+          <a class="release" href="https://github.com/Rexxyd3v/pinflow-studio/releases/latest">
+            <span class="dot"></span><span id="release-text">Latest release</span><svg aria-hidden="true"><use href="#arrow"/></svg>
+          </a>
+          <h1>Your virtual<br>electronics lab.</h1>
+          <p>Wire Arduino and ESP32 boards in 3D. Write C++ or snap blocks together, then watch your circuit run in PinFlow Studio.</p>
+          <div class="actions">
+            <a class="button primary" href="https://github.com/Rexxyd3v/pinflow-studio/releases/latest/download/PinFlow-Studio-Setup.exe">
+              <svg aria-hidden="true"><use href="#windows"/></svg>Download for Windows
+            </a>
+            <button class="button demo" id="demo" aria-pressed="false" aria-controls="model">
+              <svg aria-hidden="true"><use href="#play"/></svg><span>Run demo</span>
+            </button>
+          </div>
+          <div class="meta">Windows x64 <span id="size">EXE installer</span><a href="https://github.com/Rexxyd3v/pinflow-studio/releases/latest/download/PinFlow-Studio-Setup.exe.sha256" aria-label="Download installer SHA-256 checksum">SHA-256<svg class="external" aria-hidden="true"><use href="#external"/></svg></a></div>
+        </div>
+        <figure id="model" aria-label="Arduino traffic light demo">
+          <img src="assets/circuit.webp" width="2048" height="1536" alt="Arduino Uno connected to red, yellow and green LEDs on a mini breadboard" fetchpriority="high">
+          <div class="bulb red"></div><div class="bulb amber"></div><div class="bulb green"></div>
+          <svg class="leads" viewBox="0 0 760 570" aria-hidden="true">
+            <path d="M172 335 123 286V201"/>
+            <circle cx="172" cy="335" r="6"/>
+            <path d="M601 228 642 269V332"/>
+            <circle cx="601" cy="228" r="6"/>
+          </svg>
+          <span class="note uno">Arduino Uno R3</span>
+          <span class="note traffic">LED circuit</span>
+        </figure>
+      </div>
+    </section>
+    <section id="studio" class="shell">
+      <div class="section-bar">
+        <h2>Inside PinFlow Studio</h2>
+        <div class="tabs" role="tablist" aria-label="Studio workspace">
+          <button role="tab" id="tab-circuit" aria-selected="true" aria-controls="view"><svg aria-hidden="true"><use href="#circuit"/></svg>Circuit</button>
+          <button role="tab" id="tab-blocks" aria-selected="false" tabindex="-1" aria-controls="view"><svg aria-hidden="true"><use href="#blocks"/></svg>Blocks</button>
+          <button role="tab" id="tab-code" aria-selected="false" tabindex="-1" aria-controls="view"><svg aria-hidden="true"><use href="#code"/></svg>Code</button>
+        </div>
+      </div>
+      <div id="view" role="tabpanel" aria-labelledby="tab-circuit">
+        <button class="preview" id="zoom" aria-label="Enlarge studio screenshot" aria-haspopup="dialog">
+          <img id="shot" src="../docs/screenshots/circuit-3d-dark.png" alt="The four-wheel robot in the 3D circuit workspace" width="1366" height="768">
+          <span><svg aria-hidden="true"><use href="#expand"/></svg></span>
+        </button>
+        <div class="caption">
+          <p id="description" aria-live="polite">Wire a four-wheel robot and trace the connections from its Arduino to the motor drivers.</p>
+          <div id="examples">
+            <button id="previous" class="round" aria-label="Previous circuit"><svg aria-hidden="true"><use href="#arrow"/></svg></button>
+            <span id="counter">1 / 4</span>
+            <button id="next" class="round" aria-label="Next circuit"><svg aria-hidden="true"><use href="#arrow"/></svg></button>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section id="boards">
+      <div class="shell">
+        <h2>Supported boards</h2>
+        <p>Run compiled sketches in the simulator or upload to a connected board.</p>
+        <ul>
+          <li><img loading="lazy" src="../public/parts/uno.png" alt="">Arduino<br>Uno R3</li>
+          <li><img loading="lazy" src="../public/parts/nano.png" alt="">Arduino<br>Nano</li>
+          <li><img loading="lazy" src="../public/parts/mega.png" alt="">Arduino<br>Mega 2560</li>
+          <li><img loading="lazy" src="../public/parts/espDev.png" alt="">ESP32<br>DevKit V1</li>
+          <li><img loading="lazy" src="../public/parts/nodeMcu.png" alt="">NodeMCU<br>ESP-32S</li>
+          <li><img loading="lazy" src="../public/parts/wroomU.png" alt="">ESP32<br>WROOM-32U</li>
+          <li><img loading="lazy" src="../public/parts/espCam.png" alt="">AI Thinker<br>ESP32-CAM</li>
+        </ul>
+      </div>
+    </section>
+    <section id="faq" class="shell">
+      <h2>Common questions</h2>
+      <div>
+        <details>
+          <summary>How do I install PinFlow Studio?</summary>
+          <p>On a 64-bit Windows PC, download and run <strong>PinFlow-Studio-Setup.exe</strong>. Stay online while the installer downloads missing board packages and libraries. This can take several minutes.</p>
+        </details>
+        <details>
+          <summary>Do I need an Arduino or ESP32 to start?</summary>
+          <p>No. Open the project menu, choose Examples, and run a circuit with a simulated board. Connect hardware when you want to upload your sketch or check how it behaves on a real board.</p>
+        </details>
+        <details>
+          <summary>Can I use my own Arduino code?</summary>
+          <p>Yes. Paste your sketch into the Code editor. PinFlow turns supported statements into visual blocks and keeps the rest in editable C++ blocks. You can install libraries from the Libraries panel.</p>
+        </details>
+        <details>
+          <summary>What can I test in simulation?</summary>
+          <p>Check wiring, monitor pin signals, send serial commands, or try an ESP32 controller in Web Preview. Support varies by peripheral and library. Verify power requirements and timing on real hardware.</p>
+        </details>
+        <details>
+          <summary>Where do I get updates?</summary>
+          <p>The download button points to the latest Windows installer. Visit <a href="https://github.com/Rexxyd3v/pinflow-studio/releases">GitHub Releases</a> for the full version history and release notes.</p>
+        </details>
+      </div>
+    </section>
+  </main>
+  <footer>
+    <div class="shell">
+      <a class="brand" href="#overview"><img src="../public/pinflow.svg" width="32" height="32" alt="">PinFlow Studio</a>
+      <a href="https://github.com/Rexxyd3v/pinflow-studio/issues">Report an issue</a>
+      <a href="https://github.com/Rexxyd3v/pinflow-studio/releases">Releases</a>
+      <a class="button primary" href="https://github.com/Rexxyd3v/pinflow-studio/releases/latest/download/PinFlow-Studio-Setup.exe"><svg aria-hidden="true"><use href="#windows"/></svg>Download for Windows</a>
+    </div>
+  </footer>
+  <dialog aria-label="Studio screenshot">
+    <button class="round" id="close" aria-label="Close screenshot"><svg aria-hidden="true"><use href="#cross"/></svg></button>
+    <img alt="">
+  </dialog>
+</body>
+</html>

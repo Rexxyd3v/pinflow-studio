@@ -13,8 +13,9 @@ import usbRoverSketch from '../examples/Uno-2WD-USB/Uno-2WD-USB.ino?raw';
 import roverSketch from '../examples/ESP32-CAM-2WD/ESP32-CAM-2WD.ino?raw';
 import {packProject,unpackProject} from './app/portable.ts';
 import gestureSketch from '../examples/ESP32-CAM-Gestures/ESP32-CAM-Gestures.ino?raw';
+import gestureLcdSketch from '../examples/ESP32-CAM-Gestures-LCD/ESP32-CAM-Gestures-LCD.ino?raw';
 import cameraSketch from '../examples/ESP32-CAM/ESP32-CAM.ino?raw';
-import {cameraKit,place as placePart} from './circuit/bench';
+import {cameraKit,gestureLcdKit,place as placePart} from './circuit/bench';
 import {armCircuit,armSketch,armKeys,jointNames} from './robotics/robotArm';
 import {WebPreview} from './preview/WebPreview';
 
@@ -462,10 +463,12 @@ void loop() {
         setPin('12');setDC(false);setMode('circuit');
         return true;
       }
-      if(example==='gestures'){
-        const circuit=cameraKit();
+      if(example==='gestures'||example==='gestureLcd'){
+        const lcd=example==='gestureLcd';
+        const code=lcd?gestureLcdSketch:gestureSketch;
+        const circuit=lcd?gestureLcdKit():cameraKit();
         circuit.parts.espCam.tilt=90;
-        load({...createProject('ESP32-CAM Gestures','esp32cam',cppWorkspace(gestureSketch)),code:gestureSketch,circuit,view:'circuit'},null,'Choose Use webcam, then enable Gestures and Serial. Thumbs up flashes GPIO4.');
+        load({...createProject(lcd?'ESP32-CAM Gestures + LCD':'ESP32-CAM Gestures','esp32cam',cppWorkspace(code)),code,circuit,view:'circuit'},null,'Choose Use webcam, then enable Gestures and Serial. Thumbs up flashes GPIO4.');
         setPin('4');setDC(false);setMode('circuit');
         return true;
       }
@@ -866,10 +869,7 @@ void loop() {
         <button className="quiet" aria-label="Dismiss" onClick={()=>error?setError(''):sim.clearError()}><X /></button></div>}
 
       <div className="web-layout" hidden={!benchOpen}>{(benchOpen||sim.cameras.length>0) && <Suspense fallback={<div style={{flex:1}}>Loading circuit…</div>}>
-        <Bench saveProject={locked?undefined:save} cameras={sim.cameras.map(cam=>{
-          const port=sim.portFor(cam.key);
-          return {...cam,sendGesture:port.listening&&!port.owned?(text:string)=>sim.sendSerial(text,cam.key):undefined};
-        })} cameraControl={key=>{
+        <Bench saveProject={locked?undefined:save} cameras={sim.cameras} cameraControl={key=>{
           const rover=sources[key]?.trim()===roverSketch.trim();
           if(!rover&&sources[key]?.trim()!==cameraSketch.trim())return;
           const port=sim.portFor(key);

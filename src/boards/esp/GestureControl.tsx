@@ -5,9 +5,20 @@ export function GestureControl({canvas,send}:{canvas:RefObject<HTMLCanvasElement
   const [enabled,enable]=useState(false);
   const [serial,setSerial]=useState(false);
   const [label,setLabel]=useState('');
+  const [gesture,setGesture]=useState('');
   const output=useRef(send);
-  output.current=serial?send:undefined;
+  output.current=send;
+  const connected=enabled&&serial&&!!send;
+  const sent=useRef('');
+  // A hand can already be steady when Serial becomes available.
   useEffect(()=>{
+    if(!connected){sent.current='';return;}
+    if(!gesture||gesture===sent.current||(gesture==='None'&&!sent.current))return;
+    output.current?.('GESTURE:'+gesture+'\n');
+    sent.current=gesture;
+  },[connected,gesture]);
+  useEffect(()=>{
+    setGesture('');
     if(!enabled)return;
     let alive=true,timer=0,previous='',last='',count=0;
     setLabel('Loading…');
@@ -37,7 +48,7 @@ export function GestureControl({canvas,send}:{canvas:RefObject<HTMLCanvasElement
       previous=name;
       if(count>=3&&last!==name){
         setLabel(name==='None'?'No gesture':name.replaceAll('_',' '));
-        if(name!=='None'||last)output.current?.('GESTURE:'+name+'\n');
+        setGesture(name);
         last=name;
       }
       timer=window.setTimeout(next,90);

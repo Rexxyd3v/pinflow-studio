@@ -1,4 +1,4 @@
-import {accessory,type Layout} from '../../circuit/bench.ts';
+import {accessory,pin,type Layout} from '../../circuit/bench.ts';
 
 type SceneCapture=(key:string,ctx:CanvasRenderingContext2D)=>boolean;
 let sceneCapture:SceneCapture|undefined;
@@ -15,6 +15,14 @@ export function watchCamera(key:string,update:()=>void){
 }
 export function cameraUSB(layout:Layout,key:string){
   return !!accessory(layout,key,'camMb')&&layout.parts[key]?.usb!==false;
+}
+// The gesture host can drive an exposed UART0 RX without claiming a USB port.
+export function gestureInputAvailable(layout:Layout,key:string){
+  const part=layout.parts[key];
+  if(!part||part.hidden||part.holes)return false;
+  if(accessory(layout,key,'camMb'))return cameraUSB(layout,key);
+  const rx=pin(key,'CAM RX0');
+  return !layout.wires.some(w=>w.a===rx||w.b===rx);
 }
 export function cameraQuery(line:string){
   if(!line.startsWith('radio 63616d7c'))return;

@@ -9,10 +9,31 @@ import assert from 'node:assert/strict';
 import {cameraKit,emptyBench,place,parseBench,removePart,rotatePart,snapMount,nudgePart,accessory,byId,available} from '../src/circuit/bench.ts';
 import {duplicateSelection} from '../src/circuit/selection.ts';
 import {espPins} from '../src/boards/esp/espPins.ts';
-import {CameraBridge,cameraQuery,cameraUSB} from '../src/boards/esp/cameraBridge.ts';
+import {CameraBridge,cameraQuery,cameraUSB,gestureInputAvailable} from '../src/boards/esp/cameraBridge.ts';
+import {gestureLcdKit} from '../src/circuit/bench.ts';
+import {espFirmware} from '../src/boards/esp/espFirmware.ts';
 import {solveDC} from '../src/electronics/dc.ts';
 import {boardFor} from '../src/editor/sketchTabs.ts';
 import {peripheralHeaders} from '../src/boards/esp/peripheralHeaders.ts';
+
+test('gesture LCD kit powers both devices, exposes UART0 and requires the correct Wire pins',()=>{
+  const kit=parseBench(JSON.parse(JSON.stringify(gestureLcdKit())));
+  assert.equal(cameraUSB(kit,'espCam'),false);
+  assert.ok(gestureInputAvailable(kit,'espCam'));
+  assert.ok(gestureInputAvailable(cameraKit(),'espCam'));
+  const bus=(pins:string)=>{
+    const cpu=espFirmware('espCam');
+    cpu.receive(['bus '+pins]);
+    return cpu.circuit(kit,new Set()).input.split('\n')[0];
+  };
+  assert.equal(bus('13 14'),'bus 3342 1');
+  assert.equal(bus('14 13'),'bus 3597 0');
+  assert.equal(bus('21 22'),'bus 5398 0');
+  kit.wires=kit.wires.filter(w=>w.a!=='LCD VCC');
+  assert.equal(bus('13 14'),'bus 3342 0');
+  kit.wires.push({a:'BB B10',b:'CAM RX0',color:'#777777'});
+  assert.equal(gestureInputAvailable(kit,'espCam'),false);
+});
 
 test('webcam waits for fresh frames and drops pending preview on disconnect',async()=>{
   const l=cameraKit(),camera=new CameraBridge('espCam');

@@ -19,7 +19,8 @@ const exampleGroups = [
     ['uart','Hybrid UART example'], ['i2c','Hybrid I²C example'], ['spi','Hybrid SPI example'], ['wireless','Wireless servo example'],
   ]],
   ['ESP32-CAM', [
-    ['espCam','ESP32-CAM · Capture'], ['gestures','ESP32-CAM · Hand gestures'], ['cameraCar','ESP32-CAM 2WD'],
+    ['espCam','ESP32-CAM · Capture'], ['gestures','ESP32-CAM · Hand gestures'],
+    ['gestureLcd','Hand gestures + I²C LCD'], ['cameraCar','ESP32-CAM 2WD'],
   ]],
 ] as const;
 export type ExampleId = typeof exampleGroups[number][1][number][0];

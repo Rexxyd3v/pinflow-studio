@@ -1005,6 +1005,31 @@ export function cameraKit():Layout {
   return layout;
 }
 
+export function gestureLcdKit():Layout {
+  // The USB programmer occupies both headers. Power the exposed module and
+  // display from the same regulated supply so the jumpers can be connected.
+  const layout=emptyBench();
+  layout.parts.espCam={x:0,z:-24,tilt:90};
+  layout.parts.ovLens={x:0,z:-24,host:'espCam'};
+  layout.parts.batteryPair={x:-102,z:0};
+  layout.parts.buck={x:-58,z:0,turn:2,setpoint:5};
+  layout.parts.breadboard={x:0,z:25};
+  layout.parts.lcd={x:82,z:0};
+  layout.wires=[
+    {a:'PAIR +',b:'BUCK IN+',color:colors.Red},
+    {a:'PAIR −',b:'BUCK IN−',color:colors.Black},
+    {a:'BUCK OUT+',b:'BB D7',color:colors.Red},
+    {a:'BUCK OUT−',b:'BB D4',color:colors.Black},
+    {a:'CAM GND1',b:'BB A4',color:colors.Black},
+    {a:'CAM 5V',b:'BB A7',color:colors.Red},
+    {a:'LCD GND',b:'BB B4',color:colors.Black},
+    {a:'LCD VCC',b:'BB B7',color:colors.Red},
+    {a:'CAM D13',b:'LCD SDA',color:colors.Green},
+    {a:'CAM D14',b:'LCD SCL',color:colors.Yellow},
+  ];
+  return layout;
+}
+
 export function emptyBench():Layout {
   return {parts:Object.fromEntries(parts.map(key=>[key,{x:0,z:0,hidden:true}])),wires:[]};
 }

@@ -10,13 +10,15 @@ import {setTimeout as delay} from 'node:timers/promises';
 import assert from 'node:assert/strict';
 // Add --rover to either command for the 2WD Wi-Fi example.
 const [runner,runtime,firmware]=process.argv.slice(2);
-const gestures=process.argv.includes('--gestures');
+const gestureLcd=process.argv.includes('--gesture-lcd');
+const gestures=gestureLcd||process.argv.includes('--gestures');
 const rover=process.argv.includes('--rover');
 const controller=rover&&process.argv.includes('--controller');
 if(runner==='--prepare'){
  const {readFileSync:read,writeFileSync:write}=await import('node:fs');
  const {peripheralHeaders}=await import('../src/boards/esp/peripheralHeaders.ts');
- const example=read(gestures?'examples/ESP32-CAM-Gestures/ESP32-CAM-Gestures.ino':rover?'examples/ESP32-CAM-2WD/ESP32-CAM-2WD.ino':'examples/ESP32-CAM/ESP32-CAM.ino','utf8');
+ const name=gestureLcd?'ESP32-CAM-Gestures-LCD':gestures?'ESP32-CAM-Gestures':rover?'ESP32-CAM-2WD':'ESP32-CAM';
+ const example=read(`examples/${name}/${name}.ino`,'utf8');
  const source=example.replace('esp_camera_fb_return(frame);',`
     if(frame->len>4 && frame->buf[0]==255 && frame->buf[1]==216 && frame->buf[frame->len-1]==217)
       Serial.println("FRAME PASS");
@@ -39,7 +41,7 @@ try{
  import {wifiPage} from './src/preview/radio/wifiPage.ts';
  import {carExample,driveSpeed} from './src/robotics/car.ts';
  import {RadioNetwork} from './src/preview/radio/radio.ts';
- import {cameraKit,parseBench,place} from './src/circuit/bench.ts';
+ import {cameraKit,gestureLcdKit,parseBench,place} from './src/circuit/bench.ts';
  import {cameraExchange} from './src/boards/esp/cameraExchange.ts';
  import {CameraBridge,cameraQuery,cameraPreview} from './src/boards/esp/cameraBridge.ts';
  import {espFirmware} from './src/boards/esp/espFirmware.ts';
@@ -47,7 +49,8 @@ try{
  import {SdBridge,radioQuery,radioReply} from './src/storage/sdBridge.ts';
  window.init=async key=>{
    const rover=${rover};
-   const l=parseBench(rover?carExample("cameraCar","test").circuit:place(cameraKit(),'microSd',{x:0,z:0}));
+   const l=parseBench(${gestureLcd}?gestureLcdKit():${gestures}?cameraKit():rover?carExample("cameraCar","test").circuit:place(cameraKit(),'microSd',{x:0,z:0}));
+   window.rows=()=>cpu.receive([]).lcd.lcd?.rows;
    const air=new RadioNetwork();
    air.add(key,key);
    let moved=false,reversed=false,yaw=0;
@@ -265,6 +268,11 @@ try{
 
  if(gestures){
    assert.match(text,/Hand: Thumb_Up/);
+   if(gestureLcd){
+     const rows=await page.evaluate(()=>window.rows());
+     console.log('LCD',rows);
+     assert.equal(rows?.[1]?.trim(),'Thumb Up');
+   }
    assert.ok(pulse,'Missing flash pulse on GPIO4');
  }else if(rover)assert.ok(await page.evaluate(()=>window.complete),'Web test timed out');
  else assert.match(text,/Camera ready[\s\S]*JPEG 320x240[\s\S]*Saved \/capture.jpg[\s\S]*FRAME PASS[\s\S]*CARD PASS/);

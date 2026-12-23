@@ -9,7 +9,7 @@ import {SdBridge,radioQuery,radioReply} from '../storage/sdBridge.ts';
 import roverSketch from '../../examples/ESP32-CAM-2WD/ESP32-CAM-2WD.ino?raw';
 import cameraHeader from '../boards/esp/Camera.h?raw';
 import {cameraExchange} from '../boards/esp/cameraExchange.ts';
-import {CameraBridge,cameraUSB,cameraQuery} from '../boards/esp/cameraBridge.ts';
+import {CameraBridge,cameraUSB,cameraQuery,gestureInputAvailable} from '../boards/esp/cameraBridge.ts';
 import {sdInclude,peripheralHeaders} from '../boards/esp/peripheralHeaders.ts';
 function simulationCode(code:string){return peripheralHeaders(code,sdHeader,cameraHeader);}
 import {RadioNetwork} from '../preview/radio/radio.ts';
@@ -549,7 +549,14 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
       };
     },
     selectMonitor:(key:string)=>{if(sessions.has(key))setMonitor(key);},
-    cameras:list.flatMap(s=>s.camera?.active?[{key:s.key,id:s.id,bridge:s.camera}]:[]),
+    cameras:list.flatMap(s=>{
+      if(!s.camera?.active)return [];
+      const canSend=()=>alive(s)&&s.started!==undefined&&s.state.listening&&!s.state.loader&&
+        !sinks.has(s.key)&&gestureInputAvailable(circuit.current,s.key);
+      return [{key:s.key,id:s.id,bridge:s.camera,sendGesture:canSend()?(text:string)=>{
+        if(canSend())deliver(s,new TextEncoder().encode(text));
+      }:undefined}];
+    }),
     keys:list.map(s=>s.key),runningKeys:ready.map(s=>s.key),frame,
     serialOutput:current?.log??'',outputFor:(key:string)=>sessions.get(key)?.log??'',
     samples:current?.history??[],latest:current?.history.at(-1),
