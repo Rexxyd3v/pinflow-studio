@@ -75,6 +75,26 @@ test('WebServer scripts use the first response once, then make real GET and POST
   assert.equal((await post).status,400);
 });
 
+test('only a firmware-confirmed multipart JPEG starts live delivery, scoped to this session',async()=>{
+  const {air,url,read,start}=fixture();
+  const page=wifiPage(air,url);
+  const device=air.devices.get('espDev')!;
+  let frames=0;
+  device.openStream=first=>first==='data:image/jpeg;base64,/9j/2Q=='?()=>String(++frames):undefined;
+  const response=page.request('GET','/custom-feed?camera=2','');
+  assert.equal(read(),'http|80|1|GET|/custom-feed?camera=2|');
+  air.receive('espDev',packet('multipart|1'));
+  air.receive('espDev',packet('binary|1|0|4|200|image/jpeg|ffd8ffd9'));
+  const first=await response;
+  assert.equal(page.openStream({...first,multipart:false}),undefined);
+  assert.equal(page.openStream({...first,body:'modified'}),undefined);
+  const next=page.openStream(first)!;
+  assert.deepEqual([next(),next()],['1','2']);
+  assert.equal(read(),'');
+  start();
+  assert.equal(next(),undefined);
+});
+
 test('Preview documents stay bound to the original board instance and port',async()=>{
   const {air,url,read,start}=fixture();
   const page=wifiPage(air,url,{status:200,type:'text/html',body:'<script></script>'});

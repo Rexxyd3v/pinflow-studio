@@ -121,6 +121,16 @@ test('live feed requires an active sensor, selected source and mounted renderer'
     assert.equal(camera.liveJpeg(),'abcd');
     assert.equal(camera.liveJpeg(),'abcd');
     assert.deepEqual([paints,encodes],[1,1]);
+    camera.request('frame|320|12|1024',l,true);
+    camera.request('read|0',l,true);
+    assert.equal(camera.openStream('different JPEG'),undefined);
+    const live=camera.openStream('data:image/jpeg;base64,abcd')!;
+    assert.equal(live(),'data:image/jpeg;base64,abcd');
+    const before=encodes;
+    assert.equal(live(),'data:image/jpeg;base64,abcd');
+    assert.equal(encodes,before,'avoid encoding the same frame per subscriber');
+    camera.useScene();
+    assert.equal(live(),undefined);
     off();
     assert.equal(camera.live(ctx),false);
     camera.reset();
@@ -129,6 +139,31 @@ test('live feed requires an active sensor, selected source and mounted renderer'
   }finally{
     off();
     if(prev)Object.defineProperty(globalThis,'document',prev);
+    else Reflect.deleteProperty(globalThis,'document');
+  }
+});
+test('JPEG capture respects the firmware heap budget and retries at lower quality',()=>{
+  const camera=new CameraBridge('espCam'),layout=cameraKit();
+  const qualities:number[]=[];
+  const canvas={width:640,height:480,getContext:()=>ctx,toDataURL:(_type:string,q:number)=>{
+    qualities.push(q);
+    return 'data:image/jpeg;base64,'+btoa('x'.repeat(q>.7?90000:70000));
+  }};
+  const ctx={canvas,drawImage(){}} as unknown as CanvasRenderingContext2D;
+  const old=Object.getOwnPropertyDescriptor(globalThis,'document');
+  Object.defineProperty(globalThis,'document',{value:{createElement:()=>canvas},configurable:true});
+  const off=registerSceneCamera(()=>true);
+  try{
+    camera.request('open',layout,true);
+    camera.useScene();
+    const length=camera.request('frame|640|12|80000',layout,true)!;
+    assert.equal(new DataView(length.buffer,length.byteOffset).getUint32(0,true),70000);
+    assert.ok(qualities.length>1);
+    assert.equal(camera.request('frame|640|12|100',layout,true),null);
+    assert.equal(camera.request('frame|640|12|9999999',layout,true),null);
+  }finally{
+    off();camera.reset();
+    if(old)Object.defineProperty(globalThis,'document',old);
     else Reflect.deleteProperty(globalThis,'document');
   }
 });

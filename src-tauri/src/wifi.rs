@@ -15,15 +15,22 @@ static NEXT: AtomicU64 = AtomicU64::new(1);
 pub struct Requests(Mutex<HashMap<u64, (String, UriSchemeResponder)>>);
 
 fn respond(responder: UriSchemeResponder, status: u16, content_type: &str, data: String) {
-    let reply = Response::builder()
+    respond_bytes(responder, status, content_type, data.into_bytes(), None);
+}
+
+fn respond_bytes(responder: UriSchemeResponder, status: u16, content_type: &str, data: Vec<u8>, disposition: Option<String>) {
+    let mut reply = Response::builder()
         .status(status)
         .header("Content-Type", content_type)
         .header("Content-Security-Policy", CSP)
         .header("Referrer-Policy", "no-referrer")
         .header("Permissions-Policy", "camera=(), microphone=(), geolocation=(), usb=(), serial=(), bluetooth=()")
         .header("Cache-Control", "no-store")
-        .header("X-Content-Type-Options", "nosniff")
-        .body(data.into_bytes())
+        .header("X-Content-Type-Options", "nosniff");
+    if let Some(value) = disposition {
+        reply = reply.header("Content-Disposition", value);
+    }
+    let reply = reply.body(data)
         .unwrap_or_else(|_| Response::builder().status(502).body(Vec::new()).unwrap());
     responder.respond(reply);
 }
@@ -57,10 +64,38 @@ pub fn route(ctx: UriSchemeContext<'_, Wry>, req: Request<Vec<u8>>, reply: UriSc
 }
 
 #[tauri::command]
-pub fn wifi_reply(state: tauri::State<Requests>, id: u64, status: u16, mime: String, body: String) {
+pub fn wifi_reply(app: AppHandle, state: tauri::State<Requests>, id: u64, status: u16, mime: String,
+                  body: String, disposition: Option<String>, stream: Option<[String; 2]>) {
     let entry = state.0.lock().unwrap().remove(&id);
-    if let Some((_, reply)) = entry {
-        respond(reply, status, &mime, body);
+    if let Some((label, reply)) = entry {
+        // Binary responses are carried across the editor IPC as data URLs.
+        let binary_prefix = format!("data:{mime};base64,");
+        if let Some(encoded) = body.strip_prefix(binary_prefix.as_str()) {
+            let mut data = Vec::with_capacity(encoded.len() * 3 / 4);
+            let (mut bits, mut count) = (0u32, 0u32);
+            for byte in encoded.bytes() {
+                if byte == b'=' { break; }
+                let value = match byte {
+                    b'A'..=b'Z' => byte-b'A',
+                    b'a'..=b'z' => byte-b'a'+26,
+                    b'0'..=b'9' => byte-b'0'+52,
+                    b'+' => 62, b'/' => 63,
+                    _ => { respond(reply, 502, "text/plain", "Invalid binary response".into()); return; }
+                };
+                bits = (bits << 6) | u32::from(value);
+                count += 6;
+                if count >= 8 { count -= 8; data.push((bits >> count) as u8); }
+            }
+            respond_bytes(reply, status, &mime, data, disposition);
+            if let (Some(paths), true) = (stream, mime == "image/jpeg" && status == 200) {
+                if let Some(view) = app.get_webview(&label) {
+                    let args = serde_json::json!(paths);
+                    let _ = view.eval(format!("({})(...{})", include_str!("wifi_stream.js"), args));
+                }
+            }
+            return;
+        }
+        respond_bytes(reply, status, &mime, body.into_bytes(), disposition);
     }
 }
 

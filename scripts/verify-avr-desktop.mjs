@@ -252,7 +252,49 @@ async function checkScene(page,button,open){
   await page.mouse.up();
   await page.keyboard.press('Escape');
 }
+async function checkInstruments(page,button,open){
+  await open('trimmer-led');
+  page.setDefaultTimeout(8500);
+  if(await button('Show circuit tools').count())await button('Show circuit tools').click();
+  await button('More circuit tools').click();
+  await button('Multimeter').click();
+  const panel=page.getByLabel('Test instruments');
+  const lead=ch=>page.getByLabel('Probe '+ch,{exact:true});
+  const meter=panel.locator('output');
+  await lead('A').selectOption('5V');
+  await lead('COM').selectOption('GND');
+  assert.equal(await meter.innerText(),'5.000 V');
+  await button('Swap probes').click();
+  assert.equal(await meter.innerText(),'-5.000 V');
+  await button('Swap probes').click();
+  await button('Ω').click();
+  assert.equal(await meter.innerText(),'—');
+  await button('mA').click();
+  await page.getByLabel('Current branch').selectOption('resistor');
+  assert.match(await meter.innerText(),/mA$/);
+  await button('Oscilloscope').click();
+  await lead('B').selectOption('3V3');
+  await page.waitForFunction(()=>document.querySelectorAll('.scope-stat')[1]?.innerText.includes('3.300 V'));
+  await page.getByLabel('Time per division').selectOption('1000');
+  await page.getByLabel('Volts per division').selectOption('5');
+  await wait(210);
+  await button('Hold scope').click();
+  const data=()=>page.locator('.scope-screen path').last().getAttribute('d');
+  const snapshot=await data();
+  assert.ok(snapshot.length>20);
+  await wait(160);assert.equal(await data(),snapshot);
+  await button('Resume scope').click();
+  await panel.locator('[data-lead=a]').click();
+  await page.keyboard.press('Escape');
+  assert.equal(await panel.locator('[data-lead=a]').getAttribute('aria-pressed'),'false');
+  assert.ok(await panel.evaluate(el=>el.clientWidth>=el.scrollWidth-1));
+  await button('Close instruments').click();
+  assert.equal(await panel.count(),0);
+  console.log('PASS EXE meter, reverse leads, live resistance guard, current, two channels, timebase, scale, hold, resume, probe cancellation');
+
+}
 const only=process.argv[3];
+if(!only||only==='instruments')await session(checkInstruments);
 if(!only||only==='boards')await session(checkBoards);
 if(!only||only==='sd'){
   await session(checkSD);

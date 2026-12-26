@@ -187,9 +187,9 @@ fn boot(
                 .values().filter(|m| !m.standby).count();
             let jobs = compiler::live_jobs(permit.jobs,running);
             let _ = output.send(format!("ESP32 simulation · {jobs} compiler jobs\n"));
-            let mut args = esp_cache::build_args(&root, &cli, jobs, |line| {
+            let Some(mut args) = esp_cache::build_args(&root, &cli, jobs, |line| {
                 let _ = output.send(line.into());
-            })?;
+            })? else {return Ok(())};
             args.splice(1..1, ["--build-cache-path".into(),root.join("cli-cache").into_os_string()]);
             let status = run(
                 &cli,

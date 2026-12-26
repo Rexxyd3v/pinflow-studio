@@ -1,6 +1,7 @@
 // node scripts/soak-esp.ts runner runtime EspEchoQA.merged.bin EspBlinkQA.merged.bin [seconds]
 import assert from 'node:assert/strict';
 import {spawn} from 'node:child_process';
+import {execFile} from 'node:child_process';
 import {resolve} from 'node:path';
 import {createInterface} from 'node:readline';
 import {setTimeout as delay} from 'node:timers/promises';
@@ -12,7 +13,7 @@ air.add('bt','bt');
 const device=air.devices.get('bt')!;
 let sent=0,echoes=0,edges=0,cycles=0;
 const boards=[bt,blink].map((file,i)=>{
-  const proc=spawn(resolve(runner),['--pinflow-qemu',resolve(runtime),resolve(file)],{stdio:['pipe','pipe','inherit']});
+  const proc=spawn(resolve(runner),['--pinflow-qemu',resolve(runtime),resolve(file)],{windowsHide:true,stdio:['pipe','pipe','inherit']});
   let log='',ready=false;
   createInterface({input:proc.stdout}).on('line',line=>{
     if(i===0 && line.startsWith('radio ')){
@@ -32,6 +33,19 @@ const boards=[bt,blink].map((file,i)=>{
   });
   return proc;
 });
+// Collect private bytes for these two guests only. Keep startup out of the baseline.
+const memory:number[]=[];
+const sample=setInterval(()=>{
+  if(process.platform!=='win32'||!boards.every(p=>p.pid&&p.exitCode===null))return;
+  execFile('powershell.exe',['-NoProfile','-Command',
+    '(Get-Process -Id '+boards.map(p=>p.pid).join(',')+' | Measure-Object PrivateMemorySize64 -Sum).Sum'],
+    {windowsHide:true,timeout:10000},(error,out)=>{
+      if(!error&&Number(out)>0){
+        memory.push(Math.round(Number(out)/1048576));
+        console.log('Guest private MiB',memory.at(-1),'host heap MiB',Math.round(process.memoryUsage().heapUsed/1048576));
+      }
+    });
+},30000);
 try{
   let next=0,previousEdges=0;
   while(Date.now()-start<Number(duration)*1000){
@@ -61,4 +75,5 @@ try{
   console.log({seconds:(Date.now()-start)/1000,edges,echoes,sent,cycles,bluetoothBytes});
   assert.equal(device.terminal,'› qq'.repeat(sent).slice(-8192));
   assert.ok(cycles && edges>0 && echoes===sent);
-}finally{for(const p of boards)p.kill()}
+  if(memory.length>1)console.log('Guest private memory change (MiB)',memory.at(-1)!-memory[0]);
+}finally{clearInterval(sample);for(const p of boards)p.kill()}

@@ -1,5 +1,5 @@
 // AI Thinker ESP32-CAM. PinFlow or another host recognizes the hand.
-// Select Use webcam, then Gestures and Serial. A thumbs-up lights the flash.
+// Select Use webcam, then Gestures. Serial starts automatically.
 // A physical module needs a host sending the same lines via 3.3 V UART.
 // LCD on SDA 13 / SCL 14. Leave the microSD slot unused (shared GPIO).
 // Use 3.3 V compatible I2C levels on physical hardware.

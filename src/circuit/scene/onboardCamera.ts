@@ -46,6 +46,7 @@ export function connectCamera(renderer:T.WebGLRenderer,scene:T.Scene,groups:Reco
   let pixels=new Uint8Array(0);
   let image:ImageData|undefined;
   let lastBoard="",lastRevision=-1;
+  let lastContext:CanvasRenderingContext2D|undefined;
   const unregister=registerSceneCamera((board,ctx)=>{
     const data=layout(),key=accessory(data,board,'ovLens');
     const lens=key&&groups[key];
@@ -59,7 +60,9 @@ export function connectCamera(renderer:T.WebGLRenderer,scene:T.Scene,groups:Reco
       image=ctx.createImageData(width,height);
     }else if(lastBoard===board&&lastRevision===revision()){
       // No new scene render since the last readback (e.g. a parked rover).
+      if(ctx===lastContext)return 'unchanged';
       ctx.putImageData(image,0,0);
+      lastContext=ctx;
       return true;
     }
     lens.updateWorldMatrix(true,false);
@@ -86,6 +89,7 @@ export function connectCamera(renderer:T.WebGLRenderer,scene:T.Scene,groups:Reco
     for(let y=0;y<height;y++)image.data.set(pixels.subarray(y*stride,(y+1)*stride),(height-y-1)*stride);
     lastBoard=board;
     lastRevision=revision();
+    lastContext=ctx;
     ctx.putImageData(image,0,0);
     return true;
   });

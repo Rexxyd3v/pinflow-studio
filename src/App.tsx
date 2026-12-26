@@ -358,8 +358,7 @@ export function App() {
     setLayout(project.circuit ?? emptyBench());
     setProjectEpoch(epoch=>epoch+1);
     const design=project.circuit && partCount(project.circuit)>0?project.circuit:undefined;
-    const editingCode=pendingCode!==undefined && project.view!=='circuit';
-    setMode(editingCode?'code':design?'circuit':project.view??'blocks');
+    setMode(project.view??(pendingCode!==undefined?'code':design?'circuit':'blocks'));
     setPin('13');
     requestAnimationFrame(()=>fitBlocks(workspace));
     setName(project.name);
@@ -468,7 +467,7 @@ void loop() {
         const code=lcd?gestureLcdSketch:gestureSketch;
         const circuit=lcd?gestureLcdKit():cameraKit();
         circuit.parts.espCam.tilt=90;
-        load({...createProject(lcd?'ESP32-CAM Gestures + LCD':'ESP32-CAM Gestures','esp32cam',cppWorkspace(code)),code,circuit,view:'circuit'},null,'Choose Use webcam, then enable Gestures and Serial. Thumbs up flashes GPIO4.');
+        load({...createProject(lcd?'ESP32-CAM Gestures + LCD':'ESP32-CAM Gestures','esp32cam',cppWorkspace(code)),code,circuit,view:'circuit'},null,'Choose Use webcam, then Gestures. Serial starts automatically. Thumbs up flashes GPIO4.');
         setPin('4');setDC(false);setMode('circuit');
         return true;
       }

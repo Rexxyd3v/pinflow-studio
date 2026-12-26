@@ -1,0 +1,27 @@
+.bench .instruments {
+  position:absolute;z-index:4;right:14px;top:72px;width:min(358px,calc(100% - 28px));
+  max-height:calc(100% - 138px);overflow:auto;display:flex;flex-direction:column;gap:10px;
+  padding:12px;background:var(--panel);color:inherit;border:1px solid var(--line);
+  border-radius:10px;box-shadow:0 6px 22px #071b2530;font-size:12px;
+}
+.instruments>*{flex:none}
+.instruments header,.meter-modes,.probe-row,.probe-row>div,.scope-actions,.scope-stat{display:flex;align-items:center;gap:5px}
+.instruments header{padding-bottom:8px;border-bottom:1px solid var(--line)}
+.instruments header button:last-child{margin-left:auto}
+.bench .instruments button{display:flex;align-items:center;justify-content:center;min-width:27px;gap:5px;padding:5px;height:30px;border-radius:5px;font-size:12px}
+.bench .instruments button[aria-pressed=true]{background:#13846224;color:inherit;box-shadow:inset 0 0 0 1px #1598738f}
+.instruments button svg{width:15px;height:15px}
+.meter-modes button,.probe-row>div,.scope-actions select,.probe-row select{min-width:0;flex:1}
+.instruments select{padding:5px 2px;background:var(--panel);color:inherit;border-radius:4px;border:1px solid var(--line);font-size:12px}
+.instruments output{color:#e0ffdd;background:#112d28;border-radius:6px;padding:13px;text-align:right;font:600 26px/1.2 Consolas,monospace;font-variant-numeric:tabular-nums}
+.instruments small{font-size:11px;line-height:1.4;color:var(--muted)}
+.instruments .scope-screen{width:100%;height:auto;background:#0d2229;border-radius:5px}
+.scope-stat{display:grid;grid-template-columns:18px 66px 76px 1fr;gap:3px;font-size:11px;font-variant-numeric:tabular-nums}
+.scope-stat b{color:#182328;text-align:center;background:#ffcf64;border-radius:3px}
+.scope-stat+.scope-stat b{background:#56ddfc}
+.bench [data-lead=a],.bench [data-probe=a]{--lead:#e54c42}
+.bench [data-lead=b],.bench [data-probe=b]{--lead:#0495cd}
+.bench [data-lead=com],.bench [data-probe=com]{--lead:#333e4b}
+.bench .instruments button[data-lead]{border-bottom:3px solid var(--lead)}
+.bench [data-socket][data-probe]{opacity:1;border:2px solid white;box-shadow:0 0 0 2px var(--lead);background:var(--lead);z-index:2}
+@container (max-width:380px){.probe-row,.instruments header{flex-wrap:wrap}.probe-row>div{min-width:100px}.scope-stat{display:flex;flex-wrap:wrap}}

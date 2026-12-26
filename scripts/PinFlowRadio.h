@@ -292,6 +292,8 @@ public:
 
 class WiFiClient : public Client {
   std::shared_ptr<pf::TcpState> state;
+  std::function<size_t(const uint8_t*,size_t)> virtualWrite;
+  std::function<bool()> virtualOpen;
   void credit(unsigned count){
     if(!state||!count)return;state->consumed+=count;
     if(state->consumed>=512||!state->rx.length()){
@@ -304,6 +306,8 @@ protected:
 public:
   WiFiClient()=default;
   explicit WiFiClient(std::shared_ptr<pf::TcpState> s):state(s){}
+  WiFiClient(std::function<size_t(const uint8_t*,size_t)> write,std::function<bool()> open)
+    :virtualWrite(write),virtualOpen(open){}
   ~WiFiClient(){if(state&&state.use_count()==1)stop();}
   int connect(IPAddress address,uint16_t port) override{return connect(address.toString().c_str(),port);}
   int connect(const char *host,uint16_t port) override{return connect(host,port,secure?15000:4000);}
@@ -319,6 +323,7 @@ public:
   using Print::write;
   size_t write(uint8_t c) override{return write(&c,1);}
   size_t write(const uint8_t *data,size_t n) override{
+    if(virtualWrite)return virtualOpen()?virtualWrite(data,n):0;
     if(!data||!state)return 0;size_t done=0;
     while(done<n&&state->open){
       size_t count=std::min(n-done,size_t(1024));state->ack=-1;
@@ -336,8 +341,8 @@ public:
   }
   int read(char *buffer,size_t len){return read((uint8_t*)buffer,len);}
   void flush() override{}
-  void stop() override{if(state){pf::tx("tcpStop|"+String(state->id));state->open=false;state->rx="";}}
-  uint8_t connected() override{pf_air_poll();return state&&(state->open||state->rx.length());}
+  void stop() override{if(virtualWrite){virtualWrite={};virtualOpen={};return;}if(state){pf::tx("tcpStop|"+String(state->id));state->open=false;state->rx="";}}
+  uint8_t connected() override{if(virtualWrite)return virtualOpen();pf_air_poll();return state&&(state->open||state->rx.length());}
   operator bool() override{return connected();}
   IPAddress remoteIP(){return state?pf::ip(state->remote):IPAddress(0,0,0,0);}
   uint16_t remotePort(){return state?state->port:0;}
@@ -402,6 +407,13 @@ class WebServer {
   WiFiServer listener;
   WiFiClient peer;
   String pending;
+  String responseHeaders,virtualBytes;
+  void sendPreviewHeaders(const String &requestId){
+    if(!responseHeaders.length())return;
+    if(responseHeaders.length()<=3800)pf::tx("headers|"+requestId+"|"+responseHeaders);
+    responseHeaders="";
+  }
+  bool virtualActive=false;
   uint32_t receivedAt=0;
   void releasePeer(){
     peer.stop();
@@ -478,6 +490,62 @@ public:
   String arg(int i){return i>=0 && i<args()?params[i].second:String("");}
   bool hasArg(String key){for(auto &p:params)if(p.first==key)return true;return false;}
   String arg(String key){for(auto &p:params)if(p.first==key)return p.second;return "";}
+  void sendHeader(String name,String value,bool first=false){
+    if(name.indexOf('\r')>=0||name.indexOf('\n')>=0||value.indexOf('\r')>=0||value.indexOf('\n')>=0)return;
+    String header=name+": "+value+"\r\n";
+    if(first)responseHeaders=header+responseHeaders;else responseHeaders+=header;
+  }
+  void send_P(int code,const char *type,const char *content,size_t length){
+    if(!id.length()||(!content&&length))return;
+    if(id=="tcp"){
+      id="";
+      peer.print("HTTP/1.1 "+String(code)+" OK\r\nContent-Type: "+String(type?type:"text/plain")+
+        "\r\nContent-Length: "+String(length)+"\r\n"+responseHeaders+"Connection: close\r\n\r\n");
+      responseHeaders="";
+      peer.write((const uint8_t*)content,length);
+      return;
+    }
+    String requestId=id;id="";
+    if(length>512*1024){pf::tx("reply|"+requestId+"|507|text/plain|Image exceeds simulation limit");return;}
+    sendPreviewHeaders(requestId);
+    if(!length){pf::tx("reply|"+requestId+"|"+String(code)+"|"+String(type?type:"text/plain")+"|");return;}
+    for(size_t offset=0;offset<length;){
+      size_t n=std::min(size_t(1500),length-offset);
+      if(!pf::tx("binary|"+requestId+"|"+String(offset)+"|"+String(length)+"|"+String(code)+"|"+
+          String(type?type:"application/octet-stream")+"|"+pf::hex((const uint8_t*)content+offset,n)))return;
+      offset+=n;
+    }
+  }
+  void send_P(int code,PGM_P type,PGM_P content){
+    send_P(code,type,content,content?strlen_P(content):0);
+  }
+  WiFiClient client(){
+    if(id=="tcp")return peer;
+    // The first frame still runs through the sketch, including its route checks.
+    virtualBytes="";virtualActive=id.length()>0;
+    return WiFiClient([this](const uint8_t *bytes,size_t n)->size_t{
+      if(!bytes||virtualBytes.length()+n>512*1024+8192||!virtualBytes.concat((const char*)bytes,n)){
+        virtualActive=false;return 0;
+      }
+      int head=virtualBytes.indexOf("\r\n\r\n");
+      if(head<0)return n;
+      int part=virtualBytes.indexOf("\r\n\r\n",head+4);
+      int len=virtualBytes.indexOf("Content-Length:",head+4);
+      if(part<0||len<0||len>part)return n;
+      long size=virtualBytes.substring(len+15,part).toInt();
+      if(size<=0||size>512*1024){virtualActive=false;return 0;}
+      if(virtualBytes.length()>=size_t(part+4+size)){
+        String headers=virtualBytes.substring(0,head);
+        headers.toLowerCase();
+        if(headers.startsWith("http/1.") && headers.indexOf(" 200 ")>0 &&
+           headers.indexOf("multipart/x-mixed-replace")>=0)
+          pf::tx("multipart|"+id);
+        send_P(200,"image/jpeg",virtualBytes.c_str()+part+4,size);
+        virtualActive=false;
+      }
+      return n;
+    },[this]{return virtualActive;});
+  }
   void send(int code,String type="text/plain",const String &content=""){
     if(!id.length())return;
     if(id=="tcp"){
@@ -486,7 +554,8 @@ public:
       const char *reason=code==200?"OK":code==404?"Not Found":code==400?"Bad Request":"";
       type.replace("\r","");type.replace("\n","");
       peer.print("HTTP/1.1 "+String(code)+" "+reason+"\r\nContent-Type: "+type+
-        "\r\nContent-Length: "+String(content.length())+"\r\nConnection: close\r\n\r\n");
+        "\r\nContent-Length: "+String(content.length())+"\r\n"+responseHeaders+"Connection: close\r\n\r\n");
+      responseHeaders="";
       peer.print(content);
       return;
     }
@@ -499,6 +568,7 @@ public:
       pf::tx(prefix+"507|text/plain|Simulation supports up to 128 KiB per HTTP response");
       return;
     }
+    sendPreviewHeaders(requestId);
     if(prefix.length()+meta.length()+total<=4096){
       pf::tx(prefix+meta+content);
       return;
@@ -532,6 +602,7 @@ public:
   }
 private:
   void dispatch(){
+      responseHeaders="";
       params.clear();
       int q=path.indexOf('?');
       if(q>=0){parse(path.substring(q+1));path.remove(q);}

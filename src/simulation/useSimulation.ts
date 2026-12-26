@@ -29,6 +29,7 @@ export type {Sample} from './simulationFrame.ts';
 export type Simulation=ReturnType<typeof useSimulation>;
 
 type Session={
+  poll?:number;
   camera?:CameraBridge;
   uartPlayer?:EspPlayer;
   key:string;board:BoardId;source:string;id:number;mounted:boolean;
@@ -101,6 +102,7 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
 
   function release(s:Session){
     if(!alive(s))return;
+    clearTimeout(s.poll);
     air.remove(s.key);sessions.delete(s.key);sinks.delete(s.key);
     spiHub.remove(s.key);setSpiStatus('');
     wireHub.remove(s.key);setWireStatus('');
@@ -177,7 +179,7 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
     }
     if(sample.ms<(s.history.at(-1)?.ms??0))s.history=[];
     s.history.push(sample);
-    while(s.history.length>1&&s.history[1].ms<sample.ms-8500)s.history.shift();
+    while(s.history.length>1024||(s.history.length>1&&s.history[1].ms<sample.ms-8500))s.history.shift();
   }
 
   // All engines see the same electrical snapshot on a tick. Serial bytes
@@ -188,8 +190,8 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
     return solveDC(circuit.current,0,0,inputs?.failed,lcd,buttons.current,inputs?.distances,
       inputs?.charge,undefined,undefined,undefined,drives,pwm);
   }
-  const tick=useRef(()=>{});
-  tick.current=()=>{
+  const tick=useRef<(target?:Session)=>void>(()=>{});
+  tick.current=(target)=>{
     const group=[...sessions.values()].filter(s=>s.worker||s.boot!==undefined);
     if(!group.length)return;
     if(group.some(s=>s.mounted&&!circuit.current.parts[s.key]))return;
@@ -248,6 +250,7 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
     }).find(Boolean);
     setLink(group.length<2?'':status?'UART · '+status:result.routes.length?'UART · '+result.routes.length+' active links':'UART · no link');
     for(const s of group){
+      if(target&&s!==target)continue;
       if(s.board==='esp32cam'&&!cameraUSB(circuit.current,s.key))sinks.delete(s.key);
       if(s.camera?.active&&!accessory(circuit.current,s.key,'ovLens'))s.camera.reset();
       s.sd?.check(result);
@@ -277,6 +280,8 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
           s.lastInputs=key;
         }
       }else if(s.cpu&&!s.busy){
+        clearTimeout(s.poll);
+        s.poll=undefined;
         const power=result.esp.find(b=>b.key===s.key);
         if(power&&!power.enabled){
           if(s.brownout===undefined){
@@ -356,6 +361,14 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
             }
             if(!s.started&&now-s.boot!>90000)throw new Error('ESP32 boot timed out.');
             accept(s,{...data,levels,ms:s.started?Math.round(now-s.started):0});
+            // Mailbox replies unblock the next camera/SD chunk. A late HTTP
+            // reply gets one early poll without ticking unrelated boards.
+            if(s.board==='esp32cam'&&(s.wireInput||control&&!lines.some(l=>l.startsWith('radio ')))){
+              s.poll=window.setTimeout(()=>{
+                s.poll=undefined;
+                if(active()&&!s.busy)tick.current(s);
+              },s.wireInput?1:5);
+            }
             if(control||lines.some(line=>line.startsWith('gpio '))&&s.board==='esp32cam')redraw();
           }catch(e){fail(s,e);}
           finally{
@@ -436,10 +449,16 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
         await native.espBoot(s.id,key,board,simulationCode(source),'run',report,!solo);
         if(!alive(s)){await native.espStop(s.id);return;}
         const radio=air.devices.get(key);
-        if(radio&&board==='esp32cam'&&source.trim().replaceAll('\r\n','\n')===roverSketch.trim().replaceAll('\r\n','\n')){
-          radio.previewJpeg=()=>alive(s)&&s.started&&s.brownout===undefined?s.camera?.nextJpeg():undefined;
+        if(radio&&board==='esp32cam'){
+          const available=()=>alive(s)&&s.started&&s.brownout===undefined;
+          radio.openStream=image=>{
+            const read=available()?s.camera?.openStream(image):undefined;
+            if(read)return ()=>available()?read():undefined;
+          };
+          if(source.trim().replaceAll('\r\n','\n')===roverSketch.trim().replaceAll('\r\n','\n'))
+            radio.previewJpeg=()=>available()?s.camera?.nextJpeg():undefined;
           // Submit a new control immediately instead of waiting for the next 32 ms tick.
-          radio.wake=()=>{if(alive(s)&&!s.busy&&radio.queue.length)tick.current()};
+          radio.wake=()=>{if(alive(s)&&!s.busy&&radio.queue.length)tick.current(s)};
         }
         s.boot=performance.now();s.phase='Booting ESP32…';
       }else{

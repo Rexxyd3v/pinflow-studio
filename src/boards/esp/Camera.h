@@ -1,6 +1,7 @@
 // Simulation only. Use the installed SDK's camera types and public signatures.
 #include <Arduino.h>
 #include <esp_camera.h>
+#include <esp_heap_caps.h>
 extern "C" int pf_sd_exchange(const char *, size_t, uint8_t *, size_t, bool);
 
 class PFCamera {
@@ -47,9 +48,15 @@ public:
   }
   camera_fb_t *get() {
     if (!ready || frame.buf) return nullptr;
-    String q="cam|frame|"+String(frame.width)+"|"+String(quality);
+    // The mailbox transfers chunks. Only the contiguous frame needs to fit
+    // in the simulated board's heap. Reserve space for the read commands.
+    size_t available=heap_caps_get_largest_free_block(MALLOC_CAP_8BIT | MALLOC_CAP_INTERNAL);
+    if (available<=4096) return nullptr;
+    size_t budget=available-4096;
+    if (budget>512*1024) budget=512*1024;
+    String q="cam|frame|"+String(frame.width)+"|"+String(quality)+"|"+String(budget);
     uint32_t n=0;
-    if (pf_sd_exchange(q.c_str(),q.length(),(uint8_t*)&n,4,false)!=4 || !n || n>65536)
+    if (pf_sd_exchange(q.c_str(),q.length(),(uint8_t*)&n,4,false)!=4 || !n || n>budget)
       return nullptr;
     frame.buf=(uint8_t*)malloc(n);
     if (!frame.buf) return nullptr;

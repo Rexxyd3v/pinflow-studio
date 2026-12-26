@@ -1,4 +1,4 @@
-import {cardDirectory,readCardFile,persistCard,pendingCardWrites,planUpload} from './cardStorage.ts';
+import {cardDirectory,readCardFile,persistCard,pendingCardWrites,planUpload,checksum,writeChunk,sameRevision,type CardFile} from './cardStorage.ts';
 import type {solveDC} from '../electronics/dc.ts';
 
 type Circuit=Pick<ReturnType<typeof solveDC>,'storageCards'>;
@@ -31,10 +31,17 @@ export class SdBridge{
     this.key=board;this.chunk=esp?1024:64;this.report=report;
   }
   private mount=new AbortController();
-  dispose(){this.disposed=true;this.mount.abort();}
+  private cached?:{file:CardFile;blob:Blob};
+  private async read(file:CardFile,signal:AbortSignal){
+    if(this.cached&&sameRevision(this.cached.file,file))return this.cached.blob;
+    const blob=await readCardFile(file);
+    if(!signal.aborted)this.cached={file,blob};
+    return blob;
+  }
+  dispose(){this.disposed=true;this.cached=undefined;this.mount.abort();}
   check(c:Circuit){
     if(this.mounted&&this.mounted!==c.storageCards.get(this.key+':'+this.cs)){
-      this.mounted=undefined;this.mount.abort();
+      this.mounted=undefined;this.cached=undefined;this.mount.abort();
     }
   }
   async request(q:string,c:Circuit):Promise<Uint8Array|null>{
@@ -43,7 +50,7 @@ export class SdBridge{
     if(this.disposed||!Number.isInteger(cs)||!Number.isInteger(offset)||offset<0)return null;
     const card=c.storageCards.get(this.key+':'+cs);
     if(op==='B'){
-      this.mount.abort();this.mount=new AbortController();
+      this.mount.abort();this.cached=undefined;this.mount=new AbortController();
       this.cs=cs;this.mounted=card;
       if(!card)this.report('SD.begin failed. Check card, 5V, GND, CS and SPI pins.');
       return card?ok:null;
@@ -73,20 +80,22 @@ export class SdBridge{
         const modified=Math.max(Date.now(),(previous??0)+1);
         let blob=new Blob();
         if(file&&op!=='C'){
-          const old=await readCardFile(file);
+          const old=await this.read(file,signal);
           if(signal.aborted)return null;
           if(op==='A')return fileSize(old.size);
           if(!hex||hex.length>2*this.chunk||hex.length%2||!/^[a-f0-9]+$/i.test(hex))return null;
           const start=op==='P'?old.size:offset;
           if(start>old.size)return null;
           const bytes=Uint8Array.from(hex.match(/../g)!,s=>parseInt(s,16));
-          blob=new Blob([old.slice(0,start),bytes,old.slice(start+bytes.length)]);
+          blob=await writeChunk(old,start,bytes);
         }
-        await persistCard({card,name:file?.name??path,blob,previous,modified},signal);
+        const appendFrom=writing&&file&&(op==='P'||offset===file.size)?file.size:undefined;
+        await persistCard({card,name:file?.name??path,blob,previous,modified,appendFrom},signal);
+        if(!signal.aborted)this.cached={file:{card,name:file?.name??path,size:blob.size,modified,crc32:await checksum(blob)},blob};
         return fileSize(blob.size);
       }
       if(!file)return null;
-      const blob=await readCardFile(file);
+      const blob=await this.read(file,signal);
       if(signal.aborted)return null;
       if(op==='R')return new Uint8Array(await blob.slice(offset,offset+this.chunk).arrayBuffer());
       return null;

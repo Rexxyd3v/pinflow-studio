@@ -71,7 +71,7 @@ pub fn main() {
                 let slot = compiler::simulation(false, batch, || {}).unwrap();
                 let running=std::env::var("PINFLOW_BENCH_RUNNING").ok().and_then(|n|n.parse().ok()).unwrap_or(0);
                 let jobs=compiler::live_jobs(slot.jobs,running);
-                let options = esp_cache::build_args(&root, cli, jobs, log)?;
+                let Some(options) = esp_cache::build_args(&root, cli, jobs, log)? else {return Ok(())};
                 println!("{} jobs, setup {:.2?}",jobs,now.elapsed());
                 let status = native_cache::command(cli,&root)
                     .args(options)

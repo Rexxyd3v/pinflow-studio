@@ -130,7 +130,9 @@ export function LiveCamera({boards}:{boards:LiveBoard[]}){
         {size==='large'?<Minimize2/>:<Maximize2/>}
       </button>
     </header>
-    {source==='Webcam'&&size!=='hidden'&&<GestureControl key={board.id} canvas={ref} send={board.sendGesture}/>}
+    {source==='Webcam'&&<div hidden={size==='hidden'}>
+      <GestureControl key={board.id} camera={camera} send={board.sendGesture}/>
+    </div>}
     {source&&size!=='hidden'&&<canvas aria-label="Live camera view" ref={ref} width={size==='large'?640:320} height={size==='large'?480:240}/>}
   </div>;
 }

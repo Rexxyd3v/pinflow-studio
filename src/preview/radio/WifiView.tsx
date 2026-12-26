@@ -2,6 +2,7 @@ import {useLayoutEffect,useRef,useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {listen} from '@tauri-apps/api/event';
 import type {WifiPage} from './wifiPage.ts';
+import type {ResponseData} from './radio.ts';
 
 type RequestEvent=[string,number,string,string,string];
 
@@ -18,6 +19,9 @@ export function WifiView({page,navigation,location}:{
   useLayoutEffect(()=>{
     if(!connected)return;
     const label='wifi-preview-'+crypto.randomUUID();
+    // Keep continuations private to this view. Each entry represents a route
+    // already served by a sketch, never a guess based on a URL like /stream.
+    const streams=new Map<string,()=>Promise<ResponseData>>();
     let alive=true,last='',frame=0,opened=false,visible=false;
     let pending=Promise.resolve();
     function action(action:string,bounds?:number[],path=page.path){
@@ -30,11 +34,31 @@ export function WifiView({page,navigation,location}:{
     });
     const off=listen<RequestEvent>('wifi-request',async({payload:[source,id,method,path,body]})=>{
       if(!alive||source!==label)return;
-      const r=await page.request(method,path,body).catch(()=>({status:502,type:'text/plain',body:'Virtual request failed'}));
+      const token=path.split('?',1)[0];
+      const next=method==='GET'?streams.get(token):undefined;
+      const r:ResponseData=await (next?next():page.request(method,path,body))
+        .catch(()=>({status:502,type:'text/plain',body:'Virtual request failed'}));
+      if(!alive)return;
+      let stream:string[]|undefined;
+      if(!next&&method==='GET'&&r.multipart&&r.status===200){
+        const url='/__pf_live/'+crypto.randomUUID();
+        let read=page.openStream(r);
+        if(streams.size>=8)streams.delete(streams.keys().next().value!);
+        streams.set(url,async()=>{
+          const image=read?.();
+          if(image)return {status:200,type:'image/jpeg',body:image};
+          // Changed camera source or sketch-generated pixels require firmware.
+          const result=await page.request('GET',path,'');
+          read=page.openStream(result);
+          return result;
+        });
+        stream=[path,url];
+      }
       // The bridge writes UTF-8. WebView2 otherwise guesses the encoding of inline HTML.
       const mime=/^text\//i.test(r.type)&&!/(?:^|;)\s*charset\s*=/i.test(r.type)
         ? r.type+'; charset=utf-8' : r.type;
-      if(alive)await invoke('wifi_reply',{id,status:r.status,mime,body:r.body}).catch(e=>report(String(e)));
+      await invoke('wifi_reply',{id,status:r.status,mime,body:r.body,disposition:r.disposition,stream})
+        .catch(e=>report(String(e)));
     });
     function align(){
       if(!alive)return;

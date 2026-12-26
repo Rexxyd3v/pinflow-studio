@@ -209,7 +209,8 @@ export function WebPreview({usbRover,layout,hidden,minimize,close,board,sim}:{us
     </div>
     <VirtualDesktop phone={phone} back={()=>navigate('back')} state={workspace} air={sim.air} theme={theme} close={closeWindow}
       subtitle={local?.page?.title|| (address?new URL(address).host:'New tab')}>
-        {tab==='Files'&&<CardFiles layout={layout}/>}
+        {(['Files','Notepad','Sheets'] as const).map(app=>workspace.running.includes(app)&&
+          <div key={app} style={{display:tab===app?'contents':'none'}}><CardFiles layout={layout} mode={app}/></div>)}
         {tab==='Settings'&&<DesktopSettings air={sim.air} open={openApp} theme={theme} setTheme={setTheme} changed={changed}/>}
         {tab==='Devices'&&<DesktopDevices air={sim.air} open={openApp} changed={changed}/>}
         {desktop&&<div hidden={tab!=='Wi-Fi'} className="radio-view"><WifiPanel air={sim.air} open={openVirtual}/></div>}

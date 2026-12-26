@@ -33,6 +33,11 @@ export function wifiPage(air:RadioNetwork,url:string,page?:ResponseData,file?:st
     if(target==='/favicon.ico')return fail(404,'');
     return air.request(base.origin+target,method,body);
   }
-  return {path,active,request,title:file||base.host,origin:base.origin};
+  function openStream(response:ResponseData){
+    if(!active()||!response.multipart||response.type!=='image/jpeg'||response.status!==200)return;
+    const read=device?.openStream?.(response.body);
+    if(read)return ()=>active()?read():undefined;
+  }
+  return {path,active,request,openStream,title:file||base.host,origin:base.origin};
 }
 export type WifiPage=ReturnType<typeof wifiPage>;

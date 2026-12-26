@@ -1308,7 +1308,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     }
     return id;
   }
-  function snapSocket(e:PointerEvent,layout:Layout,start='',index=-1) {
+  function snapSocket(e:PointerEvent,layout:Layout,start='',index=-1,probe=false) {
     const cursor=pointer(e);
     const radius=T.MathUtils.clamp(camera.zoom*1.85,14,34);
     const used=new Set<string>([start]);
@@ -1322,7 +1322,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       const d=socketDistance(cursor,socket);
       if(d<distance) {distance=d;closest=socket.id;}
     }
-    if(!closest) return '';
+    if(probe||!closest) return closest;
     const free=(s:typeof activeSockets[number])=>!used.has(s.id) && available(layout,s);
     if(free(byId.get(closest)!)) return closest;
     // A nearby hole is interchangeable only within the same connected strip.

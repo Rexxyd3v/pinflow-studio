@@ -229,11 +229,13 @@ impl Mailbox {
         let start = Instant::now();
         let mut ready = false;
         let mut previous_baud = 0;
+        let mut fast_until = start;
         loop {
             // Wake on incoming host data. Do not delay controls by a full poll.
             // Leave the standby start message in the queue until the CPU is ready.
             if ready {
-                match rx.recv_timeout(Duration::from_millis(5)) {
+                let wait=if Instant::now()<fast_until {1}else{5};
+                match rx.recv_timeout(Duration::from_millis(wait)) {
                     Ok(line)=>{self.command(&line,&mut host,&mut radio);},
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout)=>{},
                     Err(std::sync::mpsc::RecvTimeoutError::Disconnected)=>return,
@@ -286,6 +288,9 @@ impl Mailbox {
             }
             if self.read(1469) == 0 {
                 if let Some(data) = radio.pop_front() {
+                    // Poll promptly for replies during a request or image burst,
+                    // then return to idle cadence without a permanent busy loop.
+                    fast_until=Instant::now()+Duration::from_millis(24);
                     self.put(1469, self.copy(2496, &data))
                 }
             }

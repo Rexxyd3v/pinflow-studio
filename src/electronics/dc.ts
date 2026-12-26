@@ -1,4 +1,5 @@
 import {solderLinks} from '../circuit/perfboard.ts';
+import {resistance as equivalentResistance} from './instruments.ts';
 import {boardProtection,routedOhms,pwmRipple,spread,thermalStep} from './physicalEffects.ts';
 import {silence,type AudioLoad} from './speaker.ts';
 import {cellVoltage,initialCapacity,pinLoads,filteredPwm} from './electronics.ts';
@@ -944,7 +945,60 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
   const wireLoss=components.filter(c=>c.key.startsWith('$wire')).map(c=>({
     index:Number(c.key.slice(5)),ohms:c.ohms,drop:Math.abs(drop(c)),ma:Math.abs(milliamps(c))
   }));
-  return {links,protectedBoards,wireLoss,thermal,ports,spi,wireLinks,routes,uart,avrBus,esp,uno,resistors,devices,charges,trimmers,readings,fault,bus,displays,servos,sonars,digital,buzzers,readers,storageCards,players};
+  // Lazy, read-only probes. Never short the two selected nodes to measure current.
+  function instruments(){
+    const graph=new Map<string,Set<string>>();
+    const key=(socket:string)=>root(net(socket)).id;
+    const passive:{a:string;b:string;ohms:number}[]=[];
+    const unsafe=new Set(sources.map(key));
+    const branchCurrents=components.map(c=>{
+      const a=key(c.a),b=key(c.b);
+      if(!graph.has(a))graph.set(a,new Set());
+      if(!graph.has(b))graph.set(b,new Set());
+      if((c.kind!=='led'&&c.kind!=='diode')||active.has(c.key)){
+        graph.get(a)!.add(b);graph.get(b)!.add(a);
+      }
+      if((c.kind==='resistor'||c.key.startsWith('$wire'))&&!c.knee)
+        passive.push({a,b,ohms:c.ohms});
+      else {unsafe.add(a);unsafe.add(b);}
+      return {id:c.key,a:c.a,b:c.b,ma:milliamps(c)};
+    });
+    function island(id:string){
+      const group=new Set([key(id)]);
+      for(const node of group)for(const other of graph.get(node)??[])group.add(other);
+      return group;
+    }
+    function voltage(a:string,b:string){
+      if(!a||!b||fault||!island(a).has(key(b)))return null;
+      const read=(p:string)=>potential(net(p))+(ripple.get(net(p))?.offset??0);
+      return read(a)-read(b);
+    }
+    function ohms(a:string,b:string){
+      if(!a||!b||fault)return null;
+      for(const group of [island(a),island(b)])for(const id of group)if(unsafe.has(id))return null;
+      return equivalentResistance(passive,key(a),key(b));
+    }
+    function pulse(a:string,b:string){
+      if(voltage(a,b)===null)return;
+      const path=trace(net(a),false),common=trace(net(b),false);
+      for(const board of terminals??[]){
+        if(!common.has(board.ground))continue;
+        for(const p of board.contacts){
+          if(!path.has(p.id)||!p.output)continue;
+          const tone=boards?.[p.channel/channelStride|0]?.tones?.[p.n];
+          const duty=tone?.duty??channelDuties.get(p.id);
+          const hz=tone?.hz??frequencies.get(p.id);
+          if(hz&&duty!==undefined&&duty>0&&duty<1)return {hz,duty};
+        }
+      }
+    }
+    return {voltage,ohms,pulse,branchCurrents};
+  }
+  const result={instruments,links,protectedBoards,wireLoss,thermal,ports,spi,wireLinks,routes,uart,avrBus,esp,uno,resistors,devices,charges,trimmers,readings,fault,bus,displays,servos,sonars,digital,buzzers,readers,storageCards,players};
+  // Probe access is local to the live solver. Keep snapshots cloneable and
+  // comparable without transferring a closure to another simulation worker.
+  Object.defineProperty(result,'instruments',{enumerable:false});
+  return result;
 }
 
 // Include closed switches and solder bridges, but stop at loads and sources.

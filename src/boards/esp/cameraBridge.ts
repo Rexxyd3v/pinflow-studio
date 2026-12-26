@@ -1,6 +1,7 @@
-import {accessory,pin,type Layout} from '../../circuit/bench.ts';
+import {accessory,net,pin,type Layout} from '../../circuit/bench.ts';
+import {espPins} from './espPins.ts';
 
-type SceneCapture=(key:string,ctx:CanvasRenderingContext2D)=>boolean;
+type SceneCapture=(key:string,ctx:CanvasRenderingContext2D)=>boolean|'unchanged';
 let sceneCapture:SceneCapture|undefined;
 export function registerSceneCamera(capture:SceneCapture){
   sceneCapture=capture;
@@ -17,12 +18,16 @@ export function cameraUSB(layout:Layout,key:string){
   return !!accessory(layout,key,'camMb')&&layout.parts[key]?.usb!==false;
 }
 // The gesture host can drive an exposed UART0 RX without claiming a USB port.
+const rxIndex=espPins('espCam').findIndex(p=>p.name==='RX0');
 export function gestureInputAvailable(layout:Layout,key:string){
   const part=layout.parts[key];
-  if(!part||part.hidden||part.holes)return false;
+  if(!part||part.hidden)return false;
   if(accessory(layout,key,'camMb'))return cameraUSB(layout,key);
   const rx=pin(key,'CAM RX0');
-  return !layout.wires.some(w=>w.a===rx||w.b===rx);
+  const hole=part.holes?.[rxIndex];
+  const input=net(hole??rx);
+  if(layout.wires.some(w=>net(w.a)===input||net(w.b)===input))return false;
+  return !hole||!Object.values(layout.parts).some(p=>p!==part&&!p.hidden&&p.holes?.some(h=>net(h)===input));
 }
 export function cameraQuery(line:string){
   if(!line.startsWith('radio 63616d7c'))return;
@@ -30,7 +35,7 @@ export function cameraQuery(line:string){
 }
 
 function paint(key:string,ctx:CanvasRenderingContext2D,video?:HTMLVideoElement){
-  if(!video)return !!sceneCapture?.(key,ctx);
+  if(!video)return sceneCapture?.(key,ctx)??false;
   const track=(video.srcObject as MediaStream|null)?.getVideoTracks()[0];
   if(!track||track.readyState!=='live'||track.muted||!track.enabled||video.readyState<2||!video.videoWidth||!video.videoHeight)return false;
   const {width,height}=ctx.canvas;
@@ -40,11 +45,17 @@ function paint(key:string,ctx:CanvasRenderingContext2D,video?:HTMLVideoElement){
   return true;
 }
 
-function jpeg(canvas:HTMLCanvasElement,quality:number){
-  const url=canvas.toDataURL('image/jpeg',.95-quality*.012);
-  const raw=atob(url.slice(url.indexOf(',')+1));
-  if(!raw.length||raw.length>65536)return;
-  return {url,bytes:Uint8Array.from(raw,c=>c.charCodeAt(0))};
+const maxFrameBytes=512*1024;
+function jpeg(canvas:HTMLCanvasElement,quality:number,budget:number){
+  // Preserve the requested resolution. Only reduce quality when the ESP's
+  // largest contiguous allocation cannot hold the original JPEG.
+  for(let q=quality;;q=Math.min(63,q+8)){
+    const url=canvas.toDataURL('image/jpeg',.95-q*.012);
+    const raw=atob(url.slice(url.indexOf(',')+1));
+    if(!raw.length)return;
+    if(raw.length<=budget)return {url,bytes:Uint8Array.from(raw,c=>c.charCodeAt(0))};
+    if(q===63)return;
+  }
 }
 
 export class CameraBridge{
@@ -60,6 +71,24 @@ export class CameraBridge{
   private paintedFrame=-1;
   private sentFrame=-1;
   private encoded?:string;
+  private streamed?:{width:number;quality:number;url:string};
+  private scaledReady=false;
+  private generation=0;
+  private lastCapture?:{width:number;quality:number};
+  openStream(first:string){
+    const capture=this.lastCapture;
+    if(!capture||!this.source||first!==previews.get(this.key))return;
+    const generation=this.generation;
+    const {width,quality}=capture;
+    return ()=>{
+      if(this.generation!==generation||!this.source)return;
+      const canvas=width===320?this.qvga():this.previewFrame(width)?.canvas;
+      if(!canvas)return;
+      if(this.streamed?.width!==width||this.streamed.quality!==quality)
+        this.streamed={width,quality,url:canvas.toDataURL('image/jpeg',.95-quality*.012)};
+      return this.streamed.url;
+    };
+  }
   private previewFrame(width:number){
     if(!this.sensor||!this.source||(this.virtual&&!sceneCapture))return;
     const now=performance.now();
@@ -78,10 +107,14 @@ export class CameraBridge{
     // the previous paint ran a few milliseconds late.
     const frame=this.video?.getVideoPlaybackQuality?.().totalVideoFrames??0;
     if(frame?frame!==this.paintedFrame:now>=this.nextPaint){
-      if(!paint(this.key,this.preview,this.video))return;
+      const painted=paint(this.key,this.preview,this.video);
+      if(!painted)return;
       this.paintedFrame=frame;
       this.nextPaint=Math.max(now+1000/30-8,this.nextPaint+1000/30);
-      this.encoded=undefined;
+      if(painted!=='unchanged'){
+        this.encoded=this.streamed=undefined;
+        this.scaledReady=false;
+      }
     }
     return this.preview;
   }
@@ -90,7 +123,7 @@ export class CameraBridge{
     if(!ctx)return;
     // The preview already needs base64. Avoid decoding and sending JPEG bytes
     // back through the SD mailbox, then re-encoding them for WebView2.
-    if(this.encoded&&this.scaled&&ctx.canvas.width!==320)return this.scaled.canvas;
+    if(this.scaledReady&&this.scaled&&ctx.canvas.width!==320)return this.scaled.canvas;
     let output=ctx;
     if(ctx.canvas.width!==320){
       // Keep the controller at QVGA even when the local monitor is expanded.
@@ -102,6 +135,7 @@ export class CameraBridge{
       if(!this.scaled)return;
       output=this.scaled;
       output.drawImage(ctx.canvas,0,0,320,240);
+      this.scaledReady=true;
     }
     return output.canvas;
   }
@@ -133,6 +167,10 @@ export class CameraBridge{
     events.dispatchEvent(new Event(this.key));
   }
   get source(){return this.virtual?'Virtual camera':this.video?'Webcam':'';}
+  gestureFrame(){
+    // Independent of the visible monitor, including when editing blocks/code.
+    return this.video?this.previewFrame(320)?.canvas:undefined;
+  }
   live(ctx:CanvasRenderingContext2D){
     if(!this.sensor||!this.source)return false;
     const frame=this.previewFrame(ctx.canvas.width);
@@ -147,11 +185,14 @@ export class CameraBridge{
     events.dispatchEvent(new Event(this.key));
   }
   disconnect(){
+    this.generation++;
+    this.lastCapture=undefined;
     this.virtual=false;
     this.paintedFrame=this.sentFrame=-1;
     this.preview=this.scaled=undefined;
     this.largeUntil=-Infinity;
-    this.encoded=undefined;
+    this.encoded=this.streamed=undefined;
+    this.scaledReady=false;
     this.nextPaint=-Infinity;
     const stream=this.video?.srcObject as MediaStream|null;
     if(this.video)this.video.srcObject=null;
@@ -168,7 +209,7 @@ export class CameraBridge{
     this.disconnect();
   }
   request(command:string,layout:Layout,enabled:boolean){
-    const [op,arg,q]=command.split('|');
+    const [op,arg,q,limit]=command.split('|');
     const sensor=accessory(layout,this.key,'ovLens');
     if(!enabled||!sensor){this.reset();return null;}
     if(op==='open'){
@@ -178,12 +219,15 @@ export class CameraBridge{
     if(this.sensor!==sensor)return null;
     const n=Number(arg);
     if(op==='frame'){
+      const budget=limit===undefined?maxFrameBytes:Number(limit);
+      if(!Number.isSafeInteger(budget)||budget<1||budget>maxFrameBytes)return null;
       if(![160,320,640].includes(n)||!Number.isInteger(Number(q))||Number(q)<0||Number(q)>63)return null;
       if(!this.video&&!this.virtual)return null;
       const canvas=n===320?this.qvga():this.previewFrame(n)?.canvas;
-      this.frame=canvas&&jpeg(canvas,Number(q));
+      this.frame=canvas&&jpeg(canvas,Number(q),budget);
       this.offset=0;
       if(!this.frame)return null;
+      this.lastCapture={width:n,quality:Number(q)};
       const length=new Uint8Array(4);
       new DataView(length.buffer).setUint32(0,this.frame.bytes.length,true);
       return length;

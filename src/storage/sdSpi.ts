@@ -1,10 +1,10 @@
-import {cardDirectory,readCardFile,cluster,clusterBytes,dataStart,fat,sectors,formattedCapacity,cardUsed} from './cardStorage.ts';
+import {cardDirectory,readCardFile,cluster,clusterBytes,dataStart,fat,sectors,formattedCapacity,cardUsed,patchCrc} from './cardStorage.ts';
 
 // Sparse SDHC FAT32 volume. Reads come from local blobs until the firmware
 // changes a sector. File.close()/flush() syncs the FAT directory over SPI.
 
-export type CardWrite={card:string;name:string;deleted?:boolean;directory?:boolean;blob:Blob;previous?:number;modified:number};
-type Entry={directory?:boolean;blob?:Blob;modified?:number;name:string;size:number;read:(start:number)=>Uint8Array};
+export type CardWrite={card:string;name:string;deleted?:boolean;directory?:boolean;blob:Blob;previous?:number;modified:number;volumeCrc?:number;appendFrom?:number};
+type Entry={directory?:boolean;blob?:Blob;modified?:number;name:string;size:number;crc32?:number;read:(start:number)=>Uint8Array};
 export function fatVolume(entries:Entry[],commit?:(file:Omit<CardWrite,"card">)=>void){
 
   if(cardUsed(entries)>formattedCapacity)throw Error("Card full after FAT allocation");
@@ -122,7 +122,7 @@ export function fatVolume(entries:Entry[],commit?:(file:Omit<CardWrite,"card">)=
     return undefined;
   }
   const pending=new Set<number>();
-  const synced=new Map<string,{size:number;blob?:Blob}>();
+  const synced=new Map<string,{size:number;blob?:Blob;crc32?:number}>();
   for(const {file} of files)synced.set(file.name,file);
 
   // SD.h can flush an in-place overwrite without updating the directory.
@@ -150,9 +150,10 @@ export function fatVolume(entries:Entry[],commit?:(file:Omit<CardWrite,"card">)=
           const blob=new Blob([original.slice(0,start),bytes.slice(0,length),original.slice(start+length)]);
           const previous=versions.get(name);
           const modified=Math.max(Date.now(),(previous??0)+1);
-          commit({name,blob,previous,modified});
+          const crc32=file.crc32===undefined?undefined:patchCrc(file.crc32,old.subarray(0,length),bytes.subarray(0,length),file.size-start-length);
+          commit({name,blob,previous,modified,volumeCrc:crc32});
           versions.set(name,modified);
-          synced.set(name,{size:file.size,blob});
+          synced.set(name,{size:file.size,blob,crc32});
         }
         dirty.set(sector,bytes.slice());
         return true;
@@ -241,6 +242,21 @@ export function fatVolume(entries:Entry[],commit?:(file:Omit<CardWrite,"card">)=
       if(fileClusters.has(2+Math.floor((sector-dataStart)/cluster)))touched.push(sector);
     }
     if(!changed&&!touched.length)return true;
+    // Reuse the verified prefix only when FAT still maps it to the same sectors.
+    const prior=synced.get(name);
+    const prefix=prior?.size??0;
+    const extending=size>=prefix&&(!prefix||chains.get(name)?.every((block,i)=>chain[i]===block));
+    let crc32=extending?(prefix?prior?.crc32:0):undefined;
+    if(crc32!==undefined){
+      for(let pos=prefix;pos<size;){
+        const sector=dataStart+(chain[Math.floor(pos/clusterBytes)]-2)*cluster+Math.floor(pos/512)%cluster;
+        const end=Math.min(size-pos,512-pos%512);
+        const data=dirty.get(sector);
+        if(!data){crc32=undefined;break;}
+        crc32=patchCrc(crc32,new Uint8Array(),data.subarray(pos%512,pos%512+end),0);
+        pos+=end;
+      }
+    }
     // Preserve untouched spans of an uploaded file without reading it into RAM.
     const parts:BlobPart[]=[];
     const source=files.find(f=>f.file.name===name);
@@ -265,8 +281,8 @@ export function fatVolume(entries:Entry[],commit?:(file:Omit<CardWrite,"card">)=
     sync.apply.push(()=>{
       own(name,chain);
       for(const sector of touched)pending.delete(sector);
-      synced.set(name,{size,blob});
-      commit?.({name,blob,previous,modified});
+      synced.set(name,{size,blob,crc32});
+      commit?.({name,blob,previous,modified,volumeCrc:crc32,appendFrom:extending?prefix:undefined});
       versions.set(name,modified);
       names.set(alias,name);
     });
@@ -373,13 +389,13 @@ export async function openCard(id:string,save:(file:CardWrite)=>void){
     return {name,size:blob.size,modified,directory,blob,
       read:start=>new Uint8Array(reader.readAsArrayBuffer(blob.slice(start,start+512)))};
   }
-  for(const f of rows)files.set(f.name,entry(f.name,await readCardFile(f),f.modified,f.directory));
+  for(const f of rows)files.set(f.name,{...entry(f.name,await readCardFile(f),f.modified,f.directory),crc32:f.crc32});
   // A board reset discards the volatile sector overlay but keeps completed
   // directory syncs, even while their IndexedDB transactions are in flight.
   function mount(){
     return sdSpi(fatVolume([...files.values()],file=>{
       if(file.deleted)files.delete(file.name);
-      else files.set(file.name,entry(file.name,file.blob,file.modified,file.directory));
+      else files.set(file.name,{...entry(file.name,file.blob,file.modified,file.directory),crc32:file.volumeCrc});
       save({...file,card:id});
     }));
   }

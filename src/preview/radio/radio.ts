@@ -27,6 +27,8 @@ export class RadioDevice {
   queue:string[]=[];
   // Bound to the running device, never inherited by a new session at this IP.
   previewJpeg?:()=>string|undefined|Promise<string|undefined>;
+  // Only promote a multipart response whose first JPEG matches the live sensor.
+  openStream?:(image:string)=>(()=>string|undefined)|undefined;
   wake?:()=>void;
   ap?:Network; join?:Pick<Network,'name'|'password'>;
   network?:Network; ip='';ports=new Set<number>();
@@ -52,10 +54,10 @@ export class RadioDevice {
   }
 }
 
-export type ResponseData={status:number;type:string;body:string};
+export type ResponseData={status:number;type:string;body:string;disposition?:string;multipart?:boolean};
 export type OutboundHttp=(url:string,method:string,body:string,headers:Record<string,string>,tls?:{verify:boolean;ca:string})=>Promise<ResponseData>;
 type PartialResponse={total:number;received:number;data:ResponseData};
-type Job={partial?:PartialResponse;target:RadioDevice;source?:RadioDevice;network:Network;finish:(result:ResponseData)=>void};
+type Job={partial?:PartialResponse;binary?:{total:number;bytes:number[];status:number;type:string};target:RadioDevice;source?:RadioDevice;network:Network;disposition?:string;multipart?:boolean;finish:(result:ResponseData)=>void};
 const error=(status:number,body:string)=>({status,type:'text/plain',body});
 const phone='@phone';
 /** One transport per circuit. Virtual DNS/sockets never access host networking. */
@@ -192,7 +194,13 @@ export class RadioNetwork {
       const timer=setTimeout(()=>this.jobs.get(id)?.finish(error(504,'Timeout. Check server.handleClient() in loop().')),6000);
       if(!source&&d.wake)queueMicrotask(d.wake);
       this.jobs.set(id,{target:d,source,network:net,finish:result=>{
-        clearTimeout(timer);this.jobs.delete(id);resolve(result);
+        const job=this.jobs.get(id);
+        clearTimeout(timer);this.jobs.delete(id);
+        if(job && result.status>=200 && result.status<300){
+          if(job.disposition)result.disposition=job.disposition;
+          if(job.multipart && result.type==='image/jpeg')result.multipart=true;
+        }
+        resolve(result);
       }});
     });
   }
@@ -324,6 +332,36 @@ export class RadioNetwork {
       case 'leave':d.join=undefined;this.associate();break;
       case 'listen':if(Number.isInteger(+text)&&+text>0&&+text<=65535)d.ports.add(+text);break;
       case 'close':d.ports.delete(+text);break;
+      case 'headers':case 'multipart':{
+        const job=this.jobs.get(+a);
+        if(!job||job.target!==d)break;
+        if(op==='multipart')job.multipart=true;
+        else {
+          // Other transport and security headers remain controlled by WebView2.
+          const header=b.split('\r\n').find(line=>/^content-disposition:/i.test(line));
+          const value=header?.slice(header.indexOf(':')+1).trim();
+          if(value&&/^[\x20-\x7e]{1,1024}$/.test(value))job.disposition=value;
+        }
+        break;
+      }
+      case 'binary':{
+          const [id,offset,total,status,type,hex]=fields(text,5);
+          const job=this.jobs.get(+id);
+          if(!job||job.target!==d)break;
+          const size=+total;
+          if(!Number.isSafeInteger(size)||size<1||size>512*1024||!(/^(?:[a-f0-9]{2})+$/i).test(hex)||hex.length>3000||
+            !/^[\w.+-]+\/[\w.+-]+$/.test(type)){job.finish(error(502,'Invalid binary response'));break;}
+          const part=job.binary??={total:size,bytes:[],status:+status,type};
+          if(part.total!==size||part.bytes.length!==+offset||part.status!==+status||part.type!==type||
+            part.bytes.length+hex.length/2>size){job.finish(error(502,'Invalid binary fragment'));break;}
+          for(let i=0;i<hex.length;i+=2)part.bytes.push(parseInt(hex.slice(i,i+2),16));
+          if(part.bytes.length===size){
+            let raw='';
+            for(let i=0;i<size;i+=8192)raw+=String.fromCharCode(...part.bytes.slice(i,i+8192));
+            job.finish({status:part.status,type:part.type,body:'data:'+part.type+';base64,'+btoa(raw)});
+          }
+          break;
+        }
       case 'chunk':{
         const [id,offset,total,status,type,body]=fields(text,5);
         const job=this.jobs.get(+id);

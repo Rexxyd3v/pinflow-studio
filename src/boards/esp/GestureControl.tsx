@@ -1,19 +1,28 @@
-import {useEffect,useRef,useState,type RefObject} from 'react';
+import {useEffect,useRef,useState} from 'react';
+import type {CameraBridge} from './cameraBridge';
 import {Hand} from 'lucide-react';
 
-export function GestureControl({canvas,send}:{canvas:RefObject<HTMLCanvasElement|null>;send?:(text:string)=>void}){
+export function GestureControl({camera,send}:{camera:CameraBridge;send?:(text:string)=>void}){
   const [enabled,enable]=useState(false);
-  const [serial,setSerial]=useState(false);
+  const [serial,setSerial]=useState(true);
   const [label,setLabel]=useState('');
   const [gesture,setGesture]=useState('');
   const output=useRef(send);
   output.current=send;
   const connected=enabled&&serial&&!!send;
   const sent=useRef('');
+  const lastOutput=useRef(send);
+  if(send)lastOutput.current=send;
+  function release(){
+    if(sent.current&&sent.current!=='None')lastOutput.current?.('GESTURE:None\n');
+    sent.current='';
+  }
+  // Clear the receiver when the preview closes or the detector stops.
+  useEffect(()=>()=>release(),[]);
   // A hand can already be steady when Serial becomes available.
   useEffect(()=>{
-    if(!connected){sent.current='';return;}
-    if(!gesture||gesture===sent.current||(gesture==='None'&&!sent.current))return;
+    if(!connected){release();return;}
+    if(!gesture||gesture===sent.current)return;
     output.current?.('GESTURE:'+gesture+'\n');
     sent.current=gesture;
   },[connected,gesture]);
@@ -23,25 +32,26 @@ export function GestureControl({canvas,send}:{canvas:RefObject<HTMLCanvasElement
     let alive=true,timer=0,previous='',last='',count=0;
     setLabel('Loading…');
     const worker=new Worker(new URL('./gestures.worker.ts',import.meta.url));
-    function fail(){
+    function fail(detail?:string){
       if(!alive)return;
-      enable(false);setSerial(false);setLabel('Gesture model unavailable');
+      release();
+      enable(false);setLabel('Gesture detection failed'+(detail?' · '+detail.slice(0,160):'. Try again.'));
     }
     // Only one frame in flight. Always sample the newest preview frame.
     async function next(){
-      const view=canvas.current;
       if(!alive)return;
-      if(!view||!view.offsetWidth||document.hidden){timer=window.setTimeout(next,300);return;}
       try{
+        const view=camera.gestureFrame();
+        if(!view){timer=window.setTimeout(next,150);return;}
         const frame=await createImageBitmap(view,{resizeWidth:320,resizeHeight:240});
         if(alive)worker.postMessage(frame,[frame]);
         else frame.close();
-      }catch{fail();}
+      }catch{fail('Could not read the webcam frame.');}
     }
-    worker.onerror=fail;
+    worker.onerror=e=>fail(e.message||'Worker failed to load.');
     worker.onmessage=({data})=>{
       if(!alive)return;
-      if(data.error){fail();return;}
+      if(data.error){fail(String(data.error));return;}
       if(data.ready){void next();return;}
       const name=String(data.name);
       count=name===previous?count+1:1;
@@ -54,9 +64,12 @@ export function GestureControl({canvas,send}:{canvas:RefObject<HTMLCanvasElement
       timer=window.setTimeout(next,90);
     };
     return ()=>{alive=false;clearTimeout(timer);worker.terminate();};
-  },[enabled,canvas]);
+  },[enabled,camera]);
   return <div className="gesture-control">
-    <button title="Detect hand gestures locally" aria-pressed={enabled} onClick={()=>{enable(!enabled);setLabel('');setSerial(false);}}>
+    <button title="Detect hand gestures locally and send them over simulated Serial" aria-pressed={enabled} onClick={()=>{
+      if(enabled)release();
+      enable(!enabled);setLabel('');setSerial(true);
+    }}>
       <Hand size={14}/> Gestures
     </button>
     <output aria-live="polite">{label}</output>

@@ -1,4 +1,4 @@
-//! Relocatable, installer-owned Arduino objects. Arduino CLI still builds the sketch.
+//! Relocatable Arduino objects for CLI builds and the fixed QEMU recipe.
 use serde::{Deserialize,Serialize};
 use std::{collections::BTreeMap,fs,io,path::{Path,PathBuf}};
 use crate::esp_sdk::Workspace;
@@ -167,13 +167,25 @@ pub fn import(ws:&Workspace,cli:&Path,version:&str)->io::Result<bool>{
     import_from(ws,cli,version,staging.path(),&data)
 }
 
+// The QEMU adapter is compiled from the current sketch directory. An update
+// to its headers must invalidate discovery data, not the independent core.
+fn simulation_asset(name:&str,native:bool,matching_adapter:bool)->bool{
+    match name {
+        "core/core.a"|"build.options.json"|"build_opt.h"|"file_opts"|"sdkconfig"|
+        "partitions.csv"|"Simulation.ino.bootloader.bin"=>true,
+        "libraries.cache"|"includes.cache"=>matching_adapter,
+        _=>!native&&name.starts_with("core/"),
+    }
+}
+
 fn import_from(ws:&Workspace,cli:&Path,version:&str,bundle:&Path,data:&Path)->io::Result<bool>{
     let manifest=bundle.join("manifest.json");
     let m:Manifest=serde_json::from_slice(&fs::read(manifest)?)?;
     let simulation=ws.sketch.ends_with("Simulation");
     let target=if simulation {crate::esp_cache::FQBN}else{"esp32:esp32:esp32"};
     if m.format!=1||m.target!=target||m.version!=version{return Ok(false)}
-    if simulation && m.adapter.is_some_and(|revision|revision!=crate::esp_cache::adapter_revision()){return Ok(false)}
+    let matching_adapter=m.adapter==Some(crate::esp_cache::adapter_revision());
+    if simulation&&!matching_adapter&&!ws.native_cache(){return Ok(false)}
     if simulation && (!crate::native_cache::default_layout(cli) || !simulation_platform(data,version)) {return Ok(false)}
     for (name,expected) in &m.dependencies{
         if !relative(name)||hash(&data.join(name)).ok()!=Some(*expected){return Ok(false)}
@@ -181,8 +193,7 @@ fn import_from(ws:&Workspace,cli:&Path,version:&str,bundle:&Path,data:&Path)->io
     if !m.files.contains_key("core/core.a"){return Ok(false)}
     // The per-board CLI cache consumes the archive, not its individual
     // compiler objects. Only unpack artifacts that will actually be used.
-    let needed=|name:&str| !simulation || !name.starts_with("sketch/") && !name.starts_with("libraries/Network/") &&
-        (!ws.native_cache() || !name.starts_with("core/") || name=="core/core.a");
+    let needed=|name:&str| !simulation || simulation_asset(name,ws.native_cache(),matching_adapter);
     let stage=tempfile::tempdir_in(&ws.root)?;
     for (name,expected) in &m.files{
         if !relative(name){return Ok(false)}
@@ -230,11 +241,14 @@ fn import_from(ws:&Workspace,cli:&Path,version:&str,bundle:&Path,data:&Path)->io
     let stale=tempfile::tempdir_in(&ws.root)?;
     if ws.build.exists(){fs::rename(&ws.build,stale.path().join("previous"))?;}
     fs::rename(stage.path(),&ws.build)?;
-    ws.store(cli,m.headers)?;
+    // A core-only seed has no library index. CLI discovers the dependencies
+    // of the current sketch on its first compile.
+    if !simulation || matching_adapter {ws.store(cli,m.headers)?;}
     let loader=if simulation {"Simulation.ino.bootloader.bin"}else{"PinFlowSketch.ino.bootloader.bin"};
     if ["partitions.csv",loader,"sdkconfig","build_opt.h"].iter().all(|k|m.files.contains_key(*k)){
         let proof=serde_json::json!({"version":m.version,"data":data,"dependencies":m.dependencies,
-            "assets":m.files.into_iter().filter(|(k,_)|["partitions.csv",loader,"sdkconfig","build_opt.h"].contains(&k.as_str())).collect::<BTreeMap<_,_>>()});
+            "assets":m.files.into_iter().filter(|(k,_)|["partitions.csv",loader,"sdkconfig","build_opt.h"].contains(&k.as_str())||
+                simulation && k=="core/core.a").collect::<BTreeMap<_,_>>()});
         fs::write(ws.root.join("native-prebuild.json"),serde_json::to_vec(&proof)?)?;
     }
     Ok(true)
@@ -334,6 +348,14 @@ fn prepare_verified_files(ws:&Workspace,version:&str)->io::Result<Option<Vec<Str
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn adapter_changes_keep_only_independent_simulation_assets(){
+        assert!(simulation_asset("core/core.a",true,false));
+        for name in ["sketch/PinFlowPeripherals.c.o","core/old.o","libraries/Network/Network.o","includes.cache","libraries.cache"]{
+            assert!(!simulation_asset(name,true,false));
+        }
+        assert!(simulation_asset("includes.cache",true,true));
+    }
     #[test]
     fn native_preparation_checks_assets_and_preserves_custom_project_inputs(){
         let tmp=tempfile::tempdir().unwrap();

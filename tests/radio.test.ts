@@ -202,3 +202,33 @@ test('HTTP fragments are bounded, ordered and discarded on disconnect',async()=>
   emit('a','chunk|3|3|6|200|text/html|def');
   assert.equal((await lost).status,503);
 });
+
+test('camera filename belongs only to the matching board and request',async()=>{
+  const {air,emit}=setup();
+  emit('a','ap|Lab|');emit('a','listen|80');
+  const url=air.urls()[0].url;
+  const photo=air.request(url+'capture'), other=air.request(url);
+  emit('a','headers|1|Cache-Control: no-store\r\nContent-Disposition: inline; filename=capture.jpg\r\n');
+  emit('b','headers|1|Content-Disposition: attachment\r\n');
+  emit('a','reply|2|200|text/plain|ready');
+  emit('a','binary|1|0|4|200|image/jpeg|ffd8ffd9');
+  assert.equal((await photo).disposition,'inline; filename=capture.jpg');
+  assert.equal((await other).disposition,undefined);
+  const malformed=air.request(url);
+  emit('a','headers|3|Content-Disposition: inline\nBad: 1\r\n');
+  emit('a','reply|3|200|text/plain|ready');
+  assert.equal((await malformed).disposition,undefined);
+});
+
+test('binary HTTP responses preserve JPEG bytes and reject out-of-order fragments',async()=>{
+  const {air,emit}=setup();
+  emit('a','ap|Lab|');emit('a','listen|80');
+  const url=air.urls()[0].url;
+  const image=air.request(url);
+  emit('a','binary|1|0|6|200|image/jpeg|ffd800');
+  emit('a','binary|1|3|6|200|image/jpeg|0180ff');
+  assert.deepEqual(await image,{status:200,type:'image/jpeg',body:'data:image/jpeg;base64,/9gAAYD/'});
+  const broken=air.request(url);
+  emit('a','binary|2|1|2|200|image/jpeg|ff');
+  assert.equal((await broken).status,502);
+});

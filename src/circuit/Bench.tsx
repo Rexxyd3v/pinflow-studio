@@ -23,6 +23,7 @@ import { worldPoint,isChassis,deckAt,deckTop,boundsOf,isHolder,isBuzzer,colors, 
 import {sonarRange} from '../electronics/digital.ts';
 import type {LcdFrames} from '../electronics/lcd.ts';
 import { solveDC } from '../electronics/dc';
+import {Instruments,type Leads,type Lead,type Tool} from './Instruments';
 import { servoTarget } from '../electronics/servo.ts';
 import { defaultOhms,ledLimits,ledProfile } from '../electronics/componentValues.ts';
 import { LedColorField,ResistorValueField,WireColors } from './PartSettings.tsx';
@@ -62,6 +63,10 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
 }) {
   const catalog=useCatalog();
   const [toolsOpen,setToolsOpen]=useState(false);
+  const [instrument,openInstrument]=useState<Tool>();
+  const [leads,setLeads]=useState<Leads>({a:'',b:'',com:''});
+  const [picking,pick]=useState<Lead>();
+  function chooseInstrument(tool?:Tool){pick(undefined);openInstrument(tool);}
   const toolsLabel=toolsOpen?'Hide circuit tools':'Show circuit tools';
   const [menu,setMenu]=useState<'more'|'view'|'mat'|''>('');
   const matSize=layout.matSize??'full';
@@ -185,6 +190,17 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
     return ()=>window.removeEventListener('blur',release);
   },[]);
   const sockets=useMemo(()=>getSockets(layout).filter(s=>!layout.parts[s.part].hidden),[layout.parts]);
+  const probeSockets=useMemo(()=>sockets.filter(s=>!layout.parts[s.part].holes||s.id.includes('ICSP')),[sockets]);
+  useEffect(()=>{
+    if(!instrument)return;
+    const ids=new Set(probeSockets.map(s=>s.id));
+    setLeads(old=>{
+      const next={...old};
+      for(const key of ['a','b','com'] as const)if(!ids.has(next[key]))next[key]='';
+      return old.a===next.a&&old.b===next.b&&old.com===next.com?old:next;
+    });
+  },[instrument,probeSockets]);
+  const marks=useMemo(()=>instrument?new Set([leads.a,leads.com,instrument==='Oscilloscope'?leads.b:'']):new Set<string>(),[instrument,leads]);
   const [failed,setFailed]=useState<Set<string>>(()=>{
     try {
       const ids:string[]=JSON.parse(localStorage.getItem('pinflow.failedLEDs')||'[]');
@@ -224,7 +240,7 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
     [layout,esp,avr,drives,pwm,test,running,outputs,driven,failed,frames,pressed,distances,charge]);
   const linked=useMemo(()=>hover&&!adding&&!pending?connectedNet(result.links,hover):undefined,[hover,adding,pending,result.links]);
   const visibleSockets=useMemo(()=>sockets.filter(s=>!isBoard(s.part)||s.id===hover||s.id===pending||
-    guide.includes(s.id)||linked?.has(net(s.id))),[sockets,linked,hover,pending,guide]);
+    marks.has(s.id)||guide.includes(s.id)||linked?.has(net(s.id))),[sockets,linked,hover,pending,guide,marks]);
   useEffect(()=>{scene.current?.positionLabels()},[visibleSockets,status,focus,adding,pending,running,inspector,library]);
   // Mounted boards expose their GPIO names at the free holes of each strip.
   const stripNames=useMemo(()=>{
@@ -401,6 +417,7 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
 
   useEffect(()=>{scene.current?.panMode(pan)},[pan]);
   function cancel() {
+    pick(undefined);
     setContext(undefined);setPlacement('');
     setMenu('');setPan(false);
     releaseButton();
@@ -522,6 +539,7 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
     tell('');
   }
   function clickSocket(id:string) {
+    if(picking){setLeads({...leads,[picking]:id});pick(undefined);return;}
     if(pending) connect(pending,id,-1);
     else if(occupied(id)>=0) {select(occupied(id));tell('Drag either plug to rewire.');}
     else {select(-1);setPending(id);tell('');}
@@ -692,6 +710,11 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
     // Pointer capture prevents the browser from moving focus out of search.
     canvas.current?.focus({preventScroll:true});
     setMenu('');
+    if(picking){
+      const id=engine.snapSocket(e.nativeEvent,layout,'',-1,true);
+      if(id){e.stopPropagation();e.preventDefault();clickSocket(id);}
+      return;
+    }
     if(pan)return;
     if(adding) {
       e.stopPropagation();
@@ -763,6 +786,7 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
   function move(e:React.PointerEvent<HTMLDivElement>) {
     if(status || heldButton.current) return;
     const engine=scene.current!;
+    if(picking){highlight(engine.snapSocket(e.nativeEvent,layout,'',-1,true));return;}
     const d=drag.current;
     if(d && d.id!==e.pointerId) return;
     if(d && Math.hypot(d.x-e.clientX,d.y-e.clientY)>=4)d.moved=true;
@@ -944,6 +968,7 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
             <button title="More circuit tools" aria-label="More circuit tools" aria-expanded={menu==='more'} onClick={()=>setMenu(menu==='more'?'':'more')}><Ellipsis/></button>
             {menu==='more'&&<div className="studio-pop" onClick={()=>setMenu('')}>
               <button onClick={()=>onPanel('all')}>Circuit inspector</button>
+              {(['Multimeter','Oscilloscope'] as const).map(t=><button key={t} onClick={()=>{cancel();chooseInstrument(t)}}>{t}</button>)}
               {Object.keys(layout.parts).some(k=>isChassis(k)&&!layout.parts[k].hidden)&&<button onClick={()=>scene.current?.resetMotion()}>Reset position</button>}
         <button disabled={!layout.wires.length} onClick={()=>apply({...layout,wires:[]})}><Trash2/>Clear wires</button>
         <button disabled={!layout.wires.length} onClick={()=>apply(setWireHeight(layout,true))}
@@ -956,6 +981,8 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
         </div>
         {!!result.esp.length&&!running&&<button className="power-tool" onClick={power}>DC power</button>}
       </div>
+      {instrument&&<Instruments tool={instrument} switchTo={chooseInstrument} close={()=>chooseInstrument()}
+        sockets={probeSockets} leads={leads} change={setLeads} picking={picking} pick={k=>{cancel();pick(k)}} result={result}/>}
       {wiring&&<div className="wire-tools">
         <div className="wire-height" role="group" aria-label="Jumper type">
           <span>Type</span>
@@ -991,7 +1018,8 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
         onPointerCancel={cancel} onLostPointerCapture={e=>{releaseButton(e.pointerId);if(drag.current?.id===e.pointerId)cancel()}}
         onPointerLeave={()=>{highlight('');guideTo([]);if(!drag.current)setPlacement('');if(pending&&!drag.current)scene.current?.update(layout)}}>
         <canvas tabIndex={-1} ref={canvas} aria-label="3D circuit" />
-        {visibleSockets.map(({id})=><button hidden={!!status || (!guide.includes(id) && !linked?.has(net(id)) && !available(layout,byId.get(id)!))} data-linked={!!linked?.has(net(id))} disabled={!available(layout,byId.get(id)!)} data-guide={guide.includes(id)} key={id} data-socket={id} data-hover={hover===id}
+        {visibleSockets.map(({id})=><button hidden={!!status || (!marks.has(id)&&!picking&&!guide.includes(id) && !linked?.has(net(id)) && !available(layout,byId.get(id)!))} data-linked={!!linked?.has(net(id))} disabled={!available(layout,byId.get(id)!)} data-guide={guide.includes(id)} key={id} data-socket={id} data-hover={hover===id}
+          data-probe={marks.has(id)?id===leads.com?'com':id===leads.a?'a':'b':undefined}
           data-caption={hover===id && stripNames.has(net(id))?id+' · '+stripNames.get(net(id)):id}
           aria-label={id} onClick={()=>clickSocket(id)} onFocus={()=>highlight(id)} onBlur={()=>highlight('')}/>)}
         {bursts.map(key=><i key={key} data-burst={key} className="led-burst" aria-hidden="true"/>)}
@@ -1177,7 +1205,7 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
         <h2>MicroSD module {r.key.slice(8)||'1'} <small>SPI</small></h2>
         {layout.parts[r.key].holes?.map((hole,i)=><div key={hole}><span>{sdPins[i]}</span><code>{hole}</code></div>)}
         <p>{powered?r.volts.toFixed(2)+' V':'Power off'} · {r.inserted?'Card inserted':'No card'}</p>
-        <p>Files in Web Preview · Uno/Nano read &amp; write · ESP read only</p>
+        <p>Files in Web Preview · Arduino and ESP32 · Read, write and append</p>
       </section>)}
       {result.esp.filter(r=>r.kind==='espCam'&&relevant(r)).map(r=>{
         const point=layout.parts[r.key];

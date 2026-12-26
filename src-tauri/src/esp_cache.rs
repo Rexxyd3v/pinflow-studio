@@ -123,7 +123,8 @@ pub(crate) fn dependencies(build: &Path, cli: &Path) -> io::Result<u64> {
     stamp(cli, &mut h)?;
     let options: serde_json::Value =
         serde_json::from_slice(&fs::read(build.join("build.options.json"))?)?;
-    let libs: Vec<PathBuf> = serde_json::from_slice(&fs::read(build.join("libraries.cache"))?)?;
+    let direct=build.join("pinflow-direct.json");
+    let libs: Vec<PathBuf> = serde_json::from_slice(&fs::read(if direct.exists(){direct}else{build.join("libraries.cache")})?)?;
     if libs.is_empty() {
         return Err(io::Error::other("No dependency record"));
     }
@@ -218,7 +219,10 @@ pub fn build_dir(root:&Path)->PathBuf{
     crate::native_cache::sketch_path(root,&root.join("Simulation")).unwrap_or_else(||root.join("build"))
 }
 
-pub fn build_args(root:&Path,cli:&Path,jobs:usize,log:impl Fn(&str))->Result<Vec<std::ffi::OsString>,String>{
+#[path="esp_direct.rs"]
+mod esp_direct;
+
+pub fn build_args(root:&Path,cli:&Path,jobs:usize,log:impl Fn(&str))->Result<Option<Vec<std::ffi::OsString>>,String>{
     let ws=crate::esp_sdk::Workspace::simulation(root).map_err(|e|e.to_string())?;
     let mut args=vec!["compile".into(),"--jobs".into(),jobs.to_string().into(),"--fqbn".into(),FQBN.into(),
         "--build-property".into(),runtime_flags().into()];
@@ -232,6 +236,12 @@ pub fn build_args(root:&Path,cli:&Path,jobs:usize,log:impl Fn(&str))->Result<Vec
             log("Loaded verified ESP32 QEMU SDK\n");
         }
         if let Ok(Some(properties))=crate::sdk_bundle::prepare_files(&ws,"3.3.12"){
+            match esp_direct::build(root,jobs,&properties,&log){
+                Ok(true)=>return Ok(None),
+                Err(e) if e.kind()==io::ErrorKind::Interrupted=>return Err("Compilation cancelled.".into()),
+                Err(e)=>log(&format!("Using Arduino CLI ({e})…\n")),
+                _=>{}
+            }
             for prop in properties {args.push("--build-property".into());args.push(prop.into());}
         } else if !ws.sketch.join("build_opt.h").exists() {
             // No verified SDK. Supply the same debug setting to the cold
@@ -242,7 +252,7 @@ pub fn build_args(root:&Path,cli:&Path,jobs:usize,log:impl Fn(&str))->Result<Vec
         }
     }
     args.push(ws.sketch.into_os_string());
-    Ok(args)
+    Ok(Some(args))
 }
 
 fn fingerprint(build: &Path, cli: &Path, board: &str, source: &str) -> io::Result<String> {
@@ -285,6 +295,8 @@ pub fn prepare(
     // The C adapter, SDK, discovery cache and GCC .d files stay at stable paths.
     // A failed or interrupted compile must never make a partial image bootable.
     fs::write(&marker, b"").map_err(io_err)?;
+    let direct=build.join("pinflow-direct.json");
+    if direct.exists(){fs::remove_file(direct).map_err(io_err)?;}
     replace_if_changed(&sketch.join("Simulation.ino"), source.as_bytes()).map_err(io_err)?;
     let radio=RADIO.replace("#include <NetworkEvents.h>", EVENT_HEADER);
     replace_if_changed(&sketch.join("PinFlowRadio.h"), radio.as_bytes()).map_err(io_err)?;
