@@ -1,20 +1,43 @@
+import {isLogic,logicChips,logicKinds,logicMap,partNumber} from '../electronics/logicIC.ts';
 import {perfKinds,perfKind} from './perfboard.ts';
 import type { Part } from './bench.ts';
-export type Item=Part|'wire';
+import {isSensor,sensors,sensorKinds,sensorMap} from '../electronics/sensors.ts';
+import {transistorKinds,transistorMap,isTransistor,transistorTypes} from '../electronics/transistors.ts';
+export const diodePresets={rectifier:'1N4007',signalDiode:'1N4148',schottky:'1N5819'} as const;
+export type DiodePreset=keyof typeof diodePresets;
+export const isDiodePreset=(k:string):k is DiodePreset=>Object.hasOwn(diodePresets,k);
+export type Item=Part|'wire'|DiodePreset;
+export function catalogItem(kind:Part,diode?:string):Item {
+  if(kind==='diode')for(const [key,value] of Object.entries(diodePresets)){
+    if(value===diode&&isDiodePreset(key))return key;
+  }
+  return kind;
+}
+export function deviceLabel(kind:Part,key:string){
+  if(isSensor(kind))return sensors[kind].id+(kind===key?'':' #'+key.slice(kind.length));
+  if(!isTransistor(kind))return key;
+  return transistorTypes[kind].name+(kind===key?'':' #'+key.slice(kind.length));
+}
 export const categories=[
   {name:'Microcontrollers', icon:'Cpu', items:['uno','nano','mega','espDev','nodeMcu','wroomU','espCam','camMb','ovLens']},
   {name:'Breadboards & wires', icon:'Cable', items:['breadboard','halfboard','fullboard','wire']},
   {name:'Perfboards',icon:'CircuitBoard',items:perfKinds},
   {name:'Basic components', icon:'Component', items:['resistor','capacitor','diode','led','rgb']},
-  {name:'Inputs & sensors', icon:'Radio', items:['button','sonar','ldr','trimmer']},
-  {name:'Motors & drivers', icon:'Gauge', items:['servo','ttMotor','driver']},
+  {name:'Semiconductors',icon:'Component',items:['rectifier','signalDiode','schottky',...transistorKinds]},
+  {name:'Logic gates',icon:'Cpu',items:logicKinds},
+  {name:'Inputs & sensors', icon:'Radio', items:['button','sonar','ldr','trimmer',...sensorKinds]},
+  {name:'Motors & drivers', icon:'Gauge', items:['servo','ttMotor','driver','stepStick']},
   {name:'Power & relays', icon:'Zap', items:['battery','batteryPair','batteryTriple','batteryQuad','buck','relay']},
-  {name:'Audio & displays', icon:'Volume2', items:['activeBuzzer','passiveBuzzer','lcd','speaker','dfPlayer']},
+  {name:'Audio & displays', icon:'Volume2', items:['activeBuzzer','passiveBuzzer','lcd','oled','oledSpi','speaker','dfPlayer']},
   {name:'Storage', icon:'HardDrive', items:['microSd','sdModule']},
   {name:'Chassis & wheels', icon:'CarFront', items:['chassisTwo','chassisFour','wheel','caster','encoderDisc','motorBracket','spacer']},
   {name:'Props',icon:'Box',items:['parcel']},
 ] as const;
 export const names={
+  ...sensorMap(k=>sensors[k].name),
+  rectifier:'1N4007 · Rectifier',signalDiode:'1N4148 · Signal',schottky:'1N5819 · Schottky',
+  ...transistorMap(s=>s.name+' · '+s.type),
+  ...logicMap(kind=>partNumber(kind)+' · '+logicChips[kind].description),
   perfGreenS:'Green · 3 × 7 cm',perfGreenM:'Green · 5 × 7 cm',perfGreenL:'Green · 7 × 9 cm',
   perfBrownS:'Brown · 3 × 7 cm',perfBrownM:'Brown · 5 × 7 cm',perfBrownL:'Brown · 7 × 9 cm',
   parcel:'Cargo box',
@@ -42,6 +65,7 @@ export const names={
   servo:'SG90 servo',
   ttMotor:'TT gearmotor',
   driver:'L9110S driver',
+  stepStick:'A4988 stepper driver',
   battery:'1-cell holder',
   batteryPair:'2-cell holder',
   batteryTriple:'3-cell holder',
@@ -51,6 +75,7 @@ export const names={
   activeBuzzer:'Active buzzer',
   passiveBuzzer:'Passive buzzer',
   lcd:'16×2 LCD',
+  oled:'OLED · I²C',oledSpi:'OLED · SPI',
   speaker:'Speaker',
   dfPlayer:'DFPlayer Mini',
   microSd:'microSD card',
@@ -85,18 +110,32 @@ const keywords:Partial<Record<Item,string>>={
     nano:'arduino nano atmega328p classic mini usb',
     espCam:'camera ai thinker esp32cam',camMb:'usb programmer ch340',ovLens:'camera sensor ribbon flex lens',
     espDev:'esp-32 doit esp32 devkit v1 30 pin',wroomU:'esp32 wroom 32u devkitc v4 38 pin u.fl external antenna',nodeMcu:'node mcu esp32 wroom esp32s 38 pin',
-    diode:'schottky rectifier 1n5820 1n5821 1n5817 1n5818 1n5819 1n4001 1n4004 1n4007 silicon',capacitor:'electrolytic 160v polarized 1uf',ldr:'photoresistor light sensor',
+    ...sensorMap(k=>sensors[k].keywords+' '+sensors[k].id),
+    ...transistorMap(s=>'transistor '+s.package+(s.type==='MOSFET'?' n channel fet switch':' bjt '+(s.type==='Darlington'?'npn driver':''))),
+    rectifier:'diode silicon DO-41',signalDiode:'diode fast switching glass DO-35',schottky:'diode low drop DO-41',
+    diode:'schottky rectifier 1n5820 1n5821 1n5817 1n5818 1n4001 1n4004 silicon',capacitor:'electrolytic 160v polarized 1uf',ldr:'photoresistor light sensor',
     dfPlayer:'amplifier mp3 decoder sd card audio DFR0299',speaker:'audio sound 8 ohm',microSd:'sd card 4 gb files storage mp3',sdModule:'sd card reader spi adapter',
     chassisTwo:'robot car clear acrylic 2 wheel',chassisFour:'robot car clear acrylic 4 wheel',caster:'ball wheel roller robot car',encoderDisc:'black wheel speed robot car',spacer:'rod hex pillar robot car',motorBracket:'motor mount holder robot car',
+    stepStick:'stepstick stepper motor driver bipolar microstep step dir vref current limit',
     ttMotor:'dc gearbox gearmotor robot',driver:'h bridge dual dc motor',wheel:'tt tyre tire',buck:'step down voltage regulator dc dc converter',relay:'songle switch srd spdt hong wei jqc3f 12v'
   };
 
 export function matches(item:Item,query:string){
   const fields=[partName(item),categoryOf(item).name,item,aliases[item],keywords[item]];
+  if(isLogic(item)){
+    const {gates,op,openDrain,cd,count,sequential,schmitt}=logicChips[item];
+    const n=gates[0].inputs.length;
+    fields.push('IC CMOS PDIP-'+count,cd?'CD4000 series':'74HC',schmitt?'schmitt trigger':'',
+      sequential?(op==='D flip-flop'?'DFF flip flop flipflop':'decade divider johnson clock'):(n+'-input '+n+' input'),
+      op==='NOT'?'inverter':'',openDrain?'open drain open-drain':'');
+    const exact=query.trim().toUpperCase();
+    if(['AND','NAND','OR','NOR','XOR','XNOR','NOT'].includes(exact))return op===exact;
+  }
   if(perfKind(item))fields.push('pcb dot matrix prototype protoboard solder perf board through hole 2.54 mm',partName(item).replace(/\s/g,'').replace('×','x'));
   if(item.startsWith('battery'))fields.push('18650 slot battery holder li-ion');
   if(item==='trimmer')fields.push('trimmer 10 kΩ trimpot pot 10k 10 k ohm 103 variable resistor');
   if(item==='servo')fields.push('motor micro 9g 180 deg');
+  if(item==='oled'||item==='oledSpi')fields.push('ssd1306 oled 0.96 128x64 display lcd '+(item==='oled'?'i2c 4 pin':'spi 7 pin'));
   if(item==='lcd')fields.push('i2c 1602 16x2 display');
   if(item.includes('board'))fields.push('breadboard');
   if(item==='halfboard'||item==='fullboard')fields.push('power rails');

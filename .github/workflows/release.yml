@@ -60,9 +60,45 @@ jobs:
             releases/PinFlow-Studio-Setup.exe.sha256
           if-no-files-found: error
 
+  clean-windows:
+    needs: build
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-installer
+          path: setup
+      - name: Install on a fresh runner and verify board tools
+        run: |
+          $installer = (Resolve-Path 'setup/PinFlow-Studio-Setup.exe').Path
+          $expected = (Get-Content "$installer.sha256").Split(' ')[0]
+          if ((Get-FileHash -LiteralPath $installer).Hash -ne $expected) { throw 'Invalid installer checksum' }
+          $folder = Join-Path $env:RUNNER_TEMP 'PinFlowSmoke'
+          $setup = Start-Process -FilePath $installer -ArgumentList "/S /D=$folder" -WindowStyle Hidden -Wait -PassThru
+          if ($setup.ExitCode) { throw "Installer returned $($setup.ExitCode)" }
+          $cores = & "$folder/tools/arduino-cli.exe" core list --no-color
+          if ($LASTEXITCODE -or "$cores" -notmatch 'arduino:avr' -or "$cores" -notmatch 'esp32:esp32') { throw 'Board installation failed' }
+          if (!(Test-Path "$folder/esp-sdk/manifest.json")) { throw 'SDK missing' }
+          "APP=$folder/pinflow-studio-3d.exe" >> $env:GITHUB_ENV
+      - name: Open and restart the installed application
+        run: |
+          npm install --prefix .verification/qa --ignore-scripts --no-audit --no-fund playwright-core@1.66.0
+          if ($LASTEXITCODE) { throw 'Test dependency installation failed' }
+          $env:NODE_PATH = (Resolve-Path '.verification/qa/node_modules').Path
+          node scripts/verify-avr-desktop.mjs $env:APP startup
+          if ($LASTEXITCODE) { throw 'Installed app restart failed' }
+          node scripts/verify-avr-desktop.mjs $env:APP workspace
+
   publish:
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: build
+    needs: clean-windows
     runs-on: ubuntu-latest
     permissions:
       contents: write

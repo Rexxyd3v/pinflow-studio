@@ -1,6 +1,7 @@
 import {useEffect,useRef,useState} from 'react';
 import type {CameraBridge} from './cameraBridge';
 import {Hand} from 'lucide-react';
+import {gestureFilter} from './gestureFilter';
 
 export function GestureControl({camera,send}:{camera:CameraBridge;send?:(text:string)=>void}){
   const [enabled,enable]=useState(false);
@@ -29,7 +30,8 @@ export function GestureControl({camera,send}:{camera:CameraBridge;send?:(text:st
   useEffect(()=>{
     setGesture('');
     if(!enabled)return;
-    let alive=true,timer=0,previous='',last='',count=0;
+    let alive=true,timer=0,last='';
+    let filter=gestureFilter();
     setLabel('Loading…');
     const worker=new Worker(new URL('./gestures.worker.ts',import.meta.url));
     function fail(detail?:string){
@@ -42,7 +44,12 @@ export function GestureControl({camera,send}:{camera:CameraBridge;send?:(text:st
       if(!alive)return;
       try{
         const view=camera.gestureFrame();
-        if(!view){timer=window.setTimeout(next,150);return;}
+        if(!view){
+          if(last!=='None'){
+            last='None';filter=gestureFilter();setGesture('None');setLabel('No camera frame');
+          }
+          timer=window.setTimeout(next,150);return;
+        }
         const frame=await createImageBitmap(view,{resizeWidth:320,resizeHeight:240});
         if(alive)worker.postMessage(frame,[frame]);
         else frame.close();
@@ -53,10 +60,8 @@ export function GestureControl({camera,send}:{camera:CameraBridge;send?:(text:st
       if(!alive)return;
       if(data.error){fail(String(data.error));return;}
       if(data.ready){void next();return;}
-      const name=String(data.name);
-      count=name===previous?count+1:1;
-      previous=name;
-      if(count>=3&&last!==name){
+      const name=filter(String(data.name),data.score);
+      if(last!==name){
         setLabel(name==='None'?'No gesture':name.replaceAll('_',' '));
         setGesture(name);
         last=name;

@@ -1,0 +1,204 @@
+{
+  "formatVersion": 1,
+  "name": "IC 74HC08 corrected",
+  "board": "esp32cam",
+  "boardConfiguration": {
+    "fqbn": "esp32:esp32:esp32cam"
+  },
+  "workspace": {
+    "blocks": {
+      "languageVersion": 0,
+      "blocks": [
+        {
+          "type": "pf_setup",
+          "id": "]KgZIYlCy2URf3!b|CU}",
+          "x": 40,
+          "y": 40
+        },
+        {
+          "type": "pf_loop",
+          "id": "`Whmg_q}e(ensk#}:(1[",
+          "x": 40,
+          "y": 180
+        }
+      ]
+    }
+  },
+  "pinConfiguration": {},
+  "requiredLibraries": [],
+  "metadata": {
+    "createdAt": "2026-12-27T15:45:41.834Z",
+    "updatedAt": "2026-12-27T17:29:09.133Z"
+  },
+  "circuit": {
+    "parts": {
+      "uno": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "breadboard": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "resistor": {
+        "x": 4.589034131325725,
+        "z": -14.011811629533629,
+        "turn": 0,
+        "holes": [
+          "BBF H33",
+          "BBF H38"
+        ]
+      },
+      "led": {
+        "x": 12.209034131325726,
+        "z": -19.09181162953363,
+        "turn": 0,
+        "holes": [
+          "BBF F38",
+          "BBF F39"
+        ]
+      },
+      "fullboard": {
+        "x": -4.300965868674275,
+        "z": -24.17181162953363,
+        "turn": 0
+      },
+      "sn74hc08n": {
+        "x": -17.000965868674275,
+        "z": -24.17181162953363,
+        "turn": 0,
+        "holes": [
+          "BBF F24",
+          "BBF F25",
+          "BBF F26",
+          "BBF F27",
+          "BBF F28",
+          "BBF F29",
+          "BBF F30",
+          "BBF E24",
+          "BBF E25",
+          "BBF E26",
+          "BBF E27",
+          "BBF E28",
+          "BBF E29",
+          "BBF E30"
+        ]
+      },
+      "batteryPair": {
+        "x": -269.59047422353666,
+        "z": -24.77652169572428,
+        "turn": 3
+      },
+      "buck": {
+        "x": -143.33406904374237,
+        "z": -24.97589838454614,
+        "turn": 2,
+        "setpoint": 4.2
+      }
+    },
+    "wires": [
+      {
+        "a": "BBF D24",
+        "b": "BBF T+19",
+        "color": "#e43738",
+        "solid": true
+      },
+      {
+        "a": "BBF G26",
+        "b": "BBF G33",
+        "color": "#2475dd",
+        "solid": true
+      },
+      {
+        "a": "BBF B+19",
+        "b": "BBF G24",
+        "color": "#ffe337",
+        "solid": true
+      },
+      {
+        "a": "BBF B+20",
+        "b": "BBF H25",
+        "color": "#8acd28",
+        "solid": true
+      },
+      {
+        "a": "BBF H39",
+        "b": "BBF B-31",
+        "color": "#303239",
+        "solid": true
+      },
+      {
+        "a": "BBF T+50",
+        "b": "BBF B+50",
+        "color": "#e43738",
+        "solid": true
+      },
+      {
+        "a": "BBF T-49",
+        "b": "BBF B-49",
+        "color": "#303239",
+        "solid": true
+      },
+      {
+        "a": "PAIR +",
+        "b": "BUCK IN+",
+        "color": "#e43738",
+        "solid": true
+      },
+      {
+        "a": "PAIR −",
+        "b": "BUCK IN−",
+        "color": "#303239",
+        "solid": true
+      },
+      {
+        "a": "BUCK OUT+",
+        "b": "BBF T+1",
+        "color": "#e43738",
+        "solid": false
+      },
+      {
+        "a": "BUCK OUT−",
+        "b": "BBF T-1",
+        "color": "#303239",
+        "solid": false
+      },
+      {
+        "a": "BBF H30",
+        "b": "BBF B-24",
+        "color": "#303239",
+        "solid": true
+      },
+      {
+        "a": "BBF T+26",
+        "b": "BBF T+25",
+        "color": "#e43738",
+        "solid": true
+      },
+      {
+        "a": "BBF T-26",
+        "b": "BBF T-25",
+        "color": "#e43738",
+        "solid": true
+      },
+      {
+        "a": "BBF B-32",
+        "b": "BBF B-30",
+        "color": "#e43738",
+        "solid": true
+      },
+      {
+        "a": "BBF B+31",
+        "b": "BBF B+30",
+        "color": "#e43738",
+        "solid": true
+      }
+    ]
+  },
+  "activePart": "espCam",
+  "sketches": {},
+  "code": "#include <Arduino.h>\n\nvoid setup() {\n}\n\nvoid loop() {\n}\n",
+  "view": "circuit"
+}

@@ -14,7 +14,7 @@ export function wifiPage(air:RadioNetwork,url:string,page?:ResponseData,file?:st
     && device.ports.has(Number(base.port||80));
   const path=file?'/index.html':base.pathname+base.search;
   let first=true;
-  async function request(method:string,target:string,body:string):Promise<ResponseData>{
+  async function request(method:string,target:string,body:string,previous?:number):Promise<ResponseData>{
     const fail=(status:number,message:string)=>({status,type:'text/plain',body:message});
     if(!active())return fail(410,'Board disconnected');
     if(!['GET','POST'].includes(method)||!target.startsWith('/')||target.startsWith('//')||target.includes('\\'))
@@ -31,7 +31,7 @@ export function wifiPage(air:RadioNetwork,url:string,page?:ResponseData,file?:st
       return jpeg?{status:200,type:'text/plain',body:jpeg}:fail(503,'Choose a camera');
     }
     if(target==='/favicon.ico')return fail(404,'');
-    return air.request(base.origin+target,method,body);
+    return air.request(base.origin+target,method,body,undefined,{},undefined,previous);
   }
   function openStream(response:ResponseData){
     if(!active()||!response.multipart||response.type!=='image/jpeg'||response.status!==200)return;

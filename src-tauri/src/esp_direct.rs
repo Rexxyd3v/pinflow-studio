@@ -18,9 +18,20 @@ fn standalone(source: &str) -> bool {
         let Some(rest) = rest.trim_start().strip_prefix("include") else {
             return true;
         };
-        let name = rest
-            .trim_start()
-            .trim_matches(['"', '<', '>', ' ', '\t', '\r']);
+        // A trailing pin assignment or wiring comment does not require
+        // Arduino library discovery. Still defer macros and library paths.
+        let rest = rest.trim_start();
+        let close = match rest.as_bytes().first() {
+            Some(b'<') => '>',
+            Some(b'"') => '"',
+            _ => return false,
+        };
+        let Some((name, tail)) = rest[1..].split_once(close) else {return false};
+        let tail = tail.trim();
+        if !tail.is_empty() && !tail.starts_with("//")
+            && !(tail.starts_with("/*") && tail.ends_with("*/")) {
+            return false;
+        }
         matches!(
             name,
             "Arduino.h"
@@ -30,6 +41,18 @@ fn standalone(source: &str) -> bool {
                 | "esp_camera.h"
                 | "esp_heap_caps.h"
                 | "mbedtls/base64.h"
+                | "stdint.h" | "stdio.h" | "stdlib.h" | "stddef.h"
+                | "string.h" | "math.h" | "time.h" | "limits.h" | "ctype.h"
+                | "algorithm" | "array" | "cmath" | "cstdint" | "cstring"
+                | "functional" | "map" | "memory" | "string" | "utility" | "vector"
+                | "deque" | "list" | "set" | "queue" | "tuple" | "bitset" | "optional"
+                | "unordered_map" | "unordered_set" | "numeric" | "limits" | "type_traits"
+                | "cstddef" | "cstdio" | "cstdlib" | "chrono" | "atomic" | "span"
+                | "esp_attr.h" | "esp_log.h" | "esp_err.h" | "esp_chip_info.h"
+                | "esp_mac.h" | "esp_idf_version.h" | "esp_random.h" | "driver/ledc.h"
+                | "freertos/semphr.h" | "freertos/timers.h" | "freertos/event_groups.h"
+                | "freertos/FreeRTOS.h" | "freertos/task.h" | "freertos/queue.h"
+                | "esp_system.h" | "esp_timer.h" | "esp_sleep.h" | "driver/gpio.h"
         ) || name.strip_suffix(".h").is_some_and(|n| SHIMS.contains(&n))
     })
 }
@@ -171,6 +194,7 @@ pub(super) fn build(
         )
     };
     log("Compiling with verified ESP32 core…\n");
+    let started=std::time::Instant::now();
     if jobs > 1 {
         thread::scope(|scope| {
             let io = scope.spawn(|| compile(&gcc, "c_flags", &c, &c_obj));
@@ -183,7 +207,13 @@ pub(super) fn build(
         compile(&gcc, "c_flags", &c, &c_obj)?;
         compile(&gpp, "cpp_flags", &cpp, &cpp_obj)?;
     }
-    log("Linking simulation firmware…\n");
+    log(&format!("Linking simulation firmware… (compile {} ms)\n",started.elapsed().as_millis()));
+    let linking=std::time::Instant::now();
+    // Only the symbol addresses are needed for QEMU's mailbox. Omit the
+    // cross-reference report and DWARF data, while keeping the symbol table.
+    let link_flags=work.join("link.flags");
+    let flags_text=fs::read_to_string(flags.join("ld_flags"))?;
+    fs::write(&link_flags,flags_text.replace("-Wl,--cref ", " "))?;
     let elf = work.join("Simulation.ino.elf");
     let image = work.join("Simulation.ino.bin");
     run(
@@ -204,7 +234,8 @@ pub(super) fn build(
                 "-Wl,--wrap=_Z22esp_matter_mem_reallocPvj",
                 "-Wl,--wrap=_Z19esp_matter_mem_freePv",
             ])
-            .arg(format!("@{}/ld_flags", flags.display()))
+            .arg(format!("@{}",link_flags.display()))
+            .arg("-Wl,-S")
             .arg(format!("@{}/ld_scripts", flags.display()))
             .arg(runtime_flags().split_once('=').unwrap().1)
             .arg("-Wl,--start-group")
@@ -216,8 +247,13 @@ pub(super) fn build(
             .arg(&elf),
         epoch,
     )?;
+    log(&format!("Packing simulation image… (link {} ms)\n",linking.elapsed().as_millis()));
     run(
         Command::new(tool)
+            // PyInstaller unpacks DLLs on every invocation. Keep that work
+            // private to this build, including simultaneous board builds.
+            .env("TEMP", work)
+            .env("TMP", work)
             .args([
                 "--chip",
                 "esp32",
@@ -259,6 +295,11 @@ pub(super) fn build(
 #[test]
 fn external_headers_stay_with_cli() {
     assert!(standalone("#include <WiFi.h>\n#include \"PinFlowRadio.h\""));
+    assert!(standalone("# include <WiFi.h> // station\n#include <vector>\n#include \"time.h\" /* clock */"));
+    assert!(standalone("#include <freertos/task.h>\n#include <esp_sleep.h>"));
+    assert!(standalone("#include <esp_err.h>\n#include <optional>\n#include <freertos/timers.h>"));
+    assert!(!standalone("#include <WiFi.h>\n#include <Servo.h> // external"));
+    assert!(!standalone("#include <vector"));
     assert!(!standalone(" # include <Servo.h>"));
     assert!(!standalone("#include CUSTOM_HEADER"));
 }

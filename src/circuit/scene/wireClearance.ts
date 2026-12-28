@@ -8,9 +8,15 @@ export function wireClearance(selected:Tube,others:Iterable<Tube>){
   const grid=new Map<string,Line3[]>();
   const cell=(n:number)=>Math.floor(n/4);
   function visit({start:a,end:b}:Line3,pad:number,fn:(key:string)=>boolean){
-    for(let x=cell(Math.min(a.x,b.x)-pad);x<=cell(Math.max(a.x,b.x)+pad);x++)
-      for(let z=cell(Math.min(a.z,b.z)-pad);z<=cell(Math.max(a.z,b.z)+pad);z++)
+    // Long diagonal leads must not fill every cell in a rectangular mat.
+    // Slice along world X, then bound the exact portion inside each column.
+    const dx=b.x-a.x,dz=b.z-a.z;
+    for(let x=cell(Math.min(a.x,b.x)-pad);x<=cell(Math.max(a.x,b.x)+pad);x++){
+      const zAt=(p:number)=>a.z+dz*Math.max(0,Math.min(1,(p-a.x)/dx));
+      const first=dx?zAt(x*4-pad):a.z,last=dx?zAt(x*4+4+pad):b.z;
+      for(let z=cell(Math.min(first,last)-pad);z<=cell(Math.max(first,last)+pad);z++)
         if(fn(x+','+z))return true;
+    }
     return false;
   }
   for(let i=1;i<selected.points.length;i++){

@@ -2,13 +2,32 @@
 
 ## Current results
 
-- **494 automated tests passed** with `npm test`. The desktop Rust suite passed 24 tests and skipped the live HTTPS check. The compiler harness passed 19 tests, some shared with the desktop suite.
+- **527 automated tests passed** with `npm test`. The desktop Rust run passed 27 tests and skipped one live HTTPS test. No online update was installed.
 - Frontend type check and production bundle: **passed** (`npm run build`)
 - ESP32-CAM user sketch: **compiled with the official ESP32-CAM Arduino SDK**
 - ESP32-CAM simulation: **QEMU capture and repeated stream requests passed**
 - Windows release EXE opened in fresh WebView2 profiles on this PC. All boards and the camera were simulated. Physical hardware was excluded by request.
 
-The rebuilt EXE passed the JPEG filename check. Live preview ran near the 30 FPS target in the short virtual camera test. The frontend build still reports a large JavaScript bundle warning.
+The rebuilt EXE passed the JPEG filename check. Camera throughput and steering latency depend on concurrent work. The frontend build still reports a large JavaScript bundle warning.
+
+## SSD1306 OLED
+
+The I²C and SPI sketches use Adafruit SSD1306 2.5.18, Adafruit GFX 2.0.1 and Adafruit BusIO 1.17.4. Each sketch produced changing frame buffers in Uno, Nano and Mega 2560 AVR simulations and on the ESP32 DevKit V1 in QEMU. The original Adafruit 128×64 examples on Uno also passed the splash screen and single-pixel test at (10, 10), using I²C address 0x3D and software SPI respectively.
+
+- Run `node scripts/verify-oled.ts uno I2C <firmware.hex>` or substitute `SPI`. For the original Adafruit demo append `--stock`. The PinFlow demos also accept `nano` and `mega` with their own compiled firmware.
+- For ESP32 use `node scripts/verify-oled.ts espDev SPI <merged.bin> <esp-performance.exe> <picsimlab_win64>` or substitute `I2C`.
+- Run `node scripts/verify-avr-desktop.mjs src-tauri/target/release/pinflow-studio-3d.exe oled` to open both Uno examples in WebView2, run the compiled firmware, check that the canvas changes and stop power.
+- The display emulation models digital bus commands and pixel RAM. Current draw and scan timing are estimates. The ESP32 bridge has two SPI OLED routes per board.
+
+## Workspace checks
+
+Run `node scripts/verify-avr-desktop.mjs src-tauri/target/release/pinflow-studio-3d.exe breadboards` to check extension, movement, detaching, undo and redo. The breadboard tests cover matching sizes, rotated edges, occupied seats, mat limits, independent rails, mounted parts and project reload.
+
+Run `node scripts/verify-avr-desktop.mjs src-tauri/target/release/pinflow-studio-3d.exe workspace` with Playwright Core and the Arduino AVR core installed. The test uses an isolated WebView2 profile.
+
+- Place a Nano as the first board. Choose New project and press Escape. Verify that the Nano and its board selection remain. Repeat and choose Discard changes to start a blank project.
+- Place an Uno and run an onboard LED sketch with no jumpers. Verify the AVR timer advances. Check Ctrl+K in Blocks and the Web Preview panel after closing Software updates.
+- Before replacing a project or deleting an entire assembly, check that Cancel has initial focus. Cancel and Escape must leave the original work intact.
 
 ## Instruments and performance
 
@@ -17,12 +36,19 @@ Open **Circuit → Show circuit tools → More circuit tools**. Choose **Multime
 | Check | Coverage and limits |
 |---|---|
 | Multimeter | Compare 5V to GND and reverse the leads. Check signed branch current, an open circuit, a short and series or parallel resistors. Resistance requires an isolated passive network. Continuity uses a 30 Ω threshold. |
-| Oscilloscope | A and B share COM. Test a known pulse train, disconnected references, timebase, scale and hold. The display samples the DC model at about 30 Hz. Fast edges can alias. Board timing data supplies PWM estimates when available. |
+| Oscilloscope | A and B share COM. Direct AVR probes capture edge times. ESP PWM uses reported frequency and duty. Known PWM-driven RC filters use a triggered steady-state estimate, verified at 5 kHz with both probe polarities. Other voltages sample the DC model at about 30 Hz and can alias. Acquisition pauses during startup. |
+| Audio and heat | Tested temperature-dependent DC winding resistance, bridge current limiting and thermal foldback. Parameters are estimates for miniature speakers. The model limits electrical power and does not reproduce every audible distortion. |
+| Wire losses | Enable wire losses and check the selected wire. The model estimates conductor temperature from current, copper cross section and passive cooling. Terminal resistance stays fixed. Rerouting a jumper preserves heat for the same endpoints. |
+| Software updates | Open Software updates in the project menu. Daily checks are opt-in. Install requires an explicit click and a saved, idle project. PinFlow rechecks the stable release, downloads the named setup file from GitHub and verifies its length and SHA-256 against release metadata before starting Windows Setup. Releases without a digest require manual download. |
+| Custom MJPEG | `scripts/verify-mjpeg.ts` and `tests/fixtures/StreamQA` passed in QEMU. Two sequences of 12 frames retained a handler-local counter, with and without Content-Length. The display requests one frame at a time. A different route or a 750 ms wait for the next request ends the current handler. The test uses a byte fixture for sequencing. |
 | File edits | Headless Edge blocked rename, deletion and parent folder moves with an unsaved draft. Repeated SD appends updated the live CSV chart. Run `scripts/verify-card-editors.mjs`. |
-| First simulation compile | Fresh workspaces on this PC took 42.6 s for Wi-Fi and 13.7 s for the rover with the installed ESP32 3.3.12 SDK. One rover run coincided with a host timeout and reported 1,026 s. The fast path requires verified matching assets. External libraries and sketches requiring prototype generation can fall back to Arduino CLI. |
+| First simulation compile | With the verified ESP32 3.3.12 SDK installed and the app build running, fresh board workspaces took 45.4 s for Wi-Fi and 45.6 s for the camera rover. StreamQA took 50.1 s separately. Timings exclude SDK installation and boot. Results vary with load and include paths. Third-party libraries and automatic prototype generation can require Arduino CLI. |
 | Two-board soak | In 600 s both QEMU boards completed 72 reconnects and 726 of 726 Bluetooth echoes. Combined private memory stayed at 211 MiB at the first and last sample. This check excludes WebView2 memory and longer runs. |
-| Windows EXE | The 47,725,568-byte executable passed `scripts/verify-avr-desktop.mjs` in `instruments` mode using the trimmer circuit. The check covered polarity, current, resistance lockout, both channels, timebase, vertical scale, hold, resume and Escape. |
-| Simulated rover | The release runner passed 483 requests and saved two distinct photos. The Edge test used a synthetic 30 FPS source. Across 24 press and release events, input to QEMU GPIO took 31 ms at the median, 49 ms at p95 and 74 ms at worst. The preview decoded 28.40 distinct frames/s. Neither target was sustained throughout. This bench does not measure physical input or full 3D redraw latency. |
+| Windows EXE | The 47,852,544-byte executable passed the desktop restart test with circuit, code and blocks. Uno D9 measured 5.000 Vpp at 490.2 Hz and 49.8% duty. The instruments test covered the update dialog, meter polarity, current, resistance lockout, both channels, timebase, vertical scale, hold, resume and Escape. |
+| Render performance | On Intel UHD 620 the original and new EXEs averaged 47.9 and 47.4 ms per display callback over the first 12 frames of 4WD. The new EXE averaged 29.4 callbacks/s over the next 5 s. The 4-DOF zoom test measured 36.7 and 16.3 ms per step. Dragging with 17 existing wires measured 52.5 and 43.5 ms per pointer event. These are short samples of UI scheduling, not GPU present timings. |
+| Desktop multi-board | Two Uno R3s and one Nano ran together for 180 seconds. All 36 checks saw active serial output, three running boards and no page errors. Each board stopped, restarted and reset individually. All three code tabs passed. Six sampled JS heap readings ranged from 111 to 124 MiB. |
+| Simulated rover under load | With the desktop multi-board test running, 2,284 requests passed. The rover rejected a stale turn after stop and saved two distinct photos. Across 120 press and release events, input to QEMU GPIO took 51 ms at the median, 182 ms at p95 and 750 ms at worst. Edge decoded 26.18 frames/s with 26.13 distinct frames/s. Both rover runs used a synthetic 30 FPS camera and exclude physical input and full 3D redraw latency. |
+| Simulated rover alone | 2,317 requests passed with two separate captures and stale command rejection. The same 120 events measured 24 ms median, 35 ms p95 and 83 ms maximum input to QEMU GPIO. Edge averaged 30.00 distinct frames/s. The 50 ms limit was exceeded on individual events even in this run. |
 
 ## Earlier Windows desktop results
 
@@ -66,7 +92,7 @@ For the camera checks, import the supplied Live Camera sketch into the ESP32-CAM
 
 ## Enhancements
 
-1. **P1 — Sustained video.** Measure a moving rover and concurrent controls over a longer run. The browser requests one JPEG at a time. After the first multipart frame matches the sensor, the preview reads that source directly. Sketch code inside the stream loop does not execute once per preview frame. Processed frames that differ from the sensor continue through firmware.
-2. **P2 — Header coverage.** The preview forwards Content-Disposition and supplies its own cache and security headers. Additional sketch response headers require individual support.
-3. **P2 — Split large frontend bundles.** Lazy-load the editor, 3D tools, and camera tooling to reduce initial load time. Vite currently warns that a generated chunk exceeds 500 kB.
-4. **P3 — Windows clean-launch smoke test.** Verify first launch, missing-resource handling, and project open/save from the built EXE.
+1. **Video.** Check time from user input to visible motion in the rendered scene. Fast MJPEG preview is opt-in for raw streams and skips subsequent firmware processing after a matching first frame.
+2. **Header coverage.** Preview forwards Content-Disposition, ETag, Last-Modified, language, retry, range and selected X- headers. Browser policy and cache headers remain under PinFlow control.
+3. **Startup.** Startup code is about 225 kB before compression. The application, Three.js and Blockly are split out. The libraries still exceed 500 kB each and load when the workspace opens.
+4. **Windows release.** The release workflow uses a separate clean runner to install, check both cores and restart with a project. This remains unverified until a workflow run completes. Locally run `node scripts/verify-avr-desktop.mjs releases/PinFlow-Studio.exe startup` for the restart check alone.

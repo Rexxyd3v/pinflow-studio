@@ -6,7 +6,22 @@ import {advanceVehicle,vehicleMass} from '../src/robotics/robotMotion.ts';
 import {armCargo,pickups} from '../src/robotics/armCargo.ts';
 import {armPose} from '../src/robotics/robotArm.ts';
 import {solveDC} from '../src/electronics/dc.ts';
-import {boardProtection,pwmRipple} from '../src/electronics/physicalEffects.ts';
+import {boardProtection,pwmRipple,wireTemperature,routedOhms} from '../src/electronics/physicalEffects.ts';
+import {powerExample} from '../src/circuit/bench.ts';
+
+test('wire heat follows the endpoints, cools at idle and changes only conductor resistance',()=>{
+  const layout=powerExample(),wire=layout.wires[0];
+  const hot={},cool={};
+  const cold=routedOhms(layout);
+  const temp=wireTemperature(wire,1000,{},hot,15);
+  const solid=wireTemperature({...wire,solid:true},1000,{}, {},15);
+  assert.ok(temp>solid&&solid>25);
+  assert.ok(routedOhms(layout,hot)[0]>cold[0]);
+  assert.equal(routedOhms(layout,hot)[1],cold[1]);
+  const t=wireTemperature({...wire,a:wire.b,b:wire.a},0,hot,cool,5);
+  assert.ok(t<temp&&t>25);
+  assert.equal(routedOhms(layout),cold);
+});
 
 test('DFPlayer BUSY follows playback even when the audio sample is silent',()=>{
   const file=new URL('../examples/DFPlayer-Mini.pinflow.json',import.meta.url);

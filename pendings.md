@@ -163,6 +163,9 @@ First simulation compile on Windows, Core i5-8350U, 24 GB RAM, Arduino ESP32 3.3
 
 ### ESP performance verification
 
+- [x] Compared two 120-event rover runs with the same synthetic camera. Alone, the rover averaged 30.00 distinct FPS and 35 ms p95 GPIO latency. During the three-board desktop test, it averaged 26.13 distinct FPS and 182 ms p95. See [QA results](QA-TEST-PLAN.md) for the scope of the measurements.
+- [ ] Reduce frame drops and long control delays during simultaneous simulation. Repeat both scenarios with `--rover --controller --stress --stale --sustained`.
+
 - [x] Fresh simulation workspaces with the prebuilt SDK and two boards active took 43.76 s for Wi-Fi and 52.55 s for the camera rover. The updated steering sketch took 37.44 s in a separate empty workspace with no running boards. Toolchain installation and SDK generation are excluded. Arbitrary library sets and cold machines still need coverage.
 - [x] Ran [two-board stress](scripts/soak-esp.ts) for 900 s on the earlier bridge. All 708 Bluetooth echoes returned across 70 reconnect cycles with 2,117 GPIO transitions. Rechecked the updated bridge for 75 s while the rover ran. All 44 echoes returned across four reconnect cycles.
 - [x] Ran [controller verification](scripts/verify-camera.mjs) with `--rover --controller --stress --stale`, two background QEMU boards, compiled 2WD firmware and a synthetic 30 FPS webcam. Twelve turns with releases yielded 30.23 changed JPEG frames/s. DOM event to QEMU GPIO latency was 21 ms median, 36 ms p95 and 46 ms maximum. Confirmed two SD photos and rejection of an old turn after STOP.

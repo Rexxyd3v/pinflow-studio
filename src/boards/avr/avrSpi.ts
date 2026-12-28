@@ -1,7 +1,7 @@
 import {AVRSPI,spiConfig,portBConfig,type CPU} from 'avr8js';
 import type {SpiPort} from '../../simulation/spi.ts';
 
-export function installSpi(cpu:CPU,port:SpiPort,lowPins:()=>number[],mega=false){
+export function installSpi(cpu:CPU,port:SpiPort,lowPins:()=>number[],mega=false,display?:import("../../electronics/lcd.ts").LcdNetwork){
   const outputMask=mega?6:0x28,misoMask=mega?8:16;
   const spi=new AVRSPI(cpu,mega?{...spiConfig,spiInterrupt:48}:spiConfig,16_000_000);
   const {SPCR,SPSR,SPDR}=spiConfig;
@@ -41,6 +41,9 @@ export function installSpi(cpu:CPU,port:SpiPort,lowPins:()=>number[],mega=false)
     const low=lowPins();
     const ddr=cpu.data[portBConfig.DDR];
     if((ddr&outputMask)!==outputMask){
+      pending=0;cpu.addClockEvent(()=>spi.completeTransfer(255),spi.transferCycles);return;
+    }
+    if(display?.spiByte(byte,low,mega?51:11,mega?52:13,!(cpu.data[SPCR]&0x2c))){
       pending=0;cpu.addClockEvent(()=>spi.completeTransfer(255),spi.transferCycles);return;
     }
     if(port.cards?.size){

@@ -54,10 +54,11 @@ export class RadioDevice {
   }
 }
 
-export type ResponseData={status:number;type:string;body:string;disposition?:string;multipart?:boolean};
+type Metadata={disposition?:string;headers?:Record<string,string>;multipart?:boolean;continuation?:number};
+export type ResponseData={status:number;type:string;body:string}&Metadata;
 export type OutboundHttp=(url:string,method:string,body:string,headers:Record<string,string>,tls?:{verify:boolean;ca:string})=>Promise<ResponseData>;
 type PartialResponse={total:number;received:number;data:ResponseData};
-type Job={partial?:PartialResponse;binary?:{total:number;bytes:number[];status:number;type:string};target:RadioDevice;source?:RadioDevice;network:Network;disposition?:string;multipart?:boolean;finish:(result:ResponseData)=>void};
+type Job={partial?:PartialResponse;binary?:{total:number;bytes:Uint8Array;offset:number;status:number;type:string};target:RadioDevice;source?:RadioDevice;network:Network;finish:(result:ResponseData)=>void}&Metadata;
 const error=(status:number,body:string)=>({status,type:'text/plain',body});
 const phone='@phone';
 /** One transport per circuit. Virtual DNS/sockets never access host networking. */
@@ -173,7 +174,7 @@ export class RadioNetwork {
     return [...this.devices.values()].flatMap(d=>d.addresses.filter(ip=>this.joined(ip)).flatMap(ip=>[...d.ports].map(port=>
       ({label:d.label,url:'http://'+ip+(port===80?'':':'+port)+'/'}))));
   }
-  async request(address:string,method='GET',body='',source?:RadioDevice,headers:Record<string,string>={},tls?:{verify:boolean;ca:string}):Promise<ResponseData>{
+  async request(address:string,method='GET',body='',source?:RadioDevice,headers:Record<string,string>={},tls?:{verify:boolean;ca:string},previous?:number):Promise<ResponseData>{
     let url:URL;
     try{url=new URL(address);}catch{return error(400,'Enter a virtual HTTP address');}
     if(!['http:','https:'].includes(url.protocol)||url.username||url.password||!/^[A-Z]{3,12}$/.test(method))return error(400,'Invalid HTTP request');
@@ -188,7 +189,8 @@ export class RadioNetwork {
     const port=Number(url.port||80);
     if(!d.ports.has(port))return error(503,'No server listening on this port');
     const id=++this.next;
-    if(this.jobs.size>=32||!d.send(['http',port,id,method,(url.pathname+url.search).replaceAll('|','%7C'),body].join('|')))
+    const verb=previous&&!source&&method==='GET'?'NEXT:'+previous:method;
+    if(this.jobs.size>=32||!d.send(['http',port,id,verb,(url.pathname+url.search).replaceAll('|','%7C'),body].join('|')))
       return error(413,'Simulation queue full or request exceeds 4 KiB');
     return new Promise(resolve=>{
       const timer=setTimeout(()=>this.jobs.get(id)?.finish(error(504,'Timeout. Check server.handleClient() in loop().')),6000);
@@ -196,9 +198,13 @@ export class RadioNetwork {
       this.jobs.set(id,{target:d,source,network:net,finish:result=>{
         const job=this.jobs.get(id);
         clearTimeout(timer);this.jobs.delete(id);
+        if(job?.headers)result.headers=job.headers;
         if(job && result.status>=200 && result.status<300){
           if(job.disposition)result.disposition=job.disposition;
-          if(job.multipart && result.type==='image/jpeg')result.multipart=true;
+          if(job.multipart && result.type==='image/jpeg'){
+            result.multipart=true;
+            result.continuation=id;
+          }
         }
         resolve(result);
       }});
@@ -338,9 +344,16 @@ export class RadioNetwork {
         if(op==='multipart')job.multipart=true;
         else {
           // Other transport and security headers remain controlled by WebView2.
-          const header=b.split('\r\n').find(line=>/^content-disposition:/i.test(line));
-          const value=header?.slice(header.indexOf(':')+1).trim();
-          if(value&&/^[\x20-\x7e]{1,1024}$/.test(value))job.disposition=value;
+          for(const line of b.split('\r\n')){
+            const colon=line.indexOf(':');
+            if(colon<1)continue;
+            const key=line.slice(0,colon).toLowerCase(),value=line.slice(colon+1).trim();
+            if(!/^[\x20-\x7e]{1,1024}$/.test(value))continue;
+            if(key==='content-disposition')job.disposition=value;
+            else if(/^(?:etag|last-modified|content-language|retry-after|allow|content-range|accept-ranges|x-[a-z0-9-]{1,64})$/.test(key)
+              &&!['x-content-type-options','x-frame-options','x-xss-protection'].includes(key))
+              (job.headers??={})[key]=value;
+          }
         }
         break;
       }
@@ -351,13 +364,13 @@ export class RadioNetwork {
           const size=+total;
           if(!Number.isSafeInteger(size)||size<1||size>512*1024||!(/^(?:[a-f0-9]{2})+$/i).test(hex)||hex.length>3000||
             !/^[\w.+-]+\/[\w.+-]+$/.test(type)){job.finish(error(502,'Invalid binary response'));break;}
-          const part=job.binary??={total:size,bytes:[],status:+status,type};
-          if(part.total!==size||part.bytes.length!==+offset||part.status!==+status||part.type!==type||
-            part.bytes.length+hex.length/2>size){job.finish(error(502,'Invalid binary fragment'));break;}
-          for(let i=0;i<hex.length;i+=2)part.bytes.push(parseInt(hex.slice(i,i+2),16));
-          if(part.bytes.length===size){
+          const part=job.binary??={total:size,bytes:new Uint8Array(size),offset:0,status:+status,type};
+          if(part.total!==size||part.offset!==+offset||part.status!==+status||part.type!==type||
+            part.offset+hex.length/2>size){job.finish(error(502,'Invalid binary fragment'));break;}
+          for(let i=0;i<hex.length;i+=2)part.bytes[part.offset++]=parseInt(hex.slice(i,i+2),16);
+          if(part.offset===size){
             let raw='';
-            for(let i=0;i<size;i+=8192)raw+=String.fromCharCode(...part.bytes.slice(i,i+8192));
+            for(let i=0;i<size;i+=8192)raw+=String.fromCharCode(...part.bytes.subarray(i,i+8192));
             job.finish({status:part.status,type:part.type,body:'data:'+part.type+';base64,'+btoa(raw)});
           }
           break;

@@ -89,6 +89,20 @@ test('Closing, changing tabs and a malformed latest autosave retain the previous
   assert.equal(restored.project.code,one.code);
 });
 
+test('A missing main record still recovers the previous circuit, blocks and sketch',t=>{
+  const values=memory(t);
+  const project={...blankProject(),name:'Rover',code:'void loop(){}'};
+  saveSession(project,true);
+  saveSession({...project,name:'Edited'},true);
+  values.delete('pinflow.session.1');
+  const restored=startSession();
+  assert.equal(restored.dirty,true);
+  assert.match(restored.warning!,/missing/);
+  assert.deepEqual(restored.project.workspace,project.workspace);
+  assert.deepEqual(restored.project.circuit,project.circuit);
+  assert.equal(restored.project.code,project.code);
+});
+
 test('A full storage quota cannot discard the only good copy when retry fails',t=>{
   const values=memory(t);
   const one={...blankProject(),name:'First'};

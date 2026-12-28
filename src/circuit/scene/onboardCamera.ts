@@ -47,20 +47,47 @@ export function connectCamera(renderer:T.WebGLRenderer,scene:T.Scene,groups:Reco
   let image:ImageData|undefined;
   let lastBoard="",lastRevision=-1;
   let lastContext:CanvasRenderingContext2D|undefined;
-  const unregister=registerSceneCamera((board,ctx)=>{
+  // Keep at most one GPU readback in flight. A still requested by firmware
+  // always uses the current scene. Live playback presents the last completed frame.
+  type Readback={revision:number;pixels:Uint8Array<ArrayBuffer>;ready:boolean};
+  let pending:Readback|undefined;
+  let asyncRead=true;
+  const unregister=registerSceneCamera((board,ctx,still)=>{
     const data=layout(),key=accessory(data,board,'ovLens');
     const lens=key&&groups[key];
     if(!lens||!lens.visible||!lens.parent||renderer.getContext().isContextLost())return false;
     const angle=T.MathUtils.degToRad(data.parts[board].tilt??0);
     const {width,height}=ctx.canvas;
+    const rev=revision();
+    let changed=false;
+    if(pending&&(still||board!==lastBoard||ctx!==lastContext)){
+      // An interrupted transfer still owns its destination until its fence fires.
+      if(!pending.ready)pixels=new Uint8Array(width*height*4);
+      pending=undefined;
+    }
     if(!image||!target||target.width!==width||target.height!==height){
+      pending=undefined;
+      lastContext=undefined;
       target?.dispose();
       target=new T.WebGLRenderTarget(width,height,{colorSpace:T.SRGBColorSpace});
       pixels=new Uint8Array(width*height*4);
       image=ctx.createImageData(width,height);
-    }else if(lastBoard===board&&lastRevision===revision()){
-      // No new scene render since the last readback (e.g. a parked rover).
-      if(ctx===lastContext)return 'unchanged';
+    }
+    const present=(bytes:Uint8Array,version:number)=>{
+      const stride=width*4;
+      for(let y=0;y<height;y++)image!.data.set(bytes.subarray(y*stride,(y+1)*stride),(height-y-1)*stride);
+      ctx.putImageData(image!,0,0);
+      lastBoard=board;lastRevision=version;lastContext=ctx;
+      changed=true;
+    };
+    if(pending){
+      if(!pending.ready)return 'unchanged';
+      present(pending.pixels,pending.revision);
+      pixels=pending.pixels;
+      pending=undefined;
+    }
+    if(lastBoard===board&&lastRevision===rev&&lastContext){
+      if(ctx===lastContext)return changed||'unchanged';
       ctx.putImageData(image,0,0);
       lastContext=ctx;
       return true;
@@ -78,6 +105,16 @@ export function connectCamera(renderer:T.WebGLRenderer,scene:T.Scene,groups:Reco
       renderer.shadowMap.needsUpdate=false;
       renderer.setRenderTarget(target);
       renderer.render(scene,eye);
+      if(!still&&asyncRead&&lastBoard===board&&lastContext===ctx&&renderer.readRenderTargetPixelsAsync){
+        const task:Readback={revision:rev,pixels,ready:false};
+        pending=task;
+        void renderer.readRenderTargetPixelsAsync(target,0,0,width,height,task.pixels)
+          .then(()=>{task.ready=true;})
+          .catch(()=>{if(pending===task){pending=undefined;asyncRead=false;}});
+        const gl=renderer.getContext() as WebGL2RenderingContext;
+        gl.bindBuffer(gl.PIXEL_PACK_BUFFER,null);
+        return changed||'unchanged';
+      }
       renderer.readRenderTargetPixels(target,0,0,width,height,pixels);
     }finally{
       renderer.setRenderTarget(before);
@@ -85,13 +122,8 @@ export function connectCamera(renderer:T.WebGLRenderer,scene:T.Scene,groups:Reco
       lens.visible=true;
       scene.background=background;
     }
-    const stride=width*4;
-    for(let y=0;y<height;y++)image.data.set(pixels.subarray(y*stride,(y+1)*stride),(height-y-1)*stride);
-    lastBoard=board;
-    lastRevision=revision();
-    lastContext=ctx;
-    ctx.putImageData(image,0,0);
+    present(pixels,rev);
     return true;
   });
-  return ()=>{unregister();target?.dispose();};
+  return ()=>{unregister();pending=undefined;target?.dispose();};
 }

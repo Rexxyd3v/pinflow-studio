@@ -19,7 +19,7 @@ function streamCamera(path, endpoint) {
     function loaded() {
       clearTimeout(timer);
       const now = performance.now();
-      deadline = Math.max(now, deadline + 1000 / 30);
+      deadline = Math.max(now - 12, deadline + 1000 / 30);
       timer = setTimeout(request, Math.max(0, deadline - now));
     }
     function failed() {

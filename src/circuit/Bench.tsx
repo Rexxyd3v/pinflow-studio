@@ -1,6 +1,11 @@
+import {isLogic,logicChips,partNumber} from '../electronics/logicIC.ts';
+import {singleGateProbe} from './logicProbe.ts';
 import {selectionSet,transformSelection,duplicateSelection,groupSelection,dragDelta,removeSelection,detachCarrier} from './selection.ts';
+import {extendBreadboard,snapBreadboard} from './breadboardJoin.ts';
+import {isBreadboard,separateBreadboard,removePart,resizeResistor,fitsDiode,fitsLeadChange} from './bench.ts';
+import {hasLeads,leadTypes} from './freeLeads.ts';
 import {connectedNet} from '../electronics/dc.ts';
-import {fitsMat,placeNear,sdPins,stackPart,topOf,supports} from './bench.ts';
+import {editProbe,localPoint,fitsMat,placeNear,sdPins,stackPart,topOf,supports} from './bench.ts';
 import {matLabel,matOptions,matPoint,insideMat,type MatSize} from './mat.ts';
 import {perfKind} from './perfboard.ts';
 import {SolderEditor} from './SolderEditor.tsx';
@@ -25,21 +30,27 @@ import type {LcdFrames} from '../electronics/lcd.ts';
 import { solveDC } from '../electronics/dc';
 import {Instruments,type Leads,type Lead,type Tool} from './Instruments';
 import { servoTarget } from '../electronics/servo.ts';
-import { defaultOhms,ledLimits,ledProfile } from '../electronics/componentValues.ts';
+import { defaultOhms,ledLimits,ledProfile,resistorPackage,resistorPackages } from '../electronics/componentValues.ts';
 import { LedColorField,ResistorValueField,WireColors } from './PartSettings.tsx';
 import { buzzerStates,type Tones } from '../electronics/buzzer';
 import { useBuzzerAudio } from '../audio/useBuzzerAudio';
 import {useServoAudio} from '../audio/useServoAudio';
 import { createBench } from './scene/benchScene';
+import {turnScrew,type ScrewDrag} from './scene/vrefScrew.ts';
 import './bench.css';
 import { ComponentLibrary, useCatalog } from './ComponentLibrary';
-import {partName,thumbnail,type Item} from './componentCatalog';
+import {SensorMonitor} from './SensorMonitor';
+import {isBareSensor,isSensor} from '../electronics/sensors.ts';
+import {TransistorMonitor} from './TransistorMonitor';
+import {isTransistor} from '../electronics/transistors';
+import {catalogItem,deviceLabel,partName,thumbnail,type Item,isDiodePreset,diodePresets} from './componentCatalog';
 import {Copy, Ellipsis, Hand, MousePointer2, Orbit, PanelLeftOpen, Redo2, Spline, Star} from 'lucide-react';
 import './circuit-ui.css';
 
 type Drag = {x:number;y:number;id:number;moved?:boolean} & (
-  {dial:string; initial:number; changed?:boolean} |
-  {part:string; origin:Point; result?:Layout; blocked?:string} | {start:string;index:number} |
+  {probe:string;bend?:{slot:number;replace:boolean};height:number;origin:Point;result?:Layout} |
+  {dial:string; initial:number; changed?:boolean; screw?:ScrewDrag} |
+  {part:string; origin:Point; result?:Layout; blocked?:string; joining?:boolean} | {start:string;index:number} |
   {index:number; height:number; slot:number; replace:boolean; result?:Layout}
 );
 
@@ -47,7 +58,8 @@ type Drag = {x:number;y:number;id:number;moved?:boolean} & (
 const dropOffsets=Array.from({length:61*55},(_,i)=>({dx:(Math.floor(i/55)-30)*5,dz:(i%55-27)*5}))
   .sort((a,b)=>a.dx*a.dx+a.dz*a.dz-b.dx*b.dx-b.dz*b.dz);
 
-export default function Bench({saveProject,cameras,cameraControl,tracks,muteTracks,openSketch,feedback,layout,setLayout,avrKey,pullups,tx,rx,esp,buttons,tones,pwm,drives,servoPulseUs,frames,outputs,driven,running,dc,power,reportDigital,reportIssue,library,inspector,onPanel,onSnapshot}:{
+export default function Bench({confirmAction,saveProject,cameras,cameraControl,tracks,muteTracks,openSketch,feedback,layout,setLayout,avrKey,pullups,tx,rx,esp,buttons,tones,pwm,drives,servoPulseUs,frames,outputs,driven,running,starting,workerFor,dc,power,reportDigital,reportIssue,library,inspector,onPanel,onSnapshot}:{
+  confirmAction:import('../app/ConfirmAction').ConfirmAction;
   saveProject?:(as:boolean,circuit:Layout)=>Promise<string>;
   cameras?:LiveBoard[];
   cameraControl?:(key:string)=>CameraControls|undefined;
@@ -58,7 +70,7 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
   tones?:Tones;
   pwm?:Record<number,number>;drives?:BoardDrive[];
   servoPulseUs?:Record<number,number>;frames?:LcdFrames;
-  outputs:number;running:boolean;library:boolean;inspector:'all'|'part'|'';onPanel:(panel:'all'|'part'|'library'|'')=>void;
+  outputs:number;running:boolean;starting:boolean;workerFor:(key:string)=>Worker|undefined;library:boolean;inspector:'all'|'part'|'';onPanel:(panel:'all'|'part'|'library'|'')=>void;
   onSnapshot:(image:string)=>void;driven:number;dc:boolean;power:()=>void;reportDigital:(used:boolean)=>void;reportIssue:(message:string)=>void;
 }) {
   const catalog=useCatalog();
@@ -96,7 +108,7 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
   const [future,setFuture]=useState<Layout[]>([]);
   const [adding,add]=useState<Item>();
   const [ghost,setGhost]=useState<Point>();
-  const [placement,setPlacement]=useState<''|'ready'|'blocked'>('');
+  const [placement,setPlacement]=useState<''|'ready'|'blocked'|'join'>('');
   const [context,setContext]=useState<{left:number;top:number}>();
   const rightDown=useRef<{x:number;y:number}|null>(null);
   const canvas=useRef<HTMLCanvasElement>(null);
@@ -136,8 +148,12 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
   useEffect(()=>{if(inspector==='part'&&!selectedPart)onPanel('')},[inspector,selectedPart]);
   const wireFlat=selectedWire?.flat??layout.flat??selectedWire?.solid??false;
   const selectedProperties=layout.parts[selectedPart];
+  const breadboard=isBreadboard(selectedPart);
+  const clipped=breadboard&&!!selectedProperties?.clips?.length;
+  const joinedHint='Breadboards joined · Use jumpers to connect their circuits';
   const selectedKind=selectedPart?kindOf(selectedPart):undefined;
-  const halfTurn=selectedProperties?.holes&&selectedKind&&(isCarrier(selectedKind)||selectedKind==='dfPlayer'||selectedKind==='sdModule');
+  const resistorBody=selectedKind==='resistor'?resistorPackage(selectedProperties.resistorWatts):undefined;
+  const halfTurn=selectedProperties?.holes&&selectedKind&&(isLogic(selectedKind)||isTransistor(selectedKind)||isBareSensor(selectedKind)||isCarrier(selectedKind)||selectedKind==='oled'||selectedKind==='oledSpi'||selectedKind==='dfPlayer'||selectedKind==='sdModule');
   const moveAsGroup=(key:string)=>chosen.length>1&&!chosen.every(id=>id===key||layout.parts[id]?.reader===key);
   const mounted=selectedPart && Object.values(layout.parts).some(p=>p.holes && byId.get(p.holes[0])?.part===selectedPart);
   const [notice,tell]=useState('');
@@ -146,7 +162,17 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
 
   const [status,setStatus]=useState('Loading models…');
   const [test,setTest]=useState(false);
-  const [pressed,setPressed]=useState<ReadonlySet<string>>(new Set());
+  // A finger, mouse and keyboard can hold separate switches, or the same one.
+  const [held,setHeld]=useState<ReadonlyMap<number|string,string>>(new Map());
+  const [latched,setLatched]=useState<ReadonlySet<string>>(new Set());
+  const pressed=useMemo(()=>new Set([...held.values(),...latched]),[held,latched]);
+  function latchButton(key:string,down:boolean){
+    setLatched(previous=>{
+      const next=new Set(previous);
+      if(down)next.add(key);else next.delete(key);
+      return next;
+    });
+  }
   const [manual,setDistances]=useState<Record<string,number|null>>({});
   const [observed,observe]=useState<Record<string,number|null>>({});
   const env=layout.physics??{};
@@ -166,26 +192,37 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
     if(next.physics.light===undefined)delete next.physics.light;
     setFuture([]);setLayout(next);scene.current?.update(next);
   }
-  function press(key:string,down:boolean) {
-    setPressed(previous=>{
-      if(previous.has(key)===down) return previous;
-      const next=new Set(previous);
-      if(down) next.add(key); else next.delete(key);
+  function contact(source:number|string,key?:string) {
+    setHeld(previous=>{
+      if(previous.get(source)===key)return previous;
+      const next=new Map(previous);
+      if(key)next.set(source,key);else next.delete(source);
       return next;
     });
   }
+  function switchHandlers(key:string):React.ButtonHTMLAttributes<HTMLButtonElement>{
+    const release=(e:React.PointerEvent)=>contact(e.pointerId);
+    return {
+      onPointerDown:e=>{
+        if(e.button!==0)return;
+        e.currentTarget.setPointerCapture(e.pointerId);
+        contact(e.pointerId,key);
+      },
+      onLostPointerCapture:release,onPointerUp:release,onPointerCancel:release,
+      onKeyDown:e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();contact(key,key)}},
+      onKeyUp:e=>{if(e.key===' '||e.key==='Enter')contact(key)},
+      onBlur:()=>contact(key),
+    };
+  }
   const [previewAngles,previewServo]=useState<Record<string,number>>({});
   const drag=useRef<Drag|null>(null);
-  const heldButton=useRef<{key:string;pointer:number}|null>(null);
-  function releaseButton(pointer?:number) {
-    const held=heldButton.current;
-    if(!held || (pointer!==undefined && pointer!==held.pointer)) return;
-    heldButton.current=null;
-    press(held.key,false);
+  function releaseButton(pointer:number) {
+    if(!held.has(pointer))return;
+    contact(pointer);
     tell('');
   }
   useEffect(()=>{
-    const release=()=>{releaseButton();setPressed(new Set());};
+    const release=()=>{setHeld(new Map());tell('')};
     window.addEventListener('blur',release);
     return ()=>window.removeEventListener('blur',release);
   },[]);
@@ -221,7 +258,7 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
   },[bursts]);
   const powered=running||test;
   useEffect(()=>{
-    reportDigital(Object.keys(layout.parts).some(k=>['nano','mega','lcd','servo','sonar','button','trimmer'].includes(kindOf(k))&&!layout.parts[k].hidden) || layout.wires.some(w=>[w.a,w.b].some(id=>/^(U\d+ )?(?:D\d+|A[0-5])$/.test(id))));
+    reportDigital(Object.keys(layout.parts).some(k=>!layout.parts[k].hidden&&(isLogic(kindOf(k))||['nano','mega','lcd','oled','oledSpi','servo','sonar','button','trimmer'].includes(kindOf(k)))) || layout.wires.some(w=>[w.a,w.b].some(id=>/^(U\d+ )?(?:D\d+|A[0-5])$/.test(id))));
   },[layout,reportDigital]);
   const [storedCharge,setCharge]=useState<Charge>({});
   // Start relays on NC. Advance contacts only after one accepted solver step.
@@ -246,8 +283,13 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
   const stripNames=useMemo(()=>{
     const names=new Map<string,string>();
     for(const r of result.esp) for(const pin of r.contacts) if(pin.hole) names.set(net(pin.hole),pin.id);
+    for(const {key,kind} of result.logicICs)layout.parts[key].holes?.forEach((hole,i)=>{
+      const n=logicChips[kind].leads[i],id=net(hole);
+      const label=key.toUpperCase()+' · '+n+' '+logicChips[kind].names[n];
+      names.set(id,names.has(id)?names.get(id)+' / '+label:label);
+    });
     return names;
-  },[result.esp]);
+  },[result.esp,result.logicICs,layout.parts]);
   useEffect(()=>{
     feedback.current={distances,charge,failed};
     return ()=>{feedback.current=undefined;};
@@ -296,6 +338,10 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
 
   const rgbParts=Object.keys(layout.parts).filter(key=>kindOf(key)==='rgb'&&!layout.parts[key].hidden);
   const buttonParts=Object.keys(layout.parts).filter(key=>kindOf(key)==='button'&&!layout.parts[key].hidden);
+  const testing=powered && !!buttonParts.length && !!result.logicICs.length && !pending && !adding && !selectedWire;
+  const showSwitches=testing && chosen.length<=1 && (!selectedKind||selectedKind==='button'||isLogic(selectedKind));
+  const probe=useMemo(()=>testing?singleGateProbe(layout,selectedPart):undefined,[testing,layout,selectedPart]);
+  const measured=probe&&result.logicICs.find(ic=>ic.key===probe.key);
   const lampReadings=useMemo(()=>{
     const readings=result.readings;
     const pwmPins=Object.keys(pwm??{});
@@ -320,6 +366,9 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
   const wasPowered=useRef(false);
   useEffect(()=>{
     if(wasPowered.current && !powered) {
+      setHeld(new Map());
+      setLatched(new Set());
+      tell('');
       previewServo(Object.fromEntries(result.servos.map(({key})=>[key,scene.current?.servoAngle(key)??90])));
     }
     wasPowered.current=powered;
@@ -350,7 +399,7 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
     ? Object.keys(servoPulseUs).filter(pin=>!result.servos.some(servo=>servo.pin===Number(pin))).map(pin=>channelName(Number(pin),drives))
     : [];
   const espIssue=powered?result.esp.find(r=>r.issue)?.issue:'';
-  useEffect(()=>scene.current?.espLamps(result.esp,powered,avrKey,tx,rx,drives),[result.esp,powered,avrKey,tx,rx,status]);
+  useEffect(()=>scene.current?.espLamps(result.esp,powered,avrKey,tx,rx,drives),[result.esp,powered,avrKey,tx,rx,status,drives]);
   const fault=powered?result.fault:'';
   const damage=failed.size?'Failed parts · '+[...failed].join(', '):'';
   useEffect(()=>{
@@ -401,6 +450,8 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
     }
     scene.current?.paintRgb(levels);
   },[rgbReadings,powered,fault,status,layout]);
+  useEffect(()=>scene.current?.peripheralLights(result.displays,result.players,powered),[result.displays,result.players,powered,status]);
+  useEffect(()=>scene.current?.sensorLights(result.sensorReadings,powered),[result.sensorReadings,powered,status]);
   useEffect(()=>scene.current?.powerDevices(result.devices,powered),[result.devices,powered,status]);
   useEffect(()=>scene.current?.pressButtons(pressed),[pressed,status,layout]);
   useEffect(()=>scene.current?.display(result.bus,frames??{},powered),[result.bus,frames,powered,status]);
@@ -420,9 +471,11 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
     pick(undefined);
     setContext(undefined);setPlacement('');
     setMenu('');setPan(false);
-    releaseButton();
+    setHeld(old=>old.size?new Map():old);
     add(undefined);
     setGhost(undefined);
+    if(canvas.current)canvas.current.style.cursor='';
+    if(drag.current&&'probe' in drag.current)scene.current?.previewProbe(layout,drag.current.probe);
     drag.current=null;
     if(scene.current) {
       scene.current.controls.enabled=true;
@@ -450,7 +503,7 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
     const present=(key:string)=>next.parts[key]&&!next.parts[key].hidden;
     if([...failed].some(id=>!present(id.split(':')[0])))
       setFailed(new Set([...failed].filter(id=>present(id.split(':')[0]))));
-    if([...pressed].some(key=>!present(key))) setPressed(new Set([...pressed].filter(present)));
+    if([...latched].some(key=>!present(key))) setLatched(new Set([...latched].filter(present)));
     if(Object.keys(previewAngles).some(key=>!next.parts[key]||next.parts[key].hidden))
       previewServo(Object.fromEntries(Object.entries(previewAngles).filter(([key])=>next.parts[key]&&!next.parts[key].hidden)));
     setLayout(next);
@@ -459,8 +512,25 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
   }
   const sliding=useRef(false);
   function adjustDevice(key:string,patch:Partial<Point>,remember=true) {
-    if(remember){setFuture([]);setHistory(old=>[...old.slice(-39),layout]);}
     const next={...layout,parts:{...layout.parts,[key]:{...layout.parts[key],...patch}}};
+    if(('probeOffset' in patch||'probeBends' in patch)&&!editProbe(layout,key,patch)){
+      tell('Clear space for the probe first.');
+      return;
+    }
+    if(patch.diode&&!fitsDiode(layout,key,patch.diode)){
+      tell('Move the diode to make room for this larger package.');
+      return;
+    }
+    if('leadBends' in patch){
+      const conflict=plugConflict(next,layout);
+      if(conflict||!fitsLeadChange(layout,key,patch)){
+        tell(conflict||'Move this part to make room for its pins.');
+        sliding.current=false;
+        return;
+      }
+      tell('');
+    }
+    if(remember){setFuture([]);setHistory(old=>[...old.slice(-39),layout]);}
     setLayout(next);
     if(patch.tilt!==undefined)scene.current?.adjustTilt(next,key);
     else if(patch.lux===undefined && patch.setpoint===undefined) scene.current?.update(next);
@@ -495,15 +565,18 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
   function deleteSelection() {
     if(selectedWire) remove(selected);
     else if(selectedPart){
-      const next=removeSelection(layout,chosen.length?chosen:[selectedPart]);
+      // The latches move together, but deleting one board keeps its neighbours.
+      const next=clipped?removePart(layout,selectedPart):
+        removeSelection(layout,chosen.length?chosen:[selectedPart]);
       if(!apply(next))return;
       if(Object.values(layout.parts).some(p=>p.deck===selectedPart))tell('Chassis removed. Parts and wiring kept.');
       else if(Object.values(layout.parts).some(p=>p.reader===selectedPart))tell('Reader removed. microSD card kept.');
     }
   }
-  function deleteAssembly(){
+  async function deleteAssembly(){
     const ids=selectionSet(layout,[selectedPart]);
-    if(ids.size<2||!window.confirm('Delete all '+ids.size+' parts in this assembly and their connected wires?'))return;
+    if(ids.size<2||!await confirmAction('Delete assembly?',
+      'This removes all '+ids.size+' parts in this assembly and their connected wires.','Delete assembly'))return;
     apply(removeSelection(layout,ids,true));
   }
   function detach(){
@@ -517,6 +590,20 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
     if(!apply(result.layout))return;
     setChosen(result.keys);selectOne(result.keys.at(-1)??-1);
     tell('Duplicated components and internal wires');
+  }
+  function extend(){
+    const result=extendBreadboard(layout,selectedPart);
+    if(!result){tell('Clear space beside the breadboard or use a larger mat.');return;}
+    if(!apply(result.layout))return;
+    select(result.key,result.layout);
+    tell(joinedHint);
+    fitView();
+  }
+  function unclip(){
+    const next=separateBreadboard(layout,selectedPart);
+    if(!apply(next))return;
+    select(selectedPart,next);
+    tell('Breadboard detached · Drag it away to separate');
   }
   function occupied(id:string) {
     return layout.wires.findIndex(w=>w.a===id || w.b===id);
@@ -547,7 +634,9 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
 
   useEffect(()=>{
     const key=(event:KeyboardEvent)=>{
-      if(solderBoard || document.querySelector('dialog[open]')) return;
+      // The camera keeps the scene mounted in Code and Blocks. It must
+      // never consume their Undo, Delete or movement shortcuts.
+      if(!canvas.current||canvas.current.closest('[hidden]')||solderBoard||document.querySelector('dialog[open]'))return;
       if(event.target instanceof Element&&event.target.closest('.components')&&
         (event.key.startsWith('Arrow')||event.key==='Escape'&&event.target.closest('input,[aria-expanded=true],.part-sort')))return;
       if(event.key==='Escape'&&!event.defaultPrevented) cancel();
@@ -558,6 +647,7 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
         event.preventDefault();
         if(event.repeat)return;
         if(event.key.toLowerCase()==='d')duplicate();
+        else if(clipped&&!event.shiftKey)tell('Boards already joined · Use Detach to separate');
         else apply(groupSelection(layout,chosen,event.shiftKey));
         return;
       }
@@ -628,6 +718,13 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
     } else {
       const {next,key,reason}=planDrop(item,e);
       guideTo(next?.parts[key].holes??[]);
+      if(next?.parts[key].clips){
+        scene.current?.update(next);
+        setPlacement('join');
+        tell('Release to join breadboards · Alt to place separately');
+        return;
+      }
+      if(placement==='join')scene.current?.update(layout);
       setPlacement(next?'ready':'blocked');
       tell(reason??(next&&holeSummary(next.parts[key].holes))??'Ready to place');
     }
@@ -645,24 +742,26 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
   }
   function drop(item:Item,e:React.PointerEvent) {
     const engine=scene.current!;
-    const id=engine.snapSocket(e.nativeEvent,layout);
     if(item==='wire') {
+      const id=engine.snapSocket(e.nativeEvent,layout);
       if(id && occupied(id)<0) {clickSocket(id);add(undefined);}
       else tell('Start the jumper on a free socket.');
       return;
     }
     const {key,next,reason,large}=planDrop(item,e);
     setPlacement('');
-    if(!next){tell(reason);return;}
+    if(!next){if(placement==='join')engine.update(layout);tell(reason);return;}
     if(!apply(next))return;
     catalog.used(item);
     select(key,next);
-    tell(partName(item)+' added');
-    if(matSize==='full'&&large&&!next.parts[key].deck) fitView(!isChassis(item) && item!=='ttMotor' && item!=='wheel' && item!=='driver' && item!=='servo' && item!=='sonar' && !(item==='sdModule'&&next.parts[key].holes));
+    tell(next.parts[key].clips?joinedHint:partName(item)+' added');
+    if(matSize==='full'&&large&&!next.parts[key].deck&&!next.parts[key].clips) fitView(!isChassis(item) && item!=='ttMotor' && item!=='wheel' && item!=='driver' && item!=='servo' && item!=='sonar' && !(item==='sdModule'&&next.parts[key].holes));
   }
-  function planDrop(item:Exclude<Item,'wire'>,e:React.PointerEvent){
+  function planDrop(choice:Exclude<Item,'wire'>,e:React.PointerEvent){
+    const item=isDiodePreset(choice)?'diode':choice;
     const engine=scene.current!;
     const key=nextId(layout,item);
+    const source=isDiodePreset(choice)?{...layout,parts:{...layout.parts,[key]:{x:0,z:0,hidden:true,diode:diodePresets[choice]}}}:layout;
     const mount=engine.pickPart(e.nativeEvent);
     const attach=mount&&(layout.parts[mount]?.host??layout.parts[mount]?.reader??mount);
     const kit=attach&&((kindOf(attach)==='espCam'&&['camMb','ovLens','microSd'].includes(item))||
@@ -675,9 +774,11 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
     const target=contactPlane(e,8);
     const [halfWidth,halfDepth]=boundsOf(key);
     const point=reader?layout.parts[reader]:isChassis(item)?engine.ground(e.nativeEvent,deckTop):contactPlane(e);
-    let next=kit?place(layout,key,point):snapMount(layout,key,target) ?? stackUnder(key,e,mount) ??
-      placeNear(layout,key,matPoint(matSize,point,halfWidth,halfDepth));
-    const large=item==='mega'||item==='dfPlayer'||item==='sdModule'||item==='speaker'||isChassis(item)||item==='wheel'||item==='ttMotor'||item==='driver'||isCarrier(item)||isHolder(item)||item==='buck'||item==='relay'||item==='sonar'||item==='servo'||item==='lcd'||item==='halfboard'||item==='fullboard';
+    const joined=e.altKey?undefined:snapBreadboard(layout,key,point);
+    let next=kit?place(layout,key,point):joined ?? snapMount(source,key,target) ?? stackUnder(key,e,mount) ??
+      placeNear(source,key,matPoint(matSize,point,halfWidth,halfDepth));
+    if(next&&isDiodePreset(choice))next={...next,parts:{...next.parts,[key]:{...next.parts[key],diode:diodePresets[choice]}}};
+    const large=item==='mega'||item==='oled'||item==='oledSpi'||item==='dfPlayer'||item==='sdModule'||item==='speaker'||isChassis(item)||item==='wheel'||item==='ttMotor'||item==='driver'||isCarrier(item)||isHolder(item)||item==='buck'||item==='relay'||item==='sonar'||item==='servo'||item==='lcd'||item==='halfboard'||item==='fullboard';
     if(!next && (isCarrier(item)||item==='sdModule') && Object.entries(layout.parts).some(([k,p])=>{
       if(!isBoard(k) || p.hidden) return false;
       const [w,d]=boundsOf(k,p.turn);
@@ -705,7 +806,7 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
   }
   function down(e:React.PointerEvent<HTMLDivElement>) {
     if(e.button===2)rightDown.current={x:e.clientX,y:e.clientY};
-    if(status || e.button!==0 || drag.current || heldButton.current) return;
+    if(status || e.button!==0 || drag.current || held.has(e.pointerId)) return;
     const engine=scene.current!;
     // Pointer capture prevents the browser from moving focus out of search.
     canvas.current?.focus({preventScroll:true});
@@ -731,6 +832,7 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
       return;
     }
     const target=engine.pick(e.nativeEvent);
+    if(held.size && !(typeof target==='object' && 'button' in target))return;
     if(e.shiftKey){
       const part=typeof target==='string'&&layout.parts[target]?target:engine.pickPart(e.nativeEvent);
       if(part){
@@ -750,15 +852,32 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
       return;
     }
     if(typeof target==='object' && 'button' in target && target.button) {
-      heldButton.current={key:target.button,pointer:e.pointerId};
-      e.currentTarget.setPointerCapture(e.pointerId);
-      select(target.button.split(':')[0]);
+      const key=target.button;
+      const tactile=kindOf(key)==='button';
+      // Leave the pinout in view while testing inputs on the circuit.
+      if(!testing || !tactile)select(key.split(':')[0]);
       highlight('');
-      press(target.button,true);
-      tell(target.button.includes(':')?target.button.split(':')[1]+' held':'Pressed · Contacts closed');
+      if(tactile && (e.ctrlKey || e.metaKey || latched.has(key))){
+        latchButton(key,!latched.has(key));
+        tell('');
+        return;
+      }
+      e.currentTarget.setPointerCapture(e.pointerId);
+      contact(e.pointerId,key);
+      tell(tactile?(showSwitches?'':key.toUpperCase()+' · Contacts closed'):key.split(':')[1]+' held');
       return;
+    } else if(typeof target==='object' && 'probe' in target && target.probe) {
+      const origin=engine.ground(e.nativeEvent,target.height);
+      drag.current={...start,probe:target.probe,bend:target.bend,height:target.height,origin};
+      canvas.current!.style.cursor='grabbing';
+      select(target.probe);
+      highlight('');
     } else if(typeof target==='object' && 'dial' in target && target.dial) {
-      drag.current={...start,dial:target.dial,initial:layout.parts[target.dial].wiper??50};
+      const initial=layout.parts[target.dial].wiper??(kindOf(target.dial)==='stepStick'?16:50);
+      const face='face' in target?target.face:undefined;
+      const screw=face?.angle!==undefined?{...face,value:initial}:undefined;
+      drag.current={...start,dial:target.dial,initial,screw};
+      if(face)canvas.current!.style.cursor='grabbing';
       select(target.dial);
       highlight('');
     } else if(typeof target==='object' && 'index' in target && target.index!==undefined) {
@@ -784,19 +903,39 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
     tell('');
   }
   function move(e:React.PointerEvent<HTMLDivElement>) {
-    if(status || heldButton.current) return;
+    if(status || held.has(e.pointerId)) return;
     const engine=scene.current!;
     if(picking){highlight(engine.snapSocket(e.nativeEvent,layout,'',-1,true));return;}
     const d=drag.current;
     if(d && d.id!==e.pointerId) return;
     if(d && Math.hypot(d.x-e.clientX,d.y-e.clientY)>=4)d.moved=true;
+    if(d && 'probe' in d){
+      if(!d.moved)return;
+      const base=layout.parts[d.probe];
+      const at=localPoint(base,engine.ground(e.nativeEvent,d.height));
+      const from=localPoint(base,d.origin);
+      const shift=(point:{x:number;z:number})=>({x:point.x+at.x-from.x,z:point.z+at.z-from.z});
+      if(d.bend){
+        const {slot,replace}=d.bend;
+        const bends=[...base.probeBends??[]];
+        bends.splice(slot,replace?1:0,replace?shift(bends[slot]):at);
+        d.result=editProbe(layout,d.probe,{probeBends:bends});
+      }else{
+        d.result=editProbe(layout,d.probe,{probeOffset:shift(base.probeOffset??{x:0,z:0})});
+      }
+      engine.previewProbe(d.result??layout,d.probe);
+      tell(d.result?d.bend?'Release to set cable bend':'Release to place probe':'Choose a clear spot on the mat');
+      return;
+    }
     if(d && 'dial' in d) {
-      const delta=e.clientX-d.x+d.y-e.clientY;
-      const percent=Math.min(100,Math.max(0,Math.round((d.initial+delta/2)*10)/10));
-      if(percent!==(layout.parts[d.dial].wiper??50)) {
+      if(!d.moved&&kindOf(d.dial)==='stepStick')return;
+      const value=d.screw?turnScrew(d.screw,engine.ground(e.nativeEvent,d.screw.center.y))
+        :d.initial+(e.clientX-d.x+d.y-e.clientY)/2;
+      const percent=Math.min(100,Math.max(0,Math.round(value*10)/10));
+      if(percent!==(layout.parts[d.dial].wiper??(kindOf(d.dial)==='stepStick'?16:50))) {
         adjustDial(d.dial,percent,!d.changed);
         d.changed=true;
-        tell('Wiper '+percent+'%');
+        tell(kindOf(d.dial)==='stepStick'?'Trim '+percent+'%':'Wiper '+percent+'%');
       }
       return;
     }
@@ -836,8 +975,10 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
         d.blocked='Disconnect the lead wires before mounting this part';
         setPlacement('blocked');guideTo([]);engine.update(layout);tell(d.blocked);return;
       }
-      const next=moveAsGroup(d.part)?transformSelection(layout,chosen,dx,dz):
-        previewMount(d.part,e,anchor) ?? stackUnder(d.part,e,engine.pickPart(e.nativeEvent,d.part)) ?? placeNear(layout,d.part,reader?layout.parts[reader]:!old.deck&&!isChassis(d.part)&&onDeck?top:moving);
+      const joined=e.altKey?undefined:snapBreadboard(layout,d.part,moving,chosen);
+      d.joining=!!joined;
+      const next=joined??(moveAsGroup(d.part)?transformSelection(layout,chosen,dx,dz):
+        previewMount(d.part,e,anchor) ?? stackUnder(d.part,e,engine.pickPart(e.nativeEvent,d.part)) ?? placeNear(layout,d.part,reader?layout.parts[reader]:!old.deck&&!isChassis(d.part)&&onDeck?top:moving));
       d.blocked=next?plugConflict(next,layout)
         :moveAsGroup(d.part)&&old.deck?'Move the whole group onto the chassis or clear of its edge.'
         :isMountable(kindOf(d.part))&&boardAt(layout,anchor??contactPlane(e,8))?'No matching free holes. Try another row.'
@@ -846,6 +987,7 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
       setPlacement(d.result?'ready':'blocked');
       engine.update(d.result ?? layout);
       if(d.blocked){tell(d.blocked);return;}
+      if(joined){tell('Release to join breadboards · Alt to place separately');return;}
       if(next&&old.deck&&!next.parts[d.part].deck){tell('Release to detach from the chassis');return;}
       tell(next?.parts[d.part].support?'Stack on '+partName(kindOf(next.parts[d.part].support!)):next ? holeSummary(next.parts[d.part].holes) ?? 'Move '+d.part : 'Space occupied');
       return;
@@ -866,20 +1008,35 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
   }
   function up(e:React.PointerEvent<HTMLDivElement>) {
     setPlacement('');
+    const button=held.get(e.pointerId);
+    if(!testing && button && kindOf(button)==='button')onPanel('part');
     releaseButton(e.pointerId);
     const d=drag.current;
     if(!d || d.id!==e.pointerId) return;
     drag.current=null;
     scene.current!.controls.enabled=true;
     const moved=d.moved||Math.hypot(d.x-e.clientX,d.y-e.clientY)>=4;
-    if('dial' in d) {if(!moved&&!d.changed)onPanel('part');tell('Drag knob to adjust · Drag case to move');return;}
+    if('probe' in d){
+      if(canvas.current)canvas.current.style.cursor='';
+      if(!moved||!d.result||!apply(d.result))scene.current?.previewProbe(layout,d.probe);
+      select(d.probe);
+      if(!moved)onPanel('part');
+      tell(moved&&!d.result?'Choose a clear spot on the mat':'');
+      return;
+    }
+    if('dial' in d) {
+      if(!moved&&!d.changed)onPanel('part');
+      if(canvas.current)canvas.current.style.cursor='';
+      tell(kindOf(d.dial)==='stepStick'?'Turn the rim or drag the center up/down':'Drag knob to adjust · Drag case to move');
+      return;
+    }
     if('part' in d) {
       guideTo([]);
       if(d.result && moved) apply(d.result);
       else scene.current?.update(layout);
-      selectOne(d.part);setChosen(chosen);
+      selectOne(d.part);setChosen(d.joining&&d.result&&moved?[...selectionSet(d.result,chosen)]:chosen);
       if(!moved)onPanel('part');
-      tell(!d.result && moved?d.blocked??'Space occupied':'');
+      tell(!d.result && moved?d.blocked??'Space occupied':d.joining&&moved?joinedHint:'');
       return;
     }
     if('slot' in d) {
@@ -901,7 +1058,7 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
   function startAdding(item:Item) {
     cancel();
     add(item);
-    tell(item==='wire'?'Choose a free socket':'Click to add a new part');
+    tell(item==='wire'?'Choose a free socket':isBreadboard(item)?'Place beside a matching breadboard to join':'Click to add a new part');
   }
   function cameraLocked(key:string){
     return kindOf(key)==='espCam'&&(!!layout.parts[key]?.upright||Object.values(layout.parts).some(p=>p.host===key||p.reader===key));
@@ -924,8 +1081,9 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
     fitView();
   }
   const info=focus?kindOf(focus):undefined;
+  const catalogPart=info?catalogItem(info,selectedProperties?.diode):undefined;
   const carrier=!!selectedPart&&Object.values(layout.parts).some(p=>p.deck===selectedPart||p.reader===selectedPart);
-  const deleteHint=carrier?(isChassis(selectedPart)?'Remove chassis and keep its parts':'Remove reader and keep microSD'):'Delete selection';
+  const deleteHint=clipped?'Delete this breadboard and mounted parts':carrier?(isChassis(selectedPart)?'Remove chassis and keep its parts':'Remove reader and keep microSD'):'Delete selection';
   const armJoint=layout.arm&&jointNames[armKeys.indexOf(focus)];
   const plugWarning=useMemo(()=>plugConflict(layout),[layout]);
   const wiring=adding==='wire'||!!pending;
@@ -940,14 +1098,15 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
         setGhost({x:e.clientX,z:e.clientY});
         const r=canvas.current!.getBoundingClientRect();
         if(e.clientX<r.left||e.clientX>r.right||e.clientY<r.top||e.clientY>r.bottom){
+          if(placement==='join')scene.current?.update(layout);
           setPlacement('');guideTo([]);highlight('');tell('Move onto the mat');return;
         }
         aimItem(item,e);
       }}
-      clearGhost={()=>{setGhost(undefined);setPlacement('')}} drop={(item,e)=>{if(item!=='wire'||!solid)drop(item,e)}}/>}
+      clearGhost={()=>{if(placement==='join')scene.current?.update(layout);setGhost(undefined);setPlacement('')}} drop={(item,e)=>{if(item!=='wire'||!solid)drop(item,e)}}/>}
     {boardsToSolder.includes(solderBoard)&&<SolderEditor start={solderBoard} layout={layout} boards={boardsToSolder}
       close={()=>setSolderBoard('')} apply={apply} saveProject={saveProject}/>}
-    {ghost && adding && !guide.length && !hover && <img className="model-ghost" data-place={placement} alt="" style={{left:ghost.x,top:ghost.z}} src={thumbnail(adding)}/>}
+    {ghost && adding && placement!=='join' && !guide.length && !hover && <img className="model-ghost" data-place={placement} alt="" style={{left:ghost.x,top:ghost.z}} src={thumbnail(adding)}/>}
     <div className="bench-main" data-pan={pan}>
       <div className="circuit-tools">
         {!showLibrary&&<button className="open-parts" title="Components (Ctrl+K)" aria-label="Show components" onClick={()=>{cancel();onPanel('library')}}><PanelLeftOpen/><span>Components</span></button>}
@@ -981,7 +1140,7 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
         </div>
         {!!result.esp.length&&!running&&<button className="power-tool" onClick={power}>DC power</button>}
       </div>
-      {instrument&&<Instruments tool={instrument} switchTo={chooseInstrument} close={()=>chooseInstrument()}
+      {instrument&&<Instruments starting={starting} running={running} workerFor={workerFor} tool={instrument} switchTo={chooseInstrument} close={()=>chooseInstrument()}
         sockets={probeSockets} leads={leads} change={setLeads} picking={picking} pick={k=>{cancel();pick(k)}} result={result}/>}
       {wiring&&<div className="wire-tools">
         <div className="wire-height" role="group" aria-label="Jumper type">
@@ -1015,8 +1174,9 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
           cancel();select(key);
           setContext({left:Math.max(4,Math.min(r.width-224,e.clientX-r.left)),top:Math.max(4,Math.min(r.height-275,e.clientY-r.top))});
         }}
-        onPointerCancel={cancel} onLostPointerCapture={e=>{releaseButton(e.pointerId);if(drag.current?.id===e.pointerId)cancel()}}
-        onPointerLeave={()=>{highlight('');guideTo([]);if(!drag.current)setPlacement('');if(pending&&!drag.current)scene.current?.update(layout)}}>
+        onPointerCancel={e=>{if(held.has(e.pointerId))releaseButton(e.pointerId);else if(drag.current?.id===e.pointerId)cancel()}}
+        onLostPointerCapture={e=>{releaseButton(e.pointerId);if(drag.current?.id===e.pointerId)cancel()}}
+        onPointerLeave={()=>{highlight('');guideTo([]);if(!drag.current)setPlacement('');if((pending||placement==='join')&&!drag.current)scene.current?.update(layout)}}>
         <canvas tabIndex={-1} ref={canvas} aria-label="3D circuit" />
         {visibleSockets.map(({id})=><button hidden={!!status || (!marks.has(id)&&!picking&&!guide.includes(id) && !linked?.has(net(id)) && !available(layout,byId.get(id)!))} data-linked={!!linked?.has(net(id))} disabled={!available(layout,byId.get(id)!)} data-guide={guide.includes(id)} key={id} data-socket={id} data-hover={hover===id}
           data-probe={marks.has(id)?id===leads.com?'com':id===leads.a?'a':'b':undefined}
@@ -1031,11 +1191,13 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
         onKeyDown={e=>{if(e.key==='Escape'){setContext(undefined);canvas.current?.focus()}}}
         onClick={()=>setContext(undefined)}>
         <button autoFocus onClick={()=>onPanel('part')}>Inspect component</button>
+        {breadboard&&!selectedProperties?.support&&<button onClick={extend}>Extend breadboard</button>}
+        {clipped&&<button onClick={unclip}>Detach breadboard</button>}
         {boardFor(selectedPart)&&<button onClick={()=>openSketch(selectedPart)}>Open board code</button>}
         <button onClick={()=>rotate()}>Rotate</button>
         <button onClick={duplicate}>Duplicate</button>
         {carrier&&<button onClick={detach}>{isChassis(selectedPart)?'Detach chassis':'Eject microSD'}</button>}
-        <button onClick={deleteSelection}>{carrier?deleteHint:'Delete'}</button>
+        <button onClick={deleteSelection}>{clipped?'Delete this breadboard':carrier?deleteHint:'Delete'}</button>
         {carrier&&<button onClick={deleteAssembly}>Delete assembly…</button>}
       </div>}
       {!!cameras?.length&&<LiveCamera boards={cameras}/>}
@@ -1068,12 +1230,30 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
         {!fault && !powered && <button onClick={()=>setFailed(new Set())}>Replace failed parts</button>}</div>}
       {!fault && !!unusedServoPins.length && <div className="dc-alert servo-signal-alert" role="status">
         {unusedServoPins.join(', ')} · Servo pulses detected. No powered servo receives them.
-        {result.displays.some(display=>display.power) && <small>The LCD shows text sent by the sketch.</small>}
+        {result.displays.some(display=>display.power) && <small>Displays respond to commands from the sketch.</small>}
       </div>}
       <div className="bench-feedback" role="status" data-wire={!!selectedWire} data-place={placement}>
         {[...result.uno,...result.esp].filter(r=>r.issue).map(r=><strong key={r.key}>{r.key} · {r.issue}</strong>)}{plugWarning&&<strong>{plugWarning}</strong>}{blocked&&<strong>{blocked}</strong>}{obstruction&&<strong>Arm blocked by {obstruction}</strong>}{hover && <strong>{hover}</strong>}
         {selectedLED && <strong>{powered?selectedLED.volts.toFixed(2)+' V · '+selectedLED.ma.toFixed(1)+' mA':'Vf '+(ledProfile(selectedProperties.ledColor).knee+ledLimits.dynamicOhms*.02).toFixed(2)+' V at 20 mA'}</strong>}
-        {chosen.length>1?<span>{chosen.length} components selected · {notice || 'Drag or use arrows · Ctrl+D duplicate'}</span>:selectedPart ? (selectedKind && isCarrier(selectedKind)?headerBoards[selectedKind].name:isChassis(selectedPart)?selectedKind==='chassisTwo'?'2WD chassis':'4WD chassis':selectedPart.toUpperCase())+(mounted?' + mounted parts':'')+' · '+(notice || 'Arrows to move · Backspace to delete')
+        {selectedKind==='stepStick'&&powered&&result.steppers.filter(s=>s.key===selectedPart&&s.vdd>0).map(s=>
+          <strong key={s.key}>VREF {s.vref.toFixed(2)} V · Limit {s.limit.toFixed(2)} A</strong>)}
+        {showSwitches ? <>
+          <div className="switch-tests" role="group" aria-label="Hold pushbuttons">
+            Hold
+            {buttonParts.map(key=>{
+              const number=key.slice('button'.length)||'1';
+              const holes=layout.parts[key].holes;
+              return <button key={key} aria-label={'Keep button '+number+' pressed'} aria-pressed={latched.has(key)}
+                data-closed={pressed.has(key)} title={(latched.has(key)?'Release':'Keep pressed')+' · Button '+number+(holes?' · '+holes.join(', '):'')}
+                onClick={()=>latchButton(key,!latched.has(key))}>B{number}</button>;
+            })}
+          </div>
+          {probe&&measured&&<span className="gate-reading" title={probe.key.toUpperCase()+' · Pin '+probe.gate.out}>
+            {measured.issue || <>{probe.chip.op} · {probe.gate.inputs.map(n=>probe.chip.names[n]+' '+measured.levels[n]).join(' · ')} → <b>{probe.chip.names[probe.gate.out]} {measured.levels[probe.gate.out]}</b>
+              {probe.gate.inputs.some(n=>measured.levels[n]==='X')&&' · Undefined input. Check wiring and pull resistors.'}</>}
+          </span>}
+          {notice&&<span>{notice}</span>}
+        </> : chosen.length>1?<span>{chosen.length} components selected · {notice || 'Drag or use arrows · Ctrl+D duplicate'}</span>:selectedPart ? (selectedKind && isCarrier(selectedKind)?headerBoards[selectedKind].name:isChassis(selectedPart)?selectedKind==='chassisTwo'?'2WD chassis':'4WD chassis':selectedKind?deviceLabel(selectedKind,selectedPart).toUpperCase():selectedPart)+(mounted?' + mounted parts':'')+' · '+(notice || 'Arrows to move · Backspace to delete')
           : selectedWire ? <span className="wire-endpoints" title="Drag wire to bend · Backspace to delete">
             {selectedWire.a} → {selectedWire.b}
             {!!spacing?.overlaps&&<strong> · Check clearance with {spacing.overlaps} {spacing.overlaps===1?'wire':'wires'}</strong>}
@@ -1119,6 +1299,17 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
         {selectedKind==='led' && <LedColorField color={selectedProperties.ledColor??'red'} change={ledColor=>setPartOptions({ledColor})}/>}
         {selectedKind==='resistor' && <ResistorValueField key={selectedPart+'-'+selectedProperties.resistance}
           ohms={selectedProperties.resistance??defaultOhms} change={resistance=>setPartOptions({resistance})}/>}
+        {resistorBody&&<label className="component-setting">Power rating
+          <select value={resistorBody.watts} onChange={e=>{
+            const pkg=resistorPackages.find(p=>p.watts===Number(e.target.value));
+            if(!pkg||pkg===resistorBody)return;
+            const next=resizeResistor(layout,selectedPart,pkg.watts);
+            if(!next){tell('Move this resistor to make room for a larger body.');return;}
+            if(apply(next))select(selectedPart,next);
+          }}>
+            {resistorPackages.map(p=><option key={p.watts} value={p.watts}>{p.label}</option>)}
+          </select>
+        </label>}
         {selectedKind && isCarrier(selectedKind) && !cameraLocked(selectedPart) && !selectedProperties.holes && <button onClick={()=>flipBoard(selectedPart)}>Flip board</button>}
         {selectedPart && kindOf(selectedPart)==='lcd' && <button onClick={()=>flipBoard(selectedPart)}>Flip LCD</button>}
         {selectedPart && (selectedKind==='led'||selectedKind==='resistor'||selectedKind==='capacitor'||selectedKind==='diode'||isBuzzer(selectedPart)) && layout.parts[selectedPart]?.holes && <button title="Reverse leads in the same holes" onClick={()=>rotate(2)}>180°</button>}
@@ -1134,22 +1325,55 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
     {showInspector && <aside className="bench-list" ref={monitorList} aria-label="Inspector">
       <h2 className="inspector-heading">Inspector<button aria-label="Close inspector" onClick={()=>{cancel();onPanel('')}}><X/></button></h2>
       {info&&<>
-        <div className="part-heading"><img src={thumbnail(info)} alt=""/><div><strong>{armJoint?armJoint+' servo':partName(info)}</strong>
-          <small>{armJoint?'SG90 · 180°':focus}</small></div></div>
+        <div className="part-heading"><img src={thumbnail(catalogPart??info)} alt=""/><div><strong>{armJoint?armJoint+' servo':partName(catalogPart??info)}</strong>
+          <small>{armJoint?'SG90 · 180°':deviceLabel(info,focus)}</small></div></div>
         <div className="part-actions">
         <button aria-label={halfTurn?"Rotate 180 degrees":"Rotate 90 degrees"} aria-keyshortcuts="R" disabled={!selectedPart}
           title={halfTurn?'Rotate 180° (R)':selectedPart?'Rotate 90° (R) · Shift+R for reverse':'Select a component to rotate'}
           onClick={()=>rotate()}><RotateCw/>Rotate</button>
 
           <button title="Duplicate (Ctrl+D)" aria-label="Duplicate" onClick={duplicate}><Copy/></button>
-          <button title="Favorite" aria-label="Favorite" aria-pressed={catalog.favorites.includes(info)} onClick={()=>catalog.favorite(info)}><Star/></button>
+          <button title="Favorite" aria-label="Favorite" aria-pressed={catalog.favorites.includes(catalogPart??info)} onClick={()=>catalog.favorite(catalogPart??info)}><Star/></button>
           <button title={deleteHint} aria-label={carrier?deleteHint:'Delete part'} onClick={deleteSelection}><Trash2/></button>
         </div>
         <div className="part-actions">
-        {chosen.length>1&&<button onClick={()=>apply(groupSelection(layout,chosen))} title="Group · Ctrl+G">Group</button>}
+        {breadboard&&!selectedProperties?.support&&<button onClick={extend}>Extend breadboard</button>}
+        {clipped&&<button onClick={unclip}>Detach</button>}
+        {chosen.length>1&&!clipped&&<button onClick={()=>apply(groupSelection(layout,chosen))} title="Group · Ctrl+G">Group</button>}
         {chosen.some(k=>layout.parts[k]?.group)&&<button onClick={()=>apply(groupSelection(layout,chosen,true))}>Ungroup</button>}
 
         </div>
+        {breadboard&&<p>{clipped?'Joined boards move together. Use jumpers to connect their strips or rails.':'Drag a matching board beside this one to join them.'}</p>}
+        {isSensor(info)&&<SensorMonitor key={focus} kind={info} point={selectedProperties} powered={powered}
+          reading={result.sensorReadings.find(t=>t.key===focus)}
+          change={(patch,remember)=>adjustDevice(focus,patch,remember)}/>}
+        {isTransistor(info)&&<TransistorMonitor key={focus} kind={info} point={selectedProperties}
+          reading={powered?result.transistors.find(t=>t.key===focus):undefined}
+          change={(patch,remember)=>adjustDevice(focus,patch,remember)}/>}
+        {resistorBody&&<p>{resistorBody.label} · {resistorBody.length} × Ø{resistorBody.diameter} mm<br/>A higher rating allows more heat dissipation at the same resistance.</p>}
+        {hasLeads(info)&&!selectedProperties.holes&&<section className="lead-settings">
+          <h2>Pin bends</h2>
+          <div className="part-actions">
+            <button onClick={()=>adjustDevice(focus,{leadBends:leadTypes[info].pins.map(()=>0)})}>Straighten all</button>
+            <button onClick={()=>adjustDevice(focus,{leadBends:undefined})}>Bend all 90°</button>
+          </div>
+          {sockets.filter(s=>s.part===focus).map((s,i)=>{
+            const angle=selectedProperties.leadBends?.[i]??90;
+            return <label key={s.id}>{s.id}
+              <input type="range" aria-label={s.id+' bend'} min="0" max="90" step="1" value={angle}
+                onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);sliding.current=false;}}
+                onLostPointerCapture={()=>{sliding.current=false;}}
+                onChange={e=>{
+                  const bends=leadTypes[info].pins.map((_,n)=>selectedProperties.leadBends?.[n]??90);
+                  bends[i]=e.currentTarget.valueAsNumber;
+                  adjustDevice(focus,{leadBends:bends},!sliding.current);
+                  sliding.current=e.currentTarget.matches(':active');
+                }}/>
+              <span>{angle}°</span>
+            </label>;
+          })}
+          <p>Click a pin tip to wire it. Pins straighten automatically on a board.</p>
+        </section>}
         {carrier&&<div className="part-actions"><button onClick={detach}>{isChassis(selectedPart)?'Detach chassis':'Eject microSD'}</button><button onClick={deleteAssembly}>Delete assembly…</button></div>}
         {boardFor(focus)&&<button className="open-sketch" onClick={()=>openSketch(focus)}><CodeXml/>Open board code</button>}
       </>}
@@ -1163,7 +1387,7 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
           (k==='light'?env.light!==undefined:k==='traction'?Object.keys(layout.parts).some(isChassis):layout.arm)&&
           <label key={k}>{label} · {env[k]??v}{unit}<input type="range" min={k==='payload'?1:0} max={max} value={env[k]??v} onChange={e=>environment({[k]:e.target.valueAsNumber})}/></label>)}
         {powered&&result.protectedBoards.map(b=><p key={b.key}>{b.key} · USB {b.load.toFixed(0)} mA · Regulator {b.temperature.toFixed(1)} °C {b.issue}</p>)}
-        {powered&&result.wireLoss.filter(w=>w.index===selected||w.drop>.05).map(w=><p key={w.index}>Wire {w.index+1} · {w.ohms.toFixed(3)} Ω · {(w.drop*1000).toFixed(1)} mV drop</p>)}
+        {powered&&result.wireLoss.filter(w=>w.index===selected||w.drop>.05).map(w=><p key={w.index}>Wire {w.index+1} · {w.ohms.toFixed(3)} Ω · {(w.drop*1000).toFixed(1)} mV drop · ~{w.temperature.toFixed(1)} °C</p>)}
       </details></>}
       {Object.entries(layout.parts).filter(([id,p])=>kindOf(id)==='microSd'&&!p.hidden&&accepts(id)).map(([id,p])=>
         <section className="lcd-monitor" key={id}>
@@ -1233,10 +1457,7 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
         <section key={id} className="lcd-monitor">
           <h2>{kindOf(id)==='camMb'?'ESP32-CAM-MB':'OV2640'} <small>{p.host?'Attached':'Loose'}</small></h2>
           {!p.host?<p>Drag onto the ESP32-CAM to attach.</p>:kindOf(id)==='camMb'&&<div>
-            {['Boot','Reset'].map(name=><button key={name} onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);press(id+':'+name,true)}}
-              onLostPointerCapture={()=>press(id+':'+name,false)}
-              onKeyDown={e=>{if(e.key===' '||e.key==='Enter')press(id+':'+name,true)}}
-              onKeyUp={()=>press(id+':'+name,false)} onBlur={()=>press(id+':'+name,false)}>{name==='Boot'?'IO0':'RST'}</button>)}
+            {['Boot','Reset'].map(name=><button key={name} {...switchHandlers(id+':'+name)}>{name==='Boot'?'IO0':'RST'}</button>)}
           </div>}
         </section>)}
       {result.esp.filter(relevant).map(r=><EspMonitor adapter={r.kind!=='espCam'||!!accessory(layout,r.key,'camMb')} locked={cameraLocked(r.key)} key={r.key} reading={r} point={layout.parts[r.key]} powered={powered}
@@ -1251,6 +1472,20 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
       </section>)}
       {result.devices.filter(relevant).map(r=><PowerMonitor key={r.key} reading={r} powered={powered}
         point={layout.parts[r.key]} change={(patch,remember)=>adjustDevice(r.key,patch,remember)}/>)}
+      {result.steppers.filter(relevant).map(s=><section key={s.key} className="lcd-monitor servo-monitor">
+        <h2>A4988 <small>Stepper driver</small></h2>
+        <strong>{!powered?'Power off':s.issue||'Outputs enabled'}</strong>
+        <p>VDD {s.vdd.toFixed(2)} V · VMOT {s.vmot.toFixed(2)} V</p>
+        <label>VREF adjustment <output>{layout.parts[s.key].wiper??16}%{powered&&s.vdd>0?' · '+s.vref.toFixed(2)+' V':''}</output>
+          <input type="range" min={0} max={100} step={.1} value={layout.parts[s.key].wiper??16}
+            aria-label={s.key+' VREF adjustment'} onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);sliding.current=false;}}
+            onLostPointerCapture={()=>sliding.current=false}
+            onChange={e=>{adjustDial(s.key,e.target.valueAsNumber,!sliding.current);sliding.current=e.target.matches(':active');}}/>
+        </label>
+        {powered&&s.vdd>0&&<p>Current limit {s.limit.toFixed(2)} A (R100) · 1/{s.divisor} step</p>}
+        <p>Turn the screw by its rim, or drag the center up or down.</p>
+        <p>Translator phase {s.phase}/64 · Connect RESET to SLEEP and drive STEP/DIR.</p>
+      </section>)}
       {result.trimmers.filter(relevant).map(({key,percent,volts,inputs})=><section key={key} className="lcd-monitor servo-monitor">
         <h2>{key.toUpperCase()} <small>103 · 10 kΩ</small></h2>
         <label>Wiper <output>{percent}%</output>
@@ -1293,12 +1528,10 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
       </section>}
       {buttonParts.filter(accepts).map(key=><section key={key} className="lcd-monitor">
         <h2>{key.toUpperCase()} <small>Momentary switch</small></h2>
-        <p>Hold the cap to press. Drag the case to move.</p>
-        <button aria-pressed={pressed.has(key)} onPointerDown={e=>{e.currentTarget.setPointerCapture(e.pointerId);press(key,true)}}
-          onLostPointerCapture={()=>press(key,false)} onPointerUp={()=>press(key,false)}
-          onKeyDown={e=>{if(e.key===' '||e.key==='Enter'){e.preventDefault();press(key,true)}}}
-          onKeyUp={e=>{if(e.key===' '||e.key==='Enter') press(key,false)}}
-          onBlur={()=>press(key,false)}>{pressed.has(key)?'Pressed · Closed':'Hold to press'}</button>
+        <p>Hold the cap to press. Ctrl+click to keep it down. Drag the case to move.</p>
+        <button aria-pressed={pressed.has(key)} {...switchHandlers(key)}>{pressed.has(key)?'Pressed · Closed':'Hold to press'}</button>
+        <label><input type="checkbox" checked={latched.has(key)}
+          onChange={e=>latchButton(key,e.target.checked)}/> Keep pressed for testing</label>
       </section>)}
       {result.sonars.filter(relevant).map(sensor=><section key={sensor.key} className="lcd-monitor servo-monitor">
         <h2>{sensor.key.toUpperCase()} <small>HC-SR04</small></h2>
@@ -1351,8 +1584,47 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
           </label>}
         </section>;
       })}
+      {result.logicICs.filter(relevant).map(r=>{
+        const chip=logicChips[r.kind],holes=layout.parts[r.key].holes;
+        const showPin=(n:number)=>{
+          const hole=holes?.[chip.leads.indexOf(n)];
+          const level=n===chip.ground?0:n===chip.supply?1:r.levels[n];
+          return <span key={n} title={hole??'Pin '+n}>
+            <b>{n}</b> {chip.names[n]}
+            <em data-high={powered&&r.enabled&&level===1}>{!powered||!r.enabled||chip.names[n]==='NC'?'–':level}</em>
+          </span>;
+        };
+        return <section key={r.key} className="lcd-monitor">
+          <h2>{partNumber(r.kind)} <small>{chip.sequential?chip.description:r.gates.length+' × '+chip.description}</small></h2>
+          <strong>{!powered?'Power off':r.issue||r.volts.toFixed(2)+' V · Powered'}</strong>
+          <p>Pin {chip.supply} {chip.names[chip.supply]} ({chip.min}–{chip.max} V) · Pin {chip.ground} {chip.names[chip.ground]}</p>
+          <div className="logic-pinout" aria-label="Pinout, notch at top">
+            {Array.from({length:chip.count/2},(_,i)=>[showPin(i+1),showPin(chip.count-i)])}
+          </div>
+          {powered&&r.floating.length>0&&<p>X · Check floating or undefined inputs {r.floating.join(', ')}.</p>}
+          {r.kind==='cd4017be'&&<p>Hold INH and RST low to count rising CLK edges. Drive RST high to return to Q0.</p>}
+          {r.kind==='cd4013be'&&<p>Each rising CLK edge copies D to Q. SET and RST override CLK when high.</p>}
+          {chip.schmitt&&<p>Each input retains its last level between the two switching thresholds.</p>}
+          {chip.openDrain&&<p>Open-drain outputs. Add a pull-up to VCC (e.g. 4.7 kΩ). Z means undriven.</p>}
+          {!holes&&<p>Drop across the breadboard center gap to mount.</p>}
+        </section>;
+      })}
       {result.displays.filter(relevant).map(d=>{
         const f=frames?.[d.key];
+        if(d.key.startsWith('oled')){
+          const spi=kindOf(d.key)==='oledSpi';
+          return <section key={d.key} className="lcd-monitor">
+            <h2>SSD1306 <small>128 × 64 · {spi?'SPI':'I²C'}</small></h2>
+            {!spi&&<label>Address <select aria-label={d.key+' I2C address'} value={layout.parts[d.key].lcdAddress??60}
+              onChange={e=>adjustDevice(d.key,{lcdAddress:Number(e.target.value)})}>
+              <option value={60}>0x3C</option><option value={61}>0x3D</option>
+            </select></label>}
+            <strong>{d.issue||(!powered?'Power off':!f?.initialized?'Waiting for display commands':f.backlight?'Display on':'Display off')}</strong>
+            <p>{powered?d.volts.toFixed(2):'0.00'} V · {powered?d.ma.toFixed(1):'0.0'} mA est.</p>
+            <p>{spi?'SCL → SCK · SDA → MOSI. Set RES, DC and CS in the sketch.':'SCL → SCL · SDA → SDA. Use the selected address in the sketch.'}</p>
+            <p>Yellow rows 0–15 · Blue rows 16–63</p>
+          </section>;
+        }
         const carrier=result.esp.find(r=>r.key===(esp?.key??avrKey))??(!avrKey?result.esp[0]:undefined);
         return <section key={d.key} className="lcd-monitor">
           <h2>{d.key.toUpperCase()} 16×2 <small>I²C</small></h2>
@@ -1369,16 +1641,16 @@ export default function Bench({saveProject,cameras,cameraControl,tracks,muteTrac
           <p>Use LCD I²C in Blocks and run the sketch for your selected board. Restart after reconnecting power.</p>
         </section>;
       })}
-      {powered&&result.thermal.filter(t=>kindOf(t.key)!=='resistor'&&(t.key===selectedPart||t.temperature>=85)).map(t=>
+      {powered&&result.thermal.filter(t=>kindOf(t.key)!=='resistor'&&(t.key===selectedPart&&!isTransistor(kindOf(t.key))||t.temperature>=85||t.burned)).map(t=>
         <section key={t.key} className="lcd-monitor">
-          <h2>{t.key} · Thermal</h2>
+          <h2>{deviceLabel(kindOf(t.key),t.key)} · Thermal</h2>
           <p>{t.temperature.toFixed(1)} °C est. · {t.watts.toFixed(3)} W heat</p>
           {t.temperature>=85&&<strong>{t.burned?'Failed open':'Overheating'}</strong>}
         </section>)}
-      {powered&&result.resistors.filter(r=>r.key===selectedPart||r.watts>.25||r.temperature>=100).map(r=>
-        <section key={r.key} className="lcd-monitor"><h2>{r.key.toUpperCase()} <small>¼ W</small></h2>
-          <p>{r.watts.toFixed(3)} W · {r.temperature.toFixed(1)} °C est.</p>
-          {(r.watts>.25||r.temperature>=100)&&<strong>Resistor overload</strong>}
+      {powered&&result.resistors.filter(r=>r.key===selectedPart||r.overloaded||r.temperature>=100).map(r=>
+        <section key={r.key} className="lcd-monitor"><h2>{r.key.toUpperCase()} <small>{resistorPackage(r.rating).label}</small></h2>
+          <p>{r.watts.toFixed(3)} W ({Math.round(100*r.watts/r.rating)}%) · {r.temperature.toFixed(1)} °C est.</p>
+          {failed.has(r.key)?<strong>Failed open</strong>:r.overloaded?<strong>Resistor overload</strong>:r.temperature>=100&&<strong>Running hot</strong>}
         </section>)}
       {lights.some(relevant) && <><h2>LED circuit</h2>
       <p className="rating">Nominal LED profiles · {ledLimits.maxMA} mA max</p>

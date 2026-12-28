@@ -19,6 +19,18 @@ function fixture(){
   return {air,url,read,start};
 }
 
+test('MJPEG continuations preserve query and forward only permitted response headers',async()=>{
+  const {air,url,read}=fixture(),page=wifiPage(air,url);
+  const job=page.request('GET','/live?a=b','',73);
+  assert.equal(read(),'http|80|1|NEXT:73|/live?a=b|');
+  air.receive('espDev',packet('headers|1|X-Frame: 7\r\nETag: test\r\nSet-Cookie: denied\r\nLocation: ignored\r\nX-Frame-Options: ignored\r\n'));
+  air.receive('espDev',packet('multipart|1'));
+  air.receive('espDev',packet('binary|1|0|4|200|image/jpeg|ffd8ffd9'));
+  const result=await job;
+  assert.equal(result.continuation,1);
+  assert.deepEqual(result.headers,{'x-frame':'7',etag:'test'});
+});
+
 test('The standalone HTML controller and the ready-to-run project match the sketch',async()=>{
   const project=parseProject(readFileSync('examples/WifiServo/Live-WiFi-Servo.pinflow.json','utf8'));
   assert.equal(project.code,readFileSync('examples/WifiServo/WifiServo.ino','utf8').replaceAll('\r\n','\n'));

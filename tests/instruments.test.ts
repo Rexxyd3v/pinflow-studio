@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {powerExample,type Layout} from '../src/circuit/bench.ts';
 import {solveDC} from '../src/electronics/dc.ts';
 import {resistance,waveform} from '../src/electronics/instruments.ts';
+import {EdgeHistory,PinCapture,pwmWindow,type EdgePacket} from '../src/electronics/scope.ts';
 
 test('differential meter respects direction, load, isolation and powered circuits',()=>{
   const circuit=powerExample();
@@ -43,4 +44,57 @@ test('scope detects complete cycles only, resets across gaps and separates chann
   assert.equal(waveform(trace,'b',1000).pp,0);
   assert.equal(waveform(trace,'a',100).hz,undefined);
   assert.equal(waveform([...trace,{ms:600,a:null,b:0}],'a',1000).hz,undefined);
+});
+test('scope captures actual sub-millisecond pin edges even when every UI sample is low',async()=>{
+  const channel=new MessageChannel();
+  const capture=new PinCapture();
+  try{
+    capture.watch(channel.port2,43);
+    const packet=new Promise<EdgePacket>(resolve=>channel.port1.onmessage=e=>resolve(e.data));
+    for(let cycle=0;cycle<12;cycle++){
+      capture.edge(11,true,cycle*1000+50);
+      capture.edge(43,true,cycle*1000+100);
+      capture.edge(43,false,cycle*1000+350);
+    }
+    capture.us=12000;
+    capture.flush(1<<11,[]);
+    const history=new EdgeHistory();
+    history.append(await packet);
+    const wave=history.window(5).map(e=>({ms:e.ms,a:e.high?5:0,b:null}));
+    assert.equal(wave[0].ms,7);
+    assert.equal(wave.at(-1)?.a,0);
+    assert.equal(waveform(wave,'a',5).hz,1000);
+    assert.equal(waveform(wave,'a',5).duty,.25);
+    history.append({end:1,edges:[],high:true,overflow:false});
+    assert.equal(history.data.length,1,'reset clears history');
+    history.append({end:2,edges:[],high:true,overflow:true});
+    assert.deepEqual(history.window(10),[]);
+  }finally{channel.port1.close();channel.port2.close();}
+});
+test('overflow retains the latest 100 kHz edges in order',async()=>{
+  const channel=new MessageChannel(),capture=new PinCapture();
+  try{
+    capture.watch(channel.port2,3);
+    const packet=new Promise<EdgePacket>(resolve=>channel.port1.onmessage=e=>resolve(e.data));
+    for(let n=0;n<3001;n++){
+      capture.edge(3,true,n*10);
+      capture.edge(3,false,n*10+2);
+    }
+    capture.us=30010;
+    capture.flush(0);
+    const history=new EdgeHistory();
+    history.append(await packet);
+    assert.ok(history.overflow);
+    const wave=waveform(history.window(.1).map(e=>({ms:e.ms,a:e.high?5:0,b:null})),'a',.1);
+    assert.ok(Math.abs(wave.hz!-100000)<.001);
+    assert.ok(Math.abs(wave.duty!-.2)<1e-6);
+  }finally{channel.port1.close();channel.port2.close();}
+});
+test('short PWM windows show the actual duty and bound high frequency rendering',()=>{
+  const timing={hz:2000,duty:.2};
+  const samples=pwmWindow(timing,2);
+  assert.equal(samples[1].ms,.1);
+  assert.equal(samples.at(-1)?.ms,2);
+  assert.deepEqual(pwmWindow(timing,4000),[]);
+  assert.deepEqual(pwmWindow({...timing,hz:Infinity},2),[]);
 });

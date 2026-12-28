@@ -1,4 +1,8 @@
+export type SensorLine={key:string;kind:'dhtBlue'|'dhtWhite'|'dallas'|'infrared'|'rotary';pin:number;second?:number;values:number[];press:number};
+export type ImuLink={key:string;address:number;values:number[]};
 export type DigitalWiring={
+  sensors?:SensorLine[];
+  imu?:ImuLink[];
   encoders?:{key:string;pin:number;hz:number}[];
   switchPins?:number[];
   analog?:number[];

@@ -1,0 +1,275 @@
+{
+  "formatVersion": 1,
+  "name": "74HC08 AND gate with two buttons",
+  "board": "uno",
+  "boardConfiguration": {
+    "fqbn": "arduino:avr:uno"
+  },
+  "workspace": {
+    "blocks": {
+      "languageVersion": 0,
+      "blocks": [
+        {
+          "type": "pf_setup",
+          "x": 40,
+          "y": 40
+        },
+        {
+          "type": "pf_loop",
+          "x": 40,
+          "y": 180
+        }
+      ]
+    }
+  },
+  "pinConfiguration": {},
+  "requiredLibraries": [],
+  "metadata": {
+    "createdAt": "2026-12-27T18:42:35.367Z",
+    "updatedAt": "2026-12-27T18:42:35.367Z"
+  },
+  "circuit": {
+    "parts": {
+      "uno": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "breadboard": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "resistor": {
+        "x": 4.589034131325725,
+        "z": -14.011811629533629,
+        "turn": 0,
+        "holes": [
+          "BBF H33",
+          "BBF H38"
+        ]
+      },
+      "led": {
+        "x": 12.209034131325726,
+        "z": -19.09181162953363,
+        "turn": 0,
+        "holes": [
+          "BBF F38",
+          "BBF F39"
+        ]
+      },
+      "fullboard": {
+        "x": -4.300965868674275,
+        "z": -24.17181162953363,
+        "turn": 0
+      },
+      "sn74hc08n": {
+        "x": -17.000965868674275,
+        "z": -24.17181162953363,
+        "turn": 0,
+        "holes": [
+          "BBF F24",
+          "BBF F25",
+          "BBF F26",
+          "BBF F27",
+          "BBF F28",
+          "BBF F29",
+          "BBF F30",
+          "BBF E24",
+          "BBF E25",
+          "BBF E26",
+          "BBF E27",
+          "BBF E28",
+          "BBF E29",
+          "BBF E30"
+        ]
+      },
+      "batteryPair": {
+        "x": -269.59047422353666,
+        "z": -24.77652169572428,
+        "turn": 3
+      },
+      "buck": {
+        "x": -143.33406904374237,
+        "z": -24.97589838454614,
+        "turn": 2,
+        "setpoint": 4.2
+      },
+      "button": {
+        "x": -65.26096586867428,
+        "z": -24.17181162953363,
+        "turn": 0,
+        "holes": [
+          "BBF F7",
+          "BBF E7",
+          "BBF F9",
+          "BBF E9"
+        ]
+      },
+      "button2": {
+        "x": -52.56096586867427,
+        "z": -24.17181162953363,
+        "turn": 0,
+        "holes": [
+          "BBF F12",
+          "BBF E12",
+          "BBF F14",
+          "BBF E14"
+        ]
+      },
+      "resistor2": {
+        "resistance": 10000,
+        "x": -28.430965868674278,
+        "z": -14.011811629533629,
+        "turn": 0,
+        "holes": [
+          "BBF H20",
+          "BBF H25"
+        ]
+      },
+      "resistor3": {
+        "resistance": 10000,
+        "x": -30.970965868674277,
+        "z": -16.551811629533628,
+        "turn": 0,
+        "holes": [
+          "BBF G19",
+          "BBF G24"
+        ]
+      }
+    },
+    "wires": [
+      {
+        "a": "BBF D24",
+        "b": "BBF T+19",
+        "color": "#e43738",
+        "solid": true
+      },
+      {
+        "a": "BBF G26",
+        "b": "BBF G33",
+        "color": "#2475dd",
+        "solid": true
+      },
+      {
+        "a": "BBF H39",
+        "b": "BBF B-31",
+        "color": "#303239",
+        "solid": true
+      },
+      {
+        "a": "BBF T+50",
+        "b": "BBF B+50",
+        "color": "#e43738",
+        "solid": true
+      },
+      {
+        "a": "BBF T-49",
+        "b": "BBF B-49",
+        "color": "#303239",
+        "solid": true
+      },
+      {
+        "a": "PAIR +",
+        "b": "BUCK IN+",
+        "color": "#e43738",
+        "solid": true
+      },
+      {
+        "a": "PAIR −",
+        "b": "BUCK IN−",
+        "color": "#303239",
+        "solid": true
+      },
+      {
+        "a": "BBF H30",
+        "b": "BBF B-24",
+        "color": "#303239",
+        "solid": true
+      },
+      {
+        "a": "BUCK OUT−",
+        "b": "BBF T-1",
+        "color": "#303239"
+      },
+      {
+        "a": "BUCK OUT+",
+        "b": "BBF T+1",
+        "color": "#e43738"
+      },
+      {
+        "a": "BBF G7",
+        "b": "BBF T+7",
+        "color": "#e43738",
+        "solid": true
+      },
+      {
+        "a": "BBF H12",
+        "b": "BBF T+12",
+        "color": "#e43738",
+        "solid": true
+      },
+      {
+        "a": "BBF I9",
+        "b": "BBF I24",
+        "color": "#de185c",
+        "solid": true
+      },
+      {
+        "a": "BBF J14",
+        "b": "BBF I25",
+        "color": "#159569",
+        "solid": true
+      },
+      {
+        "a": "BBF H19",
+        "b": "BBF B-19",
+        "color": "#303239",
+        "solid": true
+      },
+      {
+        "a": "BBF I20",
+        "b": "BBF B-20",
+        "color": "#303239",
+        "solid": true
+      },
+      {
+        "a": "BBF A25",
+        "b": "BBF T-20",
+        "color": "#303239",
+        "solid": true
+      },
+      {
+        "a": "BBF A26",
+        "b": "BBF T-21",
+        "color": "#303239",
+        "solid": true
+      },
+      {
+        "a": "BBF A28",
+        "b": "BBF T-22",
+        "color": "#303239",
+        "solid": true
+      },
+      {
+        "a": "BBF A29",
+        "b": "BBF T-23",
+        "color": "#303239",
+        "solid": true
+      },
+      {
+        "a": "BBF J27",
+        "b": "BBF B-21",
+        "color": "#303239",
+        "solid": true
+      },
+      {
+        "a": "BBF J28",
+        "b": "BBF B-22",
+        "color": "#303239",
+        "solid": true
+      }
+    ]
+  },
+  "view": "circuit"
+}

@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
-import { ChevronDown, FilePlus, FolderOpen, BookOpen, ChevronRight, Save, SaveAll } from 'lucide-react';
+import { ChevronDown, FilePlus, FolderOpen, BookOpen, ChevronRight, Save, SaveAll, Download } from 'lucide-react';
 import { desktop } from './desktop.ts';
 import { recoveryBench } from '../circuit/bench.ts';
 
@@ -9,6 +9,7 @@ const exampleGroups = [
     ['mega','Mega 2560 · Blink D53'], ['espDev','ESP32 DevKit Blink'], ['nodeMcu','NodeMCU Blink'],
   ]],
   ['LCD displays', [
+    ['oled','Uno OLED · I²C'], ['oledSpi','Uno OLED · SPI'],
     ['lcd','Uno LCD'], ['nanoLcd','Arduino Nano LCD'], ['espLcd','ESP32 DevKit LCD'],
     ['nodeLcd','NodeMCU LCD'], ['wroomLcd','ESP32-WROOM-32U LCD'],
   ]],
@@ -119,6 +120,7 @@ function Examples({choose, locked}: {choose:Props['example']; locked:boolean}) {
 }
 
 interface Props {
+  updates:()=>void;
   restorePrevious:()=>void;
   exportPack:()=>void; importPack:()=>void;
   recover?: () => void;
@@ -126,7 +128,7 @@ interface Props {
   create: () => void; open: () => void; example: (id: ExampleId) => void; save: (as: boolean) => void;
 }
 
-export function ProjectMenu({ restorePrevious, exportPack, importPack, name, rename, dirty, locked, create, open, recover, example, save }: Props) {
+export function ProjectMenu({ updates, restorePrevious, exportPack, importPack, name, rename, dirty, locked, create, open, recover, example, save }: Props) {
   const [shown, toggle] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -157,6 +159,7 @@ export function ProjectMenu({ restorePrevious, exportPack, importPack, name, ren
     ...(desktop ? [{ name: 'Save as…', icon: SaveAll, action: () => save(true) }] : []),
     { name: 'Export project with SD…', icon: SaveAll, action: exportPack },
     { name: 'Open project with SD…', icon: FolderOpen, action: importPack },
+    ...(desktop?[{name:'Software updates…',icon:Download,action:updates}]:[]),
   ];
   return <div className="project" ref={menu} onBlur={e=>{if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) toggle(false);}}>
     <button className="quiet file-name" ref={trigger} aria-label="Project menu" title={name+' · Project menu'} aria-expanded={shown} onClick={()=>toggle(!shown)}>

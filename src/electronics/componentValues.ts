@@ -13,6 +13,17 @@ export const ledLimits={dynamicOhms:5,maxMA:30,reverseVolts:5};
 export const ledProfile=(color:LedColor='red')=>ledProfiles[color];
 export const defaultOhms=220;
 
+// Nominal Yageo CFR axial body and lead dimensions in mm. The bent leads
+// keep the same five-hole spacing so existing breadboard wiring stays put.
+export const resistorPackages=[
+  {watts:.125,label:'⅛ W',length:3.4,diameter:1.9,lead:.45},
+  {watts:.25, label:'¼ W',length:6.3,diameter:2.4,lead:.55},
+  {watts:.5,  label:'½ W',length:9,diameter:3.3,lead:.55},
+  {watts:1,   label:'1 W',length:11.5,diameter:4.5,lead:.8},
+] as const;
+export type ResistorWatts=typeof resistorPackages[number]['watts'];
+export const resistorPackage=(rating?:ResistorWatts)=>resistorPackages.find(p=>p.watts===rating)??resistorPackages[1];
+
 const digits=['Black','Brown','Red','Orange','Yellow','Green','Blue','Violet','Gray','White'] as const;
 export const bandHex={
   Black:'#181617', Brown:'#703817', Red:'#be2026', Orange:'#eb6615', Yellow:'#eabf22',
@@ -52,6 +63,7 @@ export function formatResistance(ohms:number) {
 // 25 °C nominal linearizations for circuit previews. Reverse ratings and
 // average forward-current limits follow the Vishay 1N58xx / 1N400x families.
 export const diodeProfiles={
+  '1N4148':{knee:.58,ohms:6.5,amps:.15,reverse:75},
   '1N5822':{knee:.27,ohms:.08,amps:3,reverse:40},
   '1N5821':{knee:.25,ohms:.08,amps:3,reverse:30},
   '1N5820':{knee:.23,ohms:.08,amps:3,reverse:20},

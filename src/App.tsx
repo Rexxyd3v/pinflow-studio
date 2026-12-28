@@ -7,7 +7,11 @@ import spiExample from '../examples/spi-hybrid.pinflow.json';
 import wireExample from '../examples/i2c-esp.pinflow.json';
 import hybridExample from '../examples/hybrid-uno-esp32.pinflow.json';
 import lcdProject from '../examples/uno-lcd.pinflow.json';
+import oledI2c from '../examples/OLED-I2C/OLED-I2C.ino?raw';
+import oledSpi from '../examples/OLED-SPI/OLED-SPI.ino?raw';
+import {oledExample} from './circuit/bench.ts';
 import blink from '../examples/uno-led-blink.pinflow.json';
+import {roverPreview} from './boards/esp/cameraBridge';
 import {WebcamControl} from './boards/esp/CameraMonitor';
 import usbRoverSketch from '../examples/Uno-2WD-USB/Uno-2WD-USB.ino?raw';
 import roverSketch from '../examples/ESP32-CAM-2WD/ESP32-CAM-2WD.ino?raw';
@@ -17,9 +21,10 @@ import gestureLcdSketch from '../examples/ESP32-CAM-Gestures-LCD/ESP32-CAM-Gestu
 import cameraSketch from '../examples/ESP32-CAM/ESP32-CAM.ino?raw';
 import {cameraKit,gestureLcdKit,place as placePart} from './circuit/bench';
 import {armCircuit,armSketch,armKeys,jointNames} from './robotics/robotArm';
-import {WebPreview} from './preview/WebPreview';
+import {useConfirmation} from './app/ConfirmAction';
+import {ReleaseNotice} from './app/ReleaseNotice';
 
-import {blankSketch,boardFor,defaultKey,tabKeys,tabLabel} from './editor/sketchTabs.ts';
+import {blankSketch,boardFor,defaultKey,firstController,replacementController,hasSketch,tabKeys,tabLabel} from './editor/sketchTabs.ts';
 import {partner,boardKey,pairingSketch} from './simulation/hybrid.ts';
 import {isEsp} from './boards/esp/espPins.ts';
 import nanoBlink from '../examples/arduino-nano-blink.pinflow.json';
@@ -31,7 +36,6 @@ import { desktop, message, native } from './app/desktop.ts';
 import type { Build, Port, Toolchain } from './app/desktop.ts';
 import { BlockLibrary, Editor, fitBlocks } from './editor/Editor.tsx';
 import { CodeLibrary, Source } from './editor/Code.tsx';
-import { LibraryManager } from './editor/LibraryManager.tsx';
 import { ProjectMenu, type ExampleId } from './app/ProjectMenu.tsx';
 import { Appearance, OutputDivider } from './app/Workbench.tsx';
 import { Inspector } from './circuit/Circuit.tsx';
@@ -47,6 +51,8 @@ import { hasLegacyEsp, emptyBench, pin as socketId, initial, powerExample, lcdEx
 import { SerialMonitor } from './simulation/SerialMonitor.tsx';
 
 const Bench = lazy(()=>import('./circuit/Bench.tsx'));
+const WebPreview=lazy(async()=>({default:(await import('./preview/WebPreview')).WebPreview}));
+const LibraryManager=lazy(async()=>({default:(await import('./editor/LibraryManager')).LibraryManager}));
 
 const tabs = [
   ['build', 'Build output'], ['serial', 'Serial monitor'], ['upload', 'Upload logs'],
@@ -88,6 +94,8 @@ function BoardOutput({text}:{text:string}){
 }
 
 export function App() {
+  const {confirmAction,confirmation}=useConfirmation();
+  const [updates,showUpdates]=useState(false);
   const [session] = useState(startSession);
   const boot = session.project;
   const canvas = useRef<Blockly.WorkspaceSvg | null>(null);
@@ -196,7 +204,8 @@ export function App() {
     if(key===currentKey)return result?.code??'';
     return sketches[key]?.code??(key===pairKey?hybrid?.code:undefined)??blankSketch;
   }
-  const peer=hybrid?.enabled&&pairKey?{...hybrid,key:pairKey,code:sourceFor(pairKey)}:undefined;
+  const present=(key:string)=>!!layout.parts[key]&&!layout.parts[key].hidden;
+  const peer=hybrid?.enabled&&pairKey&&currentKey!==pairKey&&present(pairKey)&&present(currentKey)?{...hybrid,key:pairKey,code:sourceFor(pairKey)}:undefined;
   function updatePair(key:string,enabled:boolean){
     const target=boardFor(key);
     if(!target)return;
@@ -205,7 +214,7 @@ export function App() {
     setHybrid({board:target,key,enabled,code});
     changed();
   }
-  function switchSketch(key:string,view:Mode='code'){
+  function switchSketch(key:string,view:Mode='code',removal=false){
     const ws=canvas.current;
     const target=boardFor(key);
     if(!target||!ws||busy||fileBusy)return;
@@ -221,7 +230,10 @@ export function App() {
       ws.clearUndo();
       const next={...sketches,[currentKey]:{code:sourceFor(currentKey),workspace:previous}};
       delete next[key];
-      if(hybrid&&isAvr(board)!==isAvr(target)){
+      if(removal&&hybrid&&pairKey&&(key===pairKey||!present(pairKey)||isAvr(target)===isAvr(hybrid.board))){
+        if(key!==pairKey&&!next[pairKey])next[pairKey]={code:sourceFor(pairKey)};
+        setHybrid(undefined);
+      }else if(hybrid&&isAvr(board)!==isAvr(target)){
         if(pairKey && pairKey!==key && !next[pairKey]) next[pairKey]={code:sourceFor(pairKey)};
         setHybrid({board,key:currentKey,code:sourceFor(currentKey),enabled:hybrid.enabled});
       }
@@ -261,12 +273,13 @@ export function App() {
 
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
-      if (event.defaultPrevented || document.querySelector('.solder-editor[open]')) return;
+      if (event.defaultPrevented || event.isComposing || document.querySelector('dialog[open]')) return;
       if ((mode === 'blocks' || mode === 'circuit') && (event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'k') {
         event.preventDefault();
         if(benchOpen)changePanel('library');
         else toggleLibrary(true);
-        requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.library:not([hidden]) input[type=search]')?.select());
+        const target=benchOpen?'.web-layout:not([hidden]) .components':'.workspace:not([hidden]) > .library';
+        requestAnimationFrame(() => document.querySelector<HTMLInputElement>(target+' input[type=search]')?.select());
         return;
       }
       if (!(event.ctrlKey || event.metaKey) || event.key.toLowerCase()!=='s') return;
@@ -313,15 +326,32 @@ export function App() {
     refreshToolchain();
   }, [refreshPorts, refreshToolchain]);
 
+  const deferredFocus=useRef<{previous:Layout;part:string;epoch:number}|undefined>(undefined);
+  useEffect(()=>{
+    const pending=deferredFocus.current;
+    if(!pending||busy||fileBusy||!canvas.current)return;
+    deferredFocus.current=undefined;
+    if(pending.epoch!==projectEpoch||pending.part!==currentKey)return;
+    const target=replacementController(pending.previous,layout,currentKey,pairKey);
+    if(target)switchSketch(target,mode,true);
+  },[layout,currentKey,projectEpoch,busy,fileBusy,revision]);
+
   function editCircuit(next:Layout) {
+    const removed=(key:string)=>present(key)&&(!next.parts[key]||next.parts[key].hidden);
+    if(removed(currentKey))deferredFocus.current={previous:layout,part:currentKey,epoch:projectEpoch};
+    if(hybrid&&pairKey&&removed(pairKey)&&!removed(currentKey)){
+      if(!sketches[pairKey])setSketches({...sketches,[pairKey]:{code:sourceFor(pairKey)}});
+      setHybrid(undefined);
+    }
     setLegacy(undefined);
-    const carriers=Object.keys(next.parts).filter(k=>!next.parts[k].hidden&&(isEsp(kindOf(k))||kindOf(k)==='mega'));
-    if(!hybrid && keys.length===1 && carriers.length===1 && (!layout.parts[carriers[0]]||layout.parts[carriers[0]].hidden) &&
-      !Object.keys(next.parts).some(k=>!next.parts[k].hidden&&['uno','nano'].includes(kindOf(k))) &&
-      !busy&&!sim.running&&!sim.starting){
-      setPart(carriers[0]);
-      setBoard(boardFor(carriers[0])??'esp32');
-      setPin(kindOf(carriers[0])==='mega'?'13':'2');
+    if(!hybrid&&keys.length===1&&!mountedKeys.length&&!busy&&!sim.running&&!sim.starting){
+      const first=firstController(layout,next);
+      if(first&&first.key!==currentKey){
+        setPart(first.key);
+        setBoard(first.board);
+        setPin(isAvr(first.board)?'13':'2');
+        setBuildLog('');setUploadLog('');setStatus('');
+      }
     }
     setLayout(next);
     changeCounter.current += 1;
@@ -387,30 +417,37 @@ export function App() {
   }
 
   function mayReplace() {
-    return !dirty || window.confirm('Discard the current unsaved changes?');
+    return !dirty || confirmAction('Discard unsaved changes?',
+      'Changes to “'+(name||'Untitled')+'” will be lost. Cancel to save your project first.','Discard changes');
   }
 
-  function newProject() {
-    if (mayReplace()) load(blankProject(board), null, 'New project');
+  async function newProject() {
+    if (await mayReplace()) load(blankProject(board), null, 'New project');
   }
-  function restorePrevious(){
+  async function restorePrevious(){
     const saved=previousSession();
     if(!saved){setError('No earlier autosave is available.');return;}
     const {name,metadata}=saved.project;
-    if(!window.confirm('Replace the current workspace with “'+name+'” from '+new Date(metadata.updatedAt).toLocaleString()+'? Save your current work first if needed.'))return;
+    if(!await confirmAction('Restore previous autosave?',
+      'Replace the current workspace with “'+name+'” from '+new Date(metadata.updatedAt).toLocaleString()+'. Cancel to save your work first.','Restore autosave'))return;
     try{
       load(saved.project,null,'Restored previous autosave');
       setDirty(true);
     }catch(error){setError(message(error))}
   }
 
-  function loadExample(example: ExampleId) {
+  async function loadExample(example: ExampleId) {
+    if(fileBusy || busy || sim.starting || !await mayReplace()) return false;
     if(example==='uart') return openHybridExample();
     if(example==='i2c') return openHybridExample('I²C');
     if(example==='spi') return openHybridExample('SPI');
     if(example==='wireless') return openWirelessExample();
-    if(fileBusy || busy || sim.starting || !mayReplace()) return false;
     try {
+      if(example==='oled'||example==='oledSpi'){
+        const spi=example==='oledSpi',code=spi?oledSpi:oledI2c;
+        load({...createProject('Uno OLED · '+(spi?'SPI':'I²C'),'uno',cppWorkspace(code)),code,circuit:oledExample(spi),view:'circuit'},null,'Uno OLED · Uses Adafruit SSD1306, GFX and BusIO.');
+        return true;
+      }
       if(example==='power'){
         load({...blankProject('uno'),name:'Uno 5V LED',circuit:powerExample(),view:'circuit'},null,'Opened Uno 5V LED example');
         return true;
@@ -501,7 +538,6 @@ void loop() {
   }
 
   function openWirelessExample(){
-    if(!mayReplace())return;
     try{
       load(parseProject(JSON.stringify(wirelessExample)),null,'Run all in Hybrid, then open Wi-Fi or Bluetooth in Web Preview.');
       setPin('18');setPreview('visible');
@@ -509,7 +545,6 @@ void loop() {
   }
 
   function openHybridExample(bus:'UART'|'I²C'|'SPI'='UART'){
-    if(!mayReplace())return;
     try{
       const project=parseProject(JSON.stringify(bus==='SPI'?spiExample:bus==='I²C'?wireExample:hybridExample));
       if(bus==='I²C'){
@@ -520,8 +555,8 @@ void loop() {
     }catch(e){setError(message(e));}
   }
 
-  function recoverCircuit() {
-    if (!mayReplace()) return;
+  async function recoverCircuit() {
+    if (!await mayReplace()) return;
     const circuit = recoveryBench();
     if (!circuit) return;
     const id = Object.keys(circuit.parts).find(key=>!circuit.parts[key].hidden && boardFor(key));
@@ -532,7 +567,7 @@ void loop() {
   async function importPack(event:ChangeEvent<HTMLInputElement>){
     const selected=event.target.files?.[0];
     event.target.value='';
-    if(!selected||!mayReplace())return;
+    if(!selected||!await mayReplace())return;
     setError('');setFileBusy(true);
     try{
       const project=await unpackProject(selected);
@@ -560,7 +595,7 @@ void loop() {
   }
 
   async function openProject() {
-    if (!mayReplace()) return;
+    if (!await mayReplace()) return;
     setError('');
     if (!desktop) {
       fileInput.current?.click();
@@ -658,9 +693,11 @@ void loop() {
     };
     const hidden = () => { if (document.hidden) persist(); };
     window.addEventListener('beforeunload', closing);
+    window.addEventListener('pagehide', persist);
     document.addEventListener('visibilitychange', hidden);
     return () => {
       window.removeEventListener('beforeunload', closing);
+      window.removeEventListener('pagehide', persist);
       document.removeEventListener('visibilitychange', hidden);
     };
   }, [revision,layout,mode,board,currentKey,sketches,hybrid,draft,name,dirty,projectEpoch,session]);
@@ -704,9 +741,16 @@ void loop() {
   }
 
   const [compileProgress,setCompileProgress]=useState(0);
-  const cancelRequested=useRef(false);
-  async function compile() {
-    if (!canvas.current) return;
+  const activeBuild=useRef<AbortController|null>(null);
+  function cancelBuild(){
+    const job=activeBuild.current;
+    if(!job||job.signal.aborted)return;
+    job.abort(new DOMException('Compilation cancelled.','AbortError'));
+    setStatus('Cancelling…');
+    void native.cancelCompile().catch(e=>{if(activeBuild.current===job)setError(message(e));});
+  }
+  async function compile(simulating=false) {
+    if (!canvas.current||activeBuild.current) return;
     const current = draft===undefined?generate(canvas.current,board):{code:draft,diagnostics:[]};
     setError('');
     setCompiled(null);
@@ -717,19 +761,21 @@ void loop() {
       setStatus(draft!==undefined?'Enter an Arduino sketch first.':'Fix the block errors before compiling.');
       return;
     }
-    cancelRequested.current=false;
+    const request=new AbortController();
+    activeBuild.current=request;
     setCompileProgress(5);
     setBusy('compile');
     setBuildLog(current.diagnostics.map(({ message: detail }) => `Warning: ${detail}\n`).join(''));
     setStatus('Compiling…');
     try {
       const built = await native.compile(board, current.code, (line) => {
+        if(activeBuild.current!==request||request.signal.aborted)return;
         setBuildLog(previous=>capped(previous,line));
         if(line.includes('Checking '))setCompileProgress(10);
         if(line.includes('Compiling '))setCompileProgress(25);
         if(line.includes('Sketch uses '))setCompileProgress(90);
-        if(cancelRequested.current)void native.cancelCompile().catch(()=>{});
       });
+      request.signal.throwIfAborted();
       setCompileProgress(100);
       setCompiled({ board, source: current.code, build: built });
       setBuildLog((previous) => capped(previous, `\nBuild succeeded. Firmware files\n${built.artifacts.join('\n')}\n`));
@@ -737,8 +783,15 @@ void loop() {
       return built;
     } catch (failure) {
       setBuildLog((previous) => capped(previous, `\n${message(failure)}\n`));
+      if(request.signal.aborted||/compilation cancelled/i.test(message(failure))){
+        setCompileProgress(0);
+        setStatus('Compilation cancelled');
+        if(simulating)throw new DOMException('Compilation cancelled.','AbortError');
+        return;
+      }
       setStatus('Build failed');
     } finally {
+      activeBuild.current=null;
       setBusy('');
       refreshToolchain();
     }
@@ -746,7 +799,7 @@ void loop() {
 
   async function simulationFirmware() {
     const current = compiled && compiled.board === board && compiled.source === result?.code;
-    const build = current ? compiled.build : await compile();
+    const build = current ? compiled.build : await compile(true);
     return build?.unoHex;
   }
 
@@ -800,10 +853,11 @@ void loop() {
   const sdk=useEspPreparation(board,result?.code??'',toolchain?.esp32,
     !!(locked||active||sim.starting||sim.preparing==='Preparing firmware…'||librariesOpen||pairOpen));
   const issue=benchOpen && circuitIssue;
-  const usesSerial=/\bSerial\s*\./.test(result?.code??'');
   const visibleParts=Object.keys(layout.parts).filter(k=>!layout.parts[k].hidden).map(kindOf);
-  const nanoOnly=visibleParts.includes('nano')&&!visibleParts.includes('uno');
-  const powerOnly=mountedKeys.length<2 && !peer && benchOpen && !visibleParts.some(isEsp) && (board!=='uno'?!!sim.unavailable:nanoOnly || (!digital && !usesSerial) || !!sim.unavailable);
+  const code=result?.code??'';
+  const passiveUno=board==='uno'&&!digital&&!(mountedKeys.includes(currentKey)?hasSketch(code):/\bSerial\s*\./.test(code));
+  const powerOnly=mountedKeys.length<2 && !peer && benchOpen && !visibleParts.some(isEsp) &&
+    (!mountedKeys.length || passiveUno || !!sim.unavailable);
   function toggleRun() {
     if(dc) setDC(false);
     else if(sim.running||sim.starting) sim.stopAndPrepare();
@@ -820,7 +874,7 @@ void loop() {
         <div className="identity">
           <img className="logo" src="/pinflow.svg" alt="" width="29" height="29" />
           <strong>PinFlow <span>Studio</span></strong>
-          <ProjectMenu name={name} rename={v=>{setName(v);changed();}} dirty={dirty} locked={locked} restorePrevious={restorePrevious}
+          <ProjectMenu updates={()=>showUpdates(true)} name={name} rename={v=>{setName(v);changed();}} dirty={dirty} locked={locked} restorePrevious={restorePrevious}
             exportPack={exportPack} importPack={()=>packInput.current?.click()}
             create={newProject} open={openProject} recover={!partCount(layout)?recoverCircuit:undefined} example={loadExample} save={save} />
           <input type="file" accept=".pinflowpack" hidden ref={packInput} onChange={importPack}/>
@@ -831,11 +885,11 @@ void loop() {
             <Icon />{label}</button>)}
         </nav>
         <div className="actions">
-          {sim.cameras.map(cam=><WebcamControl key={cam.id} camera={cam.bridge} label={tabLabel(cam.key)}/>)}
+          {sim.cameras.map(cam=><WebcamControl multipart={/\.client\s*\(/.test(sources[cam.key]??'')} key={cam.id} camera={cam.bridge} label={tabLabel(cam.key)}/>)}
           <div className="action-group">
-            <button onClick={compile} disabled={!desktop||locked||sim.starting} title={desktop?'Compile sketch':'Compile in Windows app'} aria-label="Compile">
+            <button onClick={()=>compile()} disabled={!desktop||locked||sim.starting} title={desktop?'Compile sketch':'Compile in Windows app'} aria-label="Compile">
               <Check /><span>{busy==='compile'?'Compiling…':'Compile'}</span></button>
-            {busy==='compile'&&<button onClick={()=>{cancelRequested.current=true;void native.cancelCompile().catch(e=>setError(message(e)));}} aria-label="Cancel compilation">Cancel</button>}
+            {busy==='compile'&&<button onClick={cancelBuild} aria-label="Cancel compilation">Cancel</button>}
             <button onClick={upload} disabled={!desktop||locked||!canUpload||sim.starting} aria-label="Upload" title={canUpload?board==='esp32cam'?'Upload to '+port+' · For manual UART, connect GPIO0 to GND and reset first.':'Compile current code and upload to '+port:desktop?'Select a port and enter valid code':'Open the Windows app to upload'}
               ><Upload /><span>{busy==='upload'?'Uploading…':'Upload'}</span></button>
           </div>
@@ -849,8 +903,10 @@ void loop() {
         </div>
       </header>
 
-      {librariesOpen && <LibraryManager close={()=>setLibrariesOpen(false)} required={result?.libraries??[]}
-        architecture={boards[board].core.split(':')[1]} onInstalled={()=>{setCompiled(null);sdk.invalidate();}}/>}
+      {confirmation}
+      {desktop&&<ReleaseNotice open={updates} blocked={dirty||locked||active||sim.starting} review={()=>showUpdates(true)} close={()=>showUpdates(false)}/>}
+      {librariesOpen && <Suspense fallback={null}><LibraryManager close={()=>setLibrariesOpen(false)} required={result?.libraries??[]}
+        architecture={boards[board].core.split(':')[1]} onInstalled={()=>{setCompiled(null);sdk.invalidate();}}/></Suspense>}
 
       {legacy && <div className="circuit-recovery" role="status">
         <span>This file has no circuit. {legacy.backup?'The last local design may belong to another project.':'No local design is available.'}</span>
@@ -868,8 +924,8 @@ void loop() {
         <button className="quiet" aria-label="Dismiss" onClick={()=>error?setError(''):sim.clearError()}><X /></button></div>}
 
       <div className="web-layout" hidden={!benchOpen}>{(benchOpen||sim.cameras.length>0) && <Suspense fallback={<div style={{flex:1}}>Loading circuit…</div>}>
-        <Bench saveProject={locked?undefined:save} cameras={sim.cameras} cameraControl={key=>{
-          const rover=sources[key]?.trim()===roverSketch.trim();
+        <Bench confirmAction={confirmAction} saveProject={locked?undefined:save} cameras={sim.cameras} cameraControl={key=>{
+          const rover=roverPreview(sources[key]??'',roverSketch);
           if(!rover&&sources[key]?.trim()!==cameraSketch.trim())return;
           const port=sim.portFor(key);
           const log=sim.outputFor(key);
@@ -878,13 +934,13 @@ void loop() {
           const ready=!port.owned&&(port.listening||rover&&sim.runningKeys.includes(key));
           return {capture:ready?()=>sim.sendSerial('c',key):undefined,status,rover,paused,
             toggle:ready?()=>sim.sendSerial(paused?'a':'s',key):undefined};
-        }} tracks={sim.tracks} muteTracks={sim.muteTracks} openSketch={switchSketch} key={projectEpoch} layout={layout} setLayout={editCircuit} drives={scene.drives.length?scene.drives:undefined} avrKey={mainAvr?.key} pullups={mainAvr?.pullups} tx={mainAvr?.tx} rx={mainAvr?.rx} esp={mainEsp} buttons={sim.buttons} feedback={sim.feedback} tones={scene.tones} pwm={scene.pwm} servoPulseUs={scene.servoPulseUs} frames={scene.lcd} outputs={mainAvr?.outputs??0} driven={mainAvr?.driven??0} running={active} dc={dc}
+        }} tracks={sim.tracks} muteTracks={sim.muteTracks} openSketch={switchSketch} key={projectEpoch} layout={layout} setLayout={editCircuit} drives={scene.drives.length?scene.drives:undefined} avrKey={mainAvr?.key} pullups={mainAvr?.pullups} tx={mainAvr?.tx} rx={mainAvr?.rx} esp={mainEsp} buttons={sim.buttons} feedback={sim.feedback} tones={scene.tones} pwm={scene.pwm} servoPulseUs={scene.servoPulseUs} frames={scene.lcd} outputs={mainAvr?.outputs??0} driven={mainAvr?.driven??0} running={active} starting={(sim.starting||busy==='compile')&&!active} workerFor={sim.workerFor} dc={dc}
           power={()=>setDC(!dc)} reportDigital={setDigital} reportIssue={setCircuitIssue} library={panel==='library'&&!webOpen} inspector={webOpen||panel==='library'?'':panel} onPanel={changePanel}
           onSnapshot={image=>setSnapshot({image,epoch:projectEpoch})}/>
       </Suspense>}
-        {preview!=='closed' && <WebPreview usbRover={keys.find(k=>boardFor(k)==='uno'&&sources[k]?.trim()===usbRoverSketch.trim())} layout={layout} key={projectEpoch}
-          hidden={!benchOpen || !webOpen || librariesOpen || pairOpen}
-          minimize={()=>setPreview('minimized')} sim={sim} board={tabLabel(runKey)} close={()=>setPreview('closed')}/>}
+        {preview!=='closed' && <Suspense fallback={<div role="status">Loading preview…</div>}><WebPreview usbRover={keys.find(k=>boardFor(k)==='uno'&&sources[k]?.trim()===usbRoverSketch.trim())} layout={layout} key={projectEpoch}
+          hidden={!benchOpen || !webOpen || librariesOpen || pairOpen || updates || !!confirmation}
+          minimize={()=>setPreview('minimized')} sim={sim} board={tabLabel(runKey)} close={()=>setPreview('closed')}/></Suspense>}
       </div>
       <div hidden={benchOpen && !circuitSerial} className={benchOpen?'circuit-terminal':'workspace'+(showInspector?' with-inspector':'')+(showLibrary?'':' no-library')}>
         <aside className="library" aria-label="Library" hidden={benchOpen || !showLibrary}>
@@ -1027,7 +1083,10 @@ void loop() {
           <button title="Refresh ports" aria-label="Refresh ports" onClick={refreshPorts} disabled={!desktop||locked||connected||portBusy}>
             <RefreshCw className={portBusy?'spin':''} /></button>
           <Appearance />
-          <button title="Toggle inspector" aria-label="Toggle inspector" aria-pressed={benchOpen?!webOpen&&(panel==='part'||panel==='all'):showInspector} onClick={()=>benchOpen?changePanel(!webOpen&&(panel==='all'||panel==='part')?'library':'all'):toggleInspector(!showInspector)}><PanelRight /></button>
+          <button title="Toggle inspector" aria-label="Toggle inspector" aria-pressed={benchOpen?!webOpen&&(panel==='part'||panel==='all'):showInspector} onClick={()=>{
+            if(benchOpen)changePanel(!webOpen&&(panel==='all'||panel==='part')?'library':'all');
+            else toggleInspector(!showInspector);
+          }}><PanelRight /></button>
         </div>
       </footer>
     </main>

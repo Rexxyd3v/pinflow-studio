@@ -19,7 +19,7 @@ self.onmessage=({data}:{data:ImageBitmap})=>{
   try{
     const result=model.recognizeForVideo(data,performance.now());
     const best=result.gestures[0]?.[0];
-    self.postMessage({name:best&&best.score>=.65?best.categoryName:'None'});
+    self.postMessage({name:best?.categoryName??'None',score:best?.score??0});
   }catch(error){self.postMessage({error:String(error)});}
   finally{data.close();}
 };

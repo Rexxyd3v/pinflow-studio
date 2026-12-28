@@ -13,7 +13,7 @@ function cameraError(error:unknown){
 }
 
 // The running board owns the feed, even when Files or the editor hides the inspector.
-export function WebcamControl({camera,label}:{camera:CameraBridge;label:string}){
+export function WebcamControl({camera,label,multipart}:{camera:CameraBridge;label:string;multipart:boolean}){
   const dialog=useRef<HTMLDialogElement>(null);
   const request=useRef(0);
   const [state,setState]=useState<'off'|'waiting'|'live'|'scene'>('off');
@@ -82,6 +82,11 @@ export function WebcamControl({camera,label}:{camera:CameraBridge;label:string})
       aria-label="Camera source" onCancel={stop}>
       <h2>{label} · Camera source</h2>
       <p>Virtual camera shows the circuit through the OV2640 lens. Webcam uses your computer’s camera. The sketch can save photos to microSD and serve images over Wi-Fi while running, even in another tab.</p>
+      {multipart&&<div>
+        <label><input type="checkbox" defaultChecked={camera.fastMjpeg}
+          onChange={e=>{camera.fastMjpeg=e.target.checked;}}/> Fast MJPEG preview</label>
+        <p>Use only for raw video. After a matching first frame, the preview skips sketch processing. Leave off for overlays and filters.</p>
+      </div>}
       {devices.length>1&&<label>Camera <select value={device} disabled={state==='waiting'} onChange={e=>select(e.target.value)}>
         <option value="">System default</option>
         {devices.map((d,i)=><option key={d.deviceId} value={d.deviceId}>{d.label||'Camera '+(i+1)}</option>)}
@@ -114,7 +119,7 @@ export function LiveCamera({boards}:{boards:LiveBoard[]}){
       if(visible&&!camera.live(ctx))ctx.clearRect(0,0,ctx.canvas.width,ctx.canvas.height);
       // Rendering time is part of the frame period. Never queue missed frames.
       const now=performance.now();
-      deadline=Math.max(now,deadline+1000/30);
+      deadline=Math.max(now-12,deadline+1000/30);
       timer=window.setTimeout(render,visible?Math.max(1,deadline-now):250);
     };
     render();

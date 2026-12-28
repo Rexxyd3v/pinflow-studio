@@ -48,6 +48,9 @@ export function stampEsp(key:string,kind:HeaderKind,p:Point,pressed:ReadonlySet<
       add({key:key+':aux',a:rail,b:id('D0'),kind:'diode',ohms:1000,knee:2.6});
     }
     if(cam){
+      // The onboard red LED is active-low on internal GPIO33, not a header pin.
+      if(controls[key]&&p.gpio?.[33]==='low')
+        add({key:key+':aux',a:rail,b:ground,kind:'diode',ohms:1000,knee:1.9});
       drive(id('D4'),ground,10000,'flashGate');
       if(controls[key+':light'])drive(vin,ground,55,'flashLoad','load');
     }else if(kind!=='wroomU') add({key:key+':blue',a:wifi?rail:io2,b:wifi?io2:ground,kind:'diode',ohms:1000,knee:2.6});
@@ -86,7 +89,7 @@ export function readEsp(board:ReturnType<typeof stampEsp>,fault:string,next:Cont
   const cam=kind==='espCam';
   if(cam)next[key+':light']=Number(enabled&&input>=4.5&&voltage(pins.find(s=>s.gpio===4)!.id)>2);
   const io2=cam?!!next[key+':light']:kind!=='wroomU' && power && current(key+':blue')>.01;
-  const aux=(kind==='wroomU'?!fault:power) && current(key+':aux')>.01;
+  const aux=(kind==='wroomU'?!fault:cam?enabled:power) && current(key+':aux')>.01;
   const contacts=pins.map(s=>{
     const v=!fault && (referenced(s.id,ground)||referenced(s.id,rail)||s.id===vin)?voltage(s.id):undefined;
     const ma=Math.abs(current(key+':io'+s.gpio));

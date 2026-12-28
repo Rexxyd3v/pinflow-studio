@@ -196,7 +196,8 @@ async function frame(){
     wait=700;
   }
   const now=performance.now();
-  deadline=Math.max(now,deadline+1000/30);
+  // Absorb one late decode without letting a single slow frame shift every deadline.
+  deadline=Math.max(now-12,deadline+1000/30);
   setTimeout(frame,document.hidden?700:wait||Math.max(1,deadline-now));
 }
 async function disconnect(){

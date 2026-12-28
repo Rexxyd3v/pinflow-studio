@@ -13,6 +13,7 @@ mod native_cache;
 mod radio_net;
 mod hardware;
 mod projects;
+mod releases;
 mod toolchain;
 
 use hardware::Hardware;
@@ -32,6 +33,9 @@ fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 
             browser::usb_exchange,
             projects::open_project,
             projects::save_project,
+            releases::check_release,
+            releases::install_release,
+            releases::view_release,
             hardware::list_ports,
             hardware::serial_connect,
             hardware::serial_disconnect,

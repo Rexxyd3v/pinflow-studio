@@ -106,7 +106,9 @@ export function ComponentLibrary({catalog,close,adding,startAdding,drag,clearGho
         return <section key={name}>
           <button className="part-category" aria-expanded={open} onKeyDown={e=>navigateCategories(e,name)} onClick={e=>{
             const section=e.currentTarget.parentElement!;expand(open?'':name);
-            if(!open)requestAnimationFrame(()=>section.scrollIntoView({block:'nearest'}))
+            if(!open)requestAnimationFrame(()=>{
+              if(list.current)section.scrollIntoView({block:section.offsetHeight>list.current.clientHeight?'start':'nearest'});
+            })
           }}><Icon/>{name}<small>{items.length}</small>{open?<ChevronDown/>:<ChevronRight/>}</button>
           {open&&<div className="model-grid">{items.map(entry)}</div>}
         </section>

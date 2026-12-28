@@ -408,6 +408,22 @@ class WebServer {
   WiFiClient peer;
   String pending;
   String responseHeaders,virtualBytes;
+  String previousFrame;
+  bool multipart=false;
+  // Preserve the running sketch's local variables between preview frames.
+  // The viewer grants one frame at a time. Release the synchronous handler
+  // when another route arrives, the preview stops or the client goes away.
+  bool previewConnected(){
+    if(!virtualActive||!previousFrame.length())return virtualActive;
+    if(!pf::wait([]{return !pf::incoming.empty();},750))return virtualActive=false;
+    String next=pf::incoming.front();
+    if(pf::field(next).toInt()!=port)return virtualActive=false;
+    String nextId=pf::field(next);
+    if(pf::field(next)!="NEXT:"+previousFrame)return virtualActive=false;
+    pf::incoming.erase(pf::incoming.begin());
+    id=nextId;previousFrame="";
+    return true;
+  }
   void sendPreviewHeaders(const String &requestId){
     if(!responseHeaders.length())return;
     if(responseHeaders.length()<=3800)pf::tx("headers|"+requestId+"|"+responseHeaders);
@@ -521,30 +537,44 @@ public:
   }
   WiFiClient client(){
     if(id=="tcp")return peer;
-    // The first frame still runs through the sketch, including its route checks.
-    virtualBytes="";virtualActive=id.length()>0;
+    virtualBytes="";previousFrame="";multipart=false;virtualActive=id.length()>0;
     return WiFiClient([this](const uint8_t *bytes,size_t n)->size_t{
       if(!bytes||virtualBytes.length()+n>512*1024+8192||!virtualBytes.concat((const char*)bytes,n)){
         virtualActive=false;return 0;
       }
-      int head=virtualBytes.indexOf("\r\n\r\n");
-      if(head<0)return n;
-      int part=virtualBytes.indexOf("\r\n\r\n",head+4);
-      int len=virtualBytes.indexOf("Content-Length:",head+4);
-      if(part<0||len<0||len>part)return n;
-      long size=virtualBytes.substring(len+15,part).toInt();
-      if(size<=0||size>512*1024){virtualActive=false;return 0;}
-      if(virtualBytes.length()>=size_t(part+4+size)){
+      if(!multipart){
+        int head=virtualBytes.indexOf("\r\n\r\n");
+        if(head<0)return n;
         String headers=virtualBytes.substring(0,head);
         headers.toLowerCase();
-        if(headers.startsWith("http/1.") && headers.indexOf(" 200 ")>0 &&
-           headers.indexOf("multipart/x-mixed-replace")>=0)
-          pf::tx("multipart|"+id);
+        if(!headers.startsWith("http/1.") || headers.indexOf(" 200 ")<0 ||
+           headers.indexOf("multipart/x-mixed-replace")<0){virtualActive=false;return 0;}
+        responseHeaders+=virtualBytes.substring(0,head)+"\r\n";
+        virtualBytes.remove(0,head+4);
+        multipart=true;
+      }
+      int part=virtualBytes.indexOf("\r\n\r\n");
+      if(part<0)return n;
+      String fields=virtualBytes.substring(0,part);
+      fields.toLowerCase();
+      int len=fields.indexOf("content-length:");
+      long size=0;
+      if(len>=0)size=fields.substring(len+15).toInt();
+      else {
+        // Some camera sketches send delimited JPEGs without a length.
+        for(size_t i=part+5;i<virtualBytes.length();i++)
+          if(uint8_t(virtualBytes[i-1])==255&&uint8_t(virtualBytes[i])==217){size=i+1-(part+4);break;}
+        if(!size)return n;
+      }
+      if(size<=0||size>512*1024){virtualActive=false;return 0;}
+      if(virtualBytes.length()>=size_t(part+4+size)){
+        pf::tx("multipart|"+id);
+        previousFrame=id;
         send_P(200,"image/jpeg",virtualBytes.c_str()+part+4,size);
-        virtualActive=false;
+        virtualBytes.remove(0,part+4+size);
       }
       return n;
-    },[this]{return virtualActive;});
+    },[this]{return previewConnected();});
   }
   void send(int code,String type="text/plain",const String &content=""){
     if(!id.length())return;

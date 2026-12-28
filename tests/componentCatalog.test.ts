@@ -13,7 +13,11 @@ test('Component search respects favorites, category order and the recent placeme
 });
 
 test('Each supported part is browsable once and has a local thumbnail',()=>{
-  assert.equal(categories.length,11);
+  assert.equal(categories.length,13);
+  assert.equal(categoryOf('sn74hc00n').name,'Logic gates');
+  assert.ok(matches('sn74hc04n','inverter'));
+  assert.ok(matches('cd74hc30e','74HC30 8-input'));
+  assert.ok(!matches('sn74hc00n','AND'));
   assert.equal(categoryOf('parcel').name,'Props');
   assert.ok(matches('parcel','box'));
   assert.equal(allParts.length,new Set(allParts).size);

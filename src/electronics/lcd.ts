@@ -1,7 +1,10 @@
+import {MotionChip} from './sensorSignals.ts';
+import type {ImuLink} from './digital.ts';
+import {Ssd1306,type OledImage,type OledSpi} from './ssd1306.ts';
 // PCF8574 address straps open (0x27). P0 RS, P1 R/W, P2 E,
 // P3 backlight, P4..P7 HD44780 D4..D7.
-export type LcdBus=Record<string,'power'|'ready'|63>;
-export type LcdFrame={cursor?:number;blink?:boolean;underline?:boolean;rows:string[];glyphs:number[][];backlight:boolean;initialized:boolean;writes:number};
+export type LcdBus=Record<string,'power'|'ready'|63|60|61|OledSpi>;
+export type LcdFrame={oled?:OledImage;cursor?:number;blink?:boolean;underline?:boolean;rows:string[];glyphs:number[][];backlight:boolean;initialized:boolean;writes:number};
 export type LcdFrames=Record<string,LcdFrame>;
 
 export class Lcd1602 {
@@ -73,31 +76,97 @@ export class Lcd1602 {
   }
 }
 
+type Display=Lcd1602|Ssd1306;
 export class LcdNetwork {
-  private devices=new Map<string,Lcd1602>();
-  private listening:Lcd1602[]=[];
-  private addressed:Lcd1602[]=[];
+  private devices=new Map<string,Display>();
+  private motion:MotionChip[]=[];
+  private selectedMotion:MotionChip[]=[];
+  setMotion(links:ImuLink[]){
+    this.motion=links.map(link=>{
+      const chip=this.motion.find(c=>c.link.key===link.key)??new MotionChip(link);
+      chip.link=link;return chip;
+    });
+    this.selectedMotion=this.selectedMotion.filter(d=>this.motion.includes(d));
+  }
+  private listening:Display[]=[];
+  private addressed:Display[]=[];
+  private serial:Ssd1306[]=[];
+  private active:Ssd1306[]=[];
+  private bitState=new Map<Ssd1306,{value:number;bits:number}>();
   update(bus:LcdBus) {
     for(const key of this.devices.keys()) if(!bus[key]) this.devices.delete(key);
     this.listening=[];
+    this.serial=[];
     for(const [key,state] of Object.entries(bus)) {
-      const device=this.devices.get(key)??new Lcd1602();
+      const oled=key.startsWith('oled');
+      const device=this.devices.get(key)??(oled?new Ssd1306():new Lcd1602());
       this.devices.set(key,device);
       device.busAddress=typeof state==='number'?state:0x27;
-      if(state!=='power') this.listening.push(device);
+      if(typeof state==='object'&&device instanceof Ssd1306){
+        // Re-solving the circuit in the middle of a software SPI byte must
+        // preserve pending bits unless the physical route actually changed.
+        const p=device.spi;
+        if(!p||p.mosi!==state.mosi||p.sck!==state.sck||p.cs!==state.cs||
+            p.dc!==state.dc||p.reset!==state.reset)this.bitState.delete(device);
+        device.spi=state;this.serial.push(device);
+      }else if(state!=='power')this.listening.push(device);
     }
+    for(const device of this.bitState.keys())if(!this.serial.includes(device))this.bitState.delete(device);
+    this.active=this.active.filter(d=>this.listening.includes(d));
     this.addressed=this.addressed.filter(d=>this.listening.includes(d));
   }
-  connect(address:number) {
-    this.addressed=this.listening.filter(device=>device.busAddress===address);
+  // Individual ESP mailbox chunks need not coincide with an I²C START.
+  i2cChunk(address:number,start:boolean,bytes:number[]){
+    if(start){
+      this.active=this.listening.filter((d):d is Ssd1306=>d instanceof Ssd1306&&d.busAddress===address);
+      for(const d of this.active)d.start();
+    }
+    for(const d of this.active)if(d.busAddress===address)for(const b of bytes)d.write(b);
+  }
+  spiChunk(mode:number,bytes:number[],slot=0){
+    const d=this.serial[slot];
+    if(!d)return;
+    if(mode===2)d.reset();
+    else for(const b of bytes)d.byte(b,mode===1);
+  }
+  spiByte(value:number,low:number[],mosi:number,sck:number,valid:boolean){
+    let matched=false;
+    for(const d of this.serial){
+      const p=d.spi!;
+      if(p.mosi!==mosi||p.sck!==sck||!low.includes(p.cs))continue;
+      matched=true;
+      if(valid&&!low.includes(p.reset))d.byte(value,!low.includes(p.dc));
+    }
+    return matched;
+  }
+  edge(pin:number,high:boolean,read:(n:number)=>boolean){
+    for(const d of this.serial){
+      const p=d.spi!;
+      if(pin===p.reset&&!high){d.reset();this.bitState.delete(d);}
+      if(pin===p.cs&&high)this.bitState.delete(d);
+      if(pin!==p.sck||!high||!read(p.reset)||read(p.cs))continue;
+      const b=this.bitState.get(d)??{value:0,bits:0};
+      b.value=(b.value<<1)|Number(read(p.mosi));
+      if(++b.bits===8){d.byte(b.value,read(p.dc));this.bitState.delete(d);}
+      else this.bitState.set(d,b);
+    }
+  }
+  connect(address:number,write=true) {
+    this.selectedMotion=this.motion.filter(d=>d.link.address===address);
+    for(const chip of this.selectedMotion)chip.connect(write);
+    this.addressed=this.listening.filter(device=>device.busAddress===address&&(write||!(device instanceof Ssd1306)));
+    for(const d of this.addressed)if(d instanceof Ssd1306)d.start();
+    if(this.selectedMotion.length)return true;
     return !!this.addressed.length;
   }
   write(value:number) {
     for(const device of this.addressed) device.write(value);
+    for(const chip of this.selectedMotion)chip.write(value);
+    if(this.selectedMotion.length)return true;
     return !!this.addressed.length;
   }
-  read() {return this.addressed.reduce((v,d)=>v&d.latch,255);}
-  stop() {this.addressed=[];}
+  read() {return this.selectedMotion.reduce((v,d)=>v&d.read(),this.addressed.reduce((v,d)=>v&d.latch,255));}
+  stop() {this.addressed=[];this.selectedMotion=[];}
   frames():LcdFrames {return Object.fromEntries([...this.devices].map(([k,d])=>[k,d.frame()]));}
 }
 

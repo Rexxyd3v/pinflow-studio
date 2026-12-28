@@ -12,6 +12,8 @@ Wire a pushbutton to an input, write a sketch, then press the button in the simu
 
 Place parts on a breadboard or solder connections on a perforated PCB. Switch between top and orbit views to trace a wire, check a pin label, or inspect a component from underneath. Wires can lie flat, arch over parts, or follow bends you set by hand.
 
+Drag matching breadboards edge to edge or right-click one and choose **Extend breadboard**. Joined boards move and rotate together with their mounted parts. Connect the rails with jumpers if you want to share power. Hold **Alt** while placing a board to prevent snapping, or choose **Detach breadboard** to separate it later.
+
 | Orbit view | Top view |
 | --- | --- |
 | ![Four-wheel robot with two motor drivers on a clear acrylic chassis](docs/screenshots/circuit-3d-dark.png) | ![Overhead view of the same robot showing the battery, regulator, Arduino and motor wiring](docs/screenshots/circuit-top-dark.png) |
@@ -31,6 +33,8 @@ Build a sketch with blocks or paste Arduino C++ into the editor. PinFlow convert
 PinFlow runs compiled AVR firmware with AVR8js and ESP32 firmware with QEMU. The circuit simulation models breadboard connections, LED polarity and current, power limits, and motor loads. A serial monitor shows board messages and accepts commands. The pin monitor plots digital signals and estimates frequency and duty cycle.
 
 ![Arduino Uno wired to a 16×2 I²C character display](docs/screenshots/lcd-circuit.png)
+
+The 128×64 SSD1306 OLED modules show text, graphics and animation drawn by the sketch. The four-pin module uses I²C at 0x3C or 0x3D. The seven-pin module uses SPI. Both examples use the standard Adafruit SSD1306 and GFX libraries.
 
 **Hybrid projects** give each board its own sketch. Boards can run together, exchange data over UART, I²C, or SPI, and display their serial output in separate panes.
 

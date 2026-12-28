@@ -1,3 +1,4 @@
+import {PinCapture} from '../../electronics/scope.ts';
 import {openCard} from '../../storage/sdSpi.ts';
 import type {PlayerLink,PlayerEvent} from '../../audio/dfSerial.ts';
 import type {SpiCommand,SpiPort} from '../../simulation/spi.ts';
@@ -15,7 +16,8 @@ const usb:number[]=[];
 const decoder=new TextDecoder();
 const wire:AvrWire={targets:[],send:event=>self.postMessage({wire:event})};
 const spi:SpiPort={send:event=>self.postMessage({spi:event})};
-const inputs={mega:false,aux,players:[] as PlayerLink[],player:(player:PlayerEvent)=>self.postMessage({player}),
+const capture=new PinCapture();
+const inputs={scope:undefined as PinCapture|undefined,mega:false,aux,players:[] as PlayerLink[],player:(player:PlayerEvent)=>self.postMessage({player}),
   finish:undefined as ((key:string,index:number,cmd?:number)=>void)|undefined,wiring:emptyDigitalWiring,serial,wire,spi};
 // Only keep images while their physical card is present. A late IndexedDB
 // read must never replace the next card inserted at the same CS pin.
@@ -41,7 +43,8 @@ async function updateCards(cards:[number,string][]){
     return slot.ready;
   }));
 }
-self.onmessage = async ({data}:MessageEvent<{mega?:boolean;port?:number;cards?:[number,string][];players?:PlayerLink[];ended?:{key:string;index:number;cmd?:number};spi?:SpiCommand;wire?:WireCommand;targets?:number[];hex?:string;bus?:LcdBus;wiring?:DigitalWiring;bytes?:Uint8Array;usb?:Uint8Array;command?:string}>)=>{
+self.onmessage = async ({data}:MessageEvent<{scope?:{pin:number;port:MessagePort};mega?:boolean;port?:number;cards?:[number,string][];players?:PlayerLink[];ended?:{key:string;index:number;cmd?:number};spi?:SpiCommand;wire?:WireCommand;targets?:number[];hex?:string;bus?:LcdBus;wiring?:DigitalWiring;bytes?:Uint8Array;usb?:Uint8Array;command?:string}>)=>{
+  if(data.scope)capture.watch(data.scope.port,data.scope.pin);
   if(data.players)inputs.players=data.players;
   if(data.ended)inputs.finish?.(data.ended.key,data.ended.index,data.ended.cmd);
   if(data.spi)spi.receive?.(data.spi);
@@ -59,7 +62,7 @@ self.onmessage = async ({data}:MessageEvent<{mega?:boolean;port?:number;cards?:[
   // A command sent together with a hot-swap must observe the replacement.
   if(data.command && serial.listening)serial.incoming.push(...new TextEncoder().encode(data.command));
   if(!data.hex)return;
-  const pins={extended:undefined as number[]|undefined,levels:undefined as number[]|undefined,driven:0,pullups:0,tones:{},servoPulseUs:{} as Record<number,number>,pwm:{} as Record<number,number>};
+  const pins={rises:{} as Record<number,number>,extended:undefined as number[]|undefined,levels:undefined as number[]|undefined,driven:0,pullups:0,tones:{},servoPulseUs:{} as Record<number,number>,pwm:{} as Record<number,number>};
   inputs.mega=!!data.mega;
   const hex=data.hex;
   let runFor = createUno(hex,pins,network,inputs);
@@ -94,7 +97,9 @@ self.onmessage = async ({data}:MessageEvent<{mega?:boolean;port?:number;cards?:[
     }
     ms += delta;
     const before=serial.incoming.length+usb.length;
+    inputs.scope=capture.probes.size?capture:undefined;
     const outputs=usb.length?runUsbSlice(runFor,delta,serial,usb):runFor(delta);
+    inputs.scope?.flush(outputs,pins.extended);
     const rx=before>serial.incoming.length+usb.length;
     last = now;
     const animated=Object.keys(pins.tones).length || Object.keys(pins.servoPulseUs).length || Object.keys(pins.pwm).length;
@@ -107,7 +112,7 @@ self.onmessage = async ({data}:MessageEvent<{mega?:boolean;port?:number;cards?:[
         aux:aux.map(({listening,baud})=>({listening,baud})),
         auxBytes:aux.map(port=>Uint8Array.from(port.outgoing.splice(0)))
       }:{};
-      self.postMessage({ ...extra,outputs,extended:pins.extended,levels:pins.levels, ms,tx:!!text,rx, driven:pins.driven,pullups:pins.pullups,servoPulseUs:pins.servoPulseUs,pwm:pins.pwm,tones:pins.tones,lcd:network.frames(),
+      self.postMessage({ ...extra,outputs,rises:pins.rises,extended:pins.extended,levels:pins.levels, ms,tx:!!text,rx, driven:pins.driven,pullups:pins.pullups,servoPulseUs:pins.servoPulseUs,pwm:pins.pwm,tones:pins.tones,lcd:network.frames(),
         text,bytes,baud:serial.baud,listening:serial.listening,queued:serial.incoming.length+usb.length });
       lastSent = ms;
       previous = outputs;

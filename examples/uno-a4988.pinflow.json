@@ -1,0 +1,337 @@
+{
+  "formatVersion": 1,
+  "name": "A4988 - Forward and reverse",
+  "board": "uno",
+  "boardConfiguration": {
+    "fqbn": "arduino:avr:uno"
+  },
+  "workspace": {
+    "blocks": {
+      "languageVersion": 0,
+      "blocks": [
+        {
+          "type": "pf_cpp_sketch",
+          "x": 30,
+          "y": 25,
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "pf_cpp_raw",
+                "fields": {
+                  "CODE": "// PinFlow Uno + A4988 full-step demo. LEDs show the four output states.\n// Left to right: 1A, 2A, 1B, 2B. Each indicator has its own 2.2k resistor.\n// For simulation only. No motor is connected in this project.\nconst byte STEP_PIN = 2;\nconst byte DIR_PIN = 3;\nconst byte RESET_PIN = 4;\nconst int STEP_MS = 250;\nconst int STEPS = 12;\n\nvoid setup() {\n  Serial.begin(9600);\n  // Hold RESET low while the STEP and DIR lines settle.\n  pinMode(RESET_PIN, OUTPUT);\n  digitalWrite(RESET_PIN, LOW);\n  pinMode(STEP_PIN, OUTPUT);\n  pinMode(DIR_PIN, OUTPUT);\n  digitalWrite(STEP_PIN, HIGH);\n  delay(100);\n  digitalWrite(STEP_PIN, LOW);\n  delay(100);\n  digitalWrite(RESET_PIN, HIGH);\n  delay(300);\n}\n\nvoid loop() {\n  for (byte direction = 0; direction < 2; ++direction) {\n    digitalWrite(DIR_PIN, direction == 0 ? HIGH : LOW);\n    Serial.println(direction == 0 ? F(\"Forward\") : F(\"Reverse\"));\n    delay(50);\n    for (int i = 1; i <= STEPS; ++i) {\n      digitalWrite(STEP_PIN, HIGH);\n      delayMicroseconds(10);\n      digitalWrite(STEP_PIN, LOW);\n      Serial.print(F(\"Step \"));\n      Serial.println(i);\n      delay(STEP_MS);\n    }\n    Serial.println(F(\"Hold\"));\n    delay(750);\n  }\n}\n"
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "pinConfiguration": {
+    "2": [
+      "output"
+    ],
+    "3": [
+      "output"
+    ],
+    "4": [
+      "output"
+    ]
+  },
+  "requiredLibraries": [],
+  "metadata": {
+    "createdAt": "2026-12-27T18:54:05.875Z",
+    "updatedAt": "2026-12-27T18:54:05.875Z"
+  },
+  "code": "// PinFlow Uno + A4988 full-step demo. LEDs show the four output states.\n// Left to right: 1A, 2A, 1B, 2B. Each indicator has its own 2.2k resistor.\n// For simulation only. No motor is connected in this project.\nconst byte STEP_PIN = 2;\nconst byte DIR_PIN = 3;\nconst byte RESET_PIN = 4;\nconst int STEP_MS = 250;\nconst int STEPS = 12;\n\nvoid setup() {\n  Serial.begin(9600);\n  // Hold RESET low while the STEP and DIR lines settle.\n  pinMode(RESET_PIN, OUTPUT);\n  digitalWrite(RESET_PIN, LOW);\n  pinMode(STEP_PIN, OUTPUT);\n  pinMode(DIR_PIN, OUTPUT);\n  digitalWrite(STEP_PIN, HIGH);\n  delay(100);\n  digitalWrite(STEP_PIN, LOW);\n  delay(100);\n  digitalWrite(RESET_PIN, HIGH);\n  delay(300);\n}\n\nvoid loop() {\n  for (byte direction = 0; direction < 2; ++direction) {\n    digitalWrite(DIR_PIN, direction == 0 ? HIGH : LOW);\n    Serial.println(direction == 0 ? F(\"Forward\") : F(\"Reverse\"));\n    delay(50);\n    for (int i = 1; i <= STEPS; ++i) {\n      digitalWrite(STEP_PIN, HIGH);\n      delayMicroseconds(10);\n      digitalWrite(STEP_PIN, LOW);\n      Serial.print(F(\"Step \"));\n      Serial.println(i);\n      delay(STEP_MS);\n    }\n    Serial.println(F(\"Hold\"));\n    delay(750);\n  }\n}\n",
+  "circuit": {
+    "parts": {
+      "uno": {
+        "x": -90,
+        "z": 0
+      },
+      "breadboard": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "resistor": {
+        "x": 1.27,
+        "z": -1.27,
+        "turn": 1,
+        "holes": [
+          "BBH D16",
+          "BBH F16"
+        ],
+        "resistance": 2200
+      },
+      "led": {
+        "x": 2.54,
+        "z": -15.24,
+        "turn": 0,
+        "holes": [
+          "BBH A16",
+          "BBH A17"
+        ],
+        "ledColor": "red"
+      },
+      "halfboard": {
+        "x": 0,
+        "z": 0
+      },
+      "batteryTriple": {
+        "x": 97,
+        "z": 0,
+        "turn": 1
+      },
+      "stepStick": {
+        "x": -20.32,
+        "z": -1.27,
+        "turn": 1,
+        "holes": [
+          "BBH D11",
+          "BBH D10",
+          "BBH D9",
+          "BBH D8",
+          "BBH D7",
+          "BBH D6",
+          "BBH D5",
+          "BBH D4",
+          "BBH F11",
+          "BBH F10",
+          "BBH F9",
+          "BBH F8",
+          "BBH F7",
+          "BBH F6",
+          "BBH F5",
+          "BBH F4"
+        ],
+        "wiper": 16
+      },
+      "capacitor": {
+        "x": -5.08,
+        "z": 21.59,
+        "turn": 3,
+        "holes": [
+          "BBH B+11",
+          "BBH B-11"
+        ],
+        "uf": 100,
+        "rating": 25
+      },
+      "resistor2": {
+        "x": 11.43,
+        "z": -1.27,
+        "turn": 1,
+        "holes": [
+          "BBH D20",
+          "BBH F20"
+        ],
+        "resistance": 2200
+      },
+      "led2": {
+        "x": 12.7,
+        "z": -15.24,
+        "turn": 0,
+        "holes": [
+          "BBH A20",
+          "BBH A21"
+        ],
+        "ledColor": "yellow"
+      },
+      "resistor3": {
+        "x": 21.59,
+        "z": -1.27,
+        "turn": 1,
+        "holes": [
+          "BBH D24",
+          "BBH F24"
+        ],
+        "resistance": 2200
+      },
+      "led3": {
+        "x": 22.86,
+        "z": -15.24,
+        "turn": 0,
+        "holes": [
+          "BBH A24",
+          "BBH A25"
+        ],
+        "ledColor": "green"
+      },
+      "resistor4": {
+        "x": 31.75,
+        "z": -1.27,
+        "turn": 1,
+        "holes": [
+          "BBH D28",
+          "BBH F28"
+        ],
+        "resistance": 2200
+      },
+      "led4": {
+        "x": 33.019999999999996,
+        "z": -15.24,
+        "turn": 0,
+        "holes": [
+          "BBH A28",
+          "BBH A29"
+        ],
+        "ledColor": "blue"
+      }
+    },
+    "wires": [
+      {
+        "a": "D2",
+        "b": "BBH A5",
+        "color": "#2474de"
+      },
+      {
+        "a": "D3",
+        "b": "BBH A4",
+        "color": "#159569"
+      },
+      {
+        "a": "5V",
+        "b": "BBH J5",
+        "color": "#e43738"
+      },
+      {
+        "a": "GND",
+        "b": "BBH T-1",
+        "color": "#303239"
+      },
+      {
+        "a": "BBH I5",
+        "b": "BBH I2",
+        "color": "#e43738",
+        "solid": true
+      },
+      {
+        "a": "BBH F2",
+        "b": "BBH E2",
+        "color": "#e43738",
+        "solid": true
+      },
+      {
+        "a": "BBH A2",
+        "b": "BBH T+2",
+        "color": "#e43738",
+        "solid": true
+      },
+      {
+        "a": "BBH A6",
+        "b": "BBH T+5",
+        "color": "#e43738",
+        "solid": true
+      },
+      {
+        "a": "D4",
+        "b": "BBH A7",
+        "color": "#9a67d9"
+      },
+      {
+        "a": "BBH A11",
+        "b": "BBH T-9",
+        "color": "#303239",
+        "solid": true
+      },
+      {
+        "a": "BBH J4",
+        "b": "BBH B-3",
+        "color": "#303239",
+        "solid": true
+      },
+      {
+        "a": "BBH J10",
+        "b": "BBH B-8",
+        "color": "#303239",
+        "solid": true
+      },
+      {
+        "a": "BBH J11",
+        "b": "BBH B+9",
+        "color": "#f78c24",
+        "solid": true
+      },
+      {
+        "a": "TRIPLE +",
+        "b": "BBH B+25",
+        "color": "#f78c24"
+      },
+      {
+        "a": "TRIPLE −",
+        "b": "BBH B-25",
+        "color": "#303239"
+      },
+      {
+        "a": "BBH B1",
+        "b": "BBH T-2",
+        "color": "#303239",
+        "solid": true
+      },
+      {
+        "a": "BBH E1",
+        "b": "BBH F1",
+        "color": "#303239",
+        "solid": true
+      },
+      {
+        "a": "BBH J1",
+        "b": "BBH B-1",
+        "color": "#303239",
+        "solid": true
+      },
+      {
+        "a": "BBH C17",
+        "b": "BBH T-14",
+        "color": "#303239",
+        "solid": true
+      },
+      {
+        "a": "BBH I7",
+        "b": "BBH I16",
+        "color": "#e43738",
+        "solid": true
+      },
+      {
+        "a": "BBH C21",
+        "b": "BBH T-17",
+        "color": "#303239",
+        "solid": true
+      },
+      {
+        "a": "BBH H8",
+        "b": "BBH H20",
+        "color": "#eaa615",
+        "solid": true
+      },
+      {
+        "a": "BBH C25",
+        "b": "BBH T-21",
+        "color": "#303239",
+        "solid": true
+      },
+      {
+        "a": "BBH J6",
+        "b": "BBH J24",
+        "color": "#159569",
+        "solid": true
+      },
+      {
+        "a": "BBH C29",
+        "b": "BBH T-24",
+        "color": "#303239",
+        "solid": true
+      },
+      {
+        "a": "BBH G9",
+        "b": "BBH G28",
+        "color": "#2474de",
+        "solid": true
+      }
+    ]
+  },
+  "view": "circuit",
+  "activePart": "uno"
+}

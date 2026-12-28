@@ -43,12 +43,14 @@ export function WifiView({page,navigation,location}:{
       if(!next&&method==='GET'&&r.multipart&&r.status===200){
         const url='/__pf_live/'+crypto.randomUUID();
         let read=page.openStream(r);
+        let previous=r.continuation;
         if(streams.size>=8)streams.delete(streams.keys().next().value!);
         streams.set(url,async()=>{
           const image=read?.();
           if(image)return {status:200,type:'image/jpeg',body:image};
           // Changed camera source or sketch-generated pixels require firmware.
-          const result=await page.request('GET',path,'');
+          const result=await page.request('GET',path,'',previous);
+          previous=result.continuation;
           read=page.openStream(result);
           return result;
         });
@@ -57,7 +59,7 @@ export function WifiView({page,navigation,location}:{
       // The bridge writes UTF-8. WebView2 otherwise guesses the encoding of inline HTML.
       const mime=/^text\//i.test(r.type)&&!/(?:^|;)\s*charset\s*=/i.test(r.type)
         ? r.type+'; charset=utf-8' : r.type;
-      await invoke('wifi_reply',{id,status:r.status,mime,body:r.body,disposition:r.disposition,stream})
+      await invoke('wifi_reply',{id,status:r.status,mime,body:r.body,disposition:r.disposition,headers:r.headers,stream})
         .catch(e=>report(String(e)));
     });
     function align(){

@@ -30,7 +30,7 @@ export function installWire(cpu:CPU,bus:LcdNetwork,port?:AvrWire,mega=false){
     connectToSlave(next,write){
       const begin=()=>{
         input=[];
-        if(bus.connect(next)){transfer(()=>twi.completeConnect(true));return;}
+        if(bus.connect(next,write)){transfer(()=>twi.completeConnect(true));return;}
         if(!port?.targets.includes(next)){transfer(()=>twi.completeConnect(false));return;}
         address=next;
         if(write)transfer(()=>twi.completeConnect(true));

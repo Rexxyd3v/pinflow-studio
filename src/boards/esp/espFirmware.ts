@@ -11,6 +11,7 @@ function gpioOutput(esp:EspDrive,pin:number){return ['high','low'].includes(esp.
 // Only the board signals cross this boundary. Sketch execution belongs to QEMU.
 export function espFirmware(key:string) {
   const outputs=new Set<number>(), high=new Set<number>();
+  const rises:Record<number,number>={};
   const inputs=new Map<number,string>();
   const modes=new Map<number,{mode:number;hz:number;duty:number}>();
   const lcd=new LcdNetwork();
@@ -29,6 +30,13 @@ export function espFirmware(key:string) {
       const [op,value,bit,frequency,duty]=line.split(' ');
       if(op==='bus'){wireEnabled=true;sda=Number(value);scl=Number(bit);lastBus='';continue;}
       if(op==='lcd'){
+        const tag=Number(bit);
+        if(tag>=512||[60,61,316,317].includes(tag)){
+          const bytes=value.match(/../g)?.map(b=>parseInt(b,16))??[];
+          if(tag>=512)lcd.spiChunk(tag&3,bytes,(tag-512)>>2);
+          else lcd.i2cChunk(tag&255,!!(tag&256),bytes);
+          continue;
+        }
         if(lcd.connect(bit==='63'?63:39)){
           for(let i=0;i<value.length;i+=2)lcd.write(parseInt(value.slice(i,i+2),16));
           lcd.stop();
@@ -45,6 +53,8 @@ export function espFirmware(key:string) {
       }
       const set=op==='gpio'?high:op==='direction'?outputs:null;
       if(set) {
+        if(set===high&&bit==='1'&&!high.has(pin)&&(outputs.has(pin)||((modes.get(pin)?.mode??0)&2)))
+          rises[pin]=(rises[pin]??0)+1;
         if(bit==='1')set.add(pin);else set.delete(pin);
       }
     }
@@ -68,7 +78,7 @@ export function espFirmware(key:string) {
     const bytes=Uint8Array.from(serial);
     const text=decoder.decode(bytes,{stream:true});
     tail=(tail+text).slice(-4096);
-    return {esp,pwm,servoPulseUs,tones,lcd:lcd.frames(),baud,bytes,text,tx:!!bytes.length,rx:sent,listening:baud>0,queued:pending.length,
+    return {esp,rises:{...rises},pwm,servoPulseUs,tones,lcd:lcd.frames(),baud,bytes,text,tx:!!bytes.length,rx:sent,listening:baud>0,queued:pending.length,
       panic:tail.includes('Guru Meditation Error:'),outputs:0,driven:0};
   }
   function circuit(layout:Layout,buttons:ReadonlySet<string>,boot=false,feedback?:BenchFeedback,avr?:AvrTarget & {outputs:number;driven:number}) {
@@ -80,7 +90,12 @@ export function espFirmware(key:string) {
     const board=result.esp.find(b=>b.key===key);
     if(!board?.enabled || (boot && board.bootLow)) throw new Error('Check ESP32 power, EN and BOOT before running firmware.');
     lcd.update(bus);
-    const route='bus '+(sda*256+scl)+' '+(Number(Object.values(bus).includes('ready'))+2*Number(Object.values(bus).includes(63)))+'\n';
+    const devices=Object.values(bus);
+    const mask=Number(devices.includes('ready'))+2*Number(devices.includes(63))+
+      4*Number(devices.includes(60))+8*Number(devices.includes(61));
+    const oled=devices.flatMap(p=>typeof p==='object'?
+      [p.mosi|(p.sck<<6)|(p.dc<<12)|(p.reset<<18)|(p.cs<<24)]:[]).slice(0,2);
+    const route=['bus',sda*256+scl,mask,...oled].join(' ')+'\n';
     let input='';
     if(!boot && route!==lastBus){lastBus=route;input+=route;}
     const levels:number[]=[];

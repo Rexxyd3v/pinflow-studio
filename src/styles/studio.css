@@ -3,6 +3,12 @@
   --workplane:var(--canvas) radial-gradient(circle,var(--grid) .85px,transparent 1px) 0 0 / 22px 22px;
   --float-shadow:0 2px 6px var(--shadow);
 }
+.web-layout{flex:1;min-height:0;display:flex;position:relative}
+.web-layout>.bench{min-width:0;overflow:hidden}
+.pair-dialog.confirm-action {width:min(420px,90vw);padding:22px;overflow-wrap:anywhere}
+.confirm-action .pair-options {justify-content:flex-end;margin-top:20px}
+.confirm-action .confirm-destructive {background:#b6312b;color:white;border-color:transparent}
+.confirm-action .confirm-destructive:hover {background:#982822}
 :root[data-theme=light] {
   --canvas:#f6f8f7; --grid:#c4cfcb; --tile:#f5f7f7; --well:#eff4f2;
   --nav:#fff; --line:#e0e5e4; --edge:#ccd5d2; --text:#192220; --hi:#192220;

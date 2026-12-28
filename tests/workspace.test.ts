@@ -6,17 +6,18 @@ import {parseBench,emptyBench,place,placeNear,byId} from '../src/circuit/bench.t
 import {initialPose,moveRobot} from '../src/robotics/robotMotion.ts';
 import {routeSearch} from '../src/circuit/routeSearch.ts';
 
-test('Loose LED stands can sit 0.1 mm apart, including rotated and grouped moves',()=>{
+test('Loose LED leads can sit 0.1 mm apart, including rotated and grouped moves',()=>{
   const a=place(emptyBench(),'led',{x:0,z:0})!;
-  const b=place(a,'led2',{x:20.1,z:0})!;
+  // The pin tips are at ±7 mm with 0.255 mm radius. The lens radius is 2.52 mm.
+  const b=place(a,'led2',{x:14.61,z:0})!;
   assert.ok(b);
-  assert.equal(place(a,'led2',{x:19.99,z:0}),undefined);
-  assert.ok(place(a,'led2',{x:16.1,z:0},1));
-  assert.equal(place(a,'led2',{x:15.9,z:0},1),undefined);
+  assert.equal(place(a,'led2',{x:14.59,z:0}),undefined);
+  assert.ok(place(a,'led2',{x:9.875,z:0},1));
+  assert.equal(place(a,'led2',{x:9.87,z:0},1),undefined);
   const pair=place(b,'resistor',{x:0,z:20})!;
-  assert.ok(transformSelection(pair,['led','led2'],0,7.9));
-  assert.equal(transformSelection(pair,['led','led2'],0,8.1),undefined);
-  assert.equal(placeNear(a,'led2',{x:19,z:0})?.parts.led2.x,20.1);
+  assert.ok(transformSelection(pair,['led','led2'],0,16.1));
+  assert.equal(transformSelection(pair,['led','led2'],0,16.2),undefined);
+  assert.equal(placeNear(a,'led2',{x:14,z:0})?.parts.led2.x,14.61);
   assert.equal(placeNear(a,'led2',{x:0,z:0}),undefined);
 });
 

@@ -1,8 +1,8 @@
 import {readFileSync} from 'node:fs';
-import {Group,Vector3} from 'three';
+import {Group,Vector3,Scene,type WebGLRenderer} from 'three';
 import {carExample,driveSpeed} from '../src/robotics/car.ts';
-import {poseCameraPart,flexPoint} from '../src/circuit/scene/onboardCamera.ts';
-import {registerSceneCamera} from '../src/boards/esp/cameraBridge.ts';
+import {connectCamera,poseCameraPart,flexPoint} from '../src/circuit/scene/onboardCamera.ts';
+import {registerSceneCamera,roverPreview} from '../src/boards/esp/cameraBridge.ts';
 import {jumperSeat} from '../src/circuit/bench.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,6 +10,62 @@ import {cameraKit,emptyBench,place,parseBench,removePart,rotatePart,snapMount,nu
 import {duplicateSelection} from '../src/circuit/selection.ts';
 import {espPins} from '../src/boards/esp/espPins.ts';
 import {CameraBridge,cameraQuery,cameraUSB,gestureInputAvailable} from '../src/boards/esp/cameraBridge.ts';
+
+test('rover preview accepts network configuration changes but never bypasses custom handlers',()=>{
+  const ino=readFileSync('examples/ESP32-CAM-2WD/ESP32-CAM-2WD.ino','utf8');
+  assert.ok(roverPreview(ino.replace('rover2026','another pass'),ino));
+  const station=ino.replace('WiFi.softAP("Rover-CAM", "rover2026");',
+    'WiFi.begin("PinFlow",""); while(WiFi.status()!=WL_CONNECTED) delay(200);').replace('WiFi.softAPIP()','WiFi.localIP()');
+  assert.ok(roverPreview(station,ino));
+  assert.equal(roverPreview(station.replace('void sendFrame() {','void sendFrame() { if(!authorized()) return;'),ino),false);
+  assert.equal(roverPreview(ino.replace('frame->buf','filtered'),ino),false);
+});
+test('the virtual camera bounds live GPU work and never replaces a still with a late frame',async()=>{
+  const layout=cameraKit(),camera=new CameraBridge('espCam');
+  const scene=new Scene(),lens=new Group();
+  scene.add(lens);
+  const key=accessory(layout,'espCam','ovLens')!;
+  const frames:number[]=[];
+  let rev=1,requests=0,finish=()=>{};
+  const canvas={width:320,height:240,getContext:():CanvasRenderingContext2D=>ctx,
+    toDataURL:()=>'data:image/jpeg;base64,abcd'};
+  const ctx={canvas,drawImage(){},createImageData:()=>({data:new Uint8Array(320*240*4)}),
+    putImageData:(image:ImageData)=>frames.push(image.data[0])} as unknown as CanvasRenderingContext2D;
+  const renderer={
+    getContext:()=>({isContextLost:()=>false,bindBuffer(){}}),shadowMap:{needsUpdate:true},
+    getRenderTarget:()=>null,setRenderTarget(){},render(){},
+    readRenderTargetPixels(...args:unknown[]){(args[5] as Uint8Array).fill(rev);},
+    readRenderTargetPixelsAsync(...args:unknown[]){
+      requests++;
+      const value=rev;
+      return new Promise<void>(resolve=>{finish=()=>{(args[5] as Uint8Array).fill(value);resolve();};});
+    }
+  } as unknown as WebGLRenderer;
+  const off=connectCamera(renderer,scene,{[key]:lens},()=>layout,()=>rev);
+  const prev=Object.getOwnPropertyDescriptor(globalThis,'document');
+  Object.defineProperty(globalThis,'document',{value:{createElement:()=>canvas},configurable:true});
+  try{
+    camera.request('open',layout,true);
+    camera.useScene();
+    assert.ok(camera.live(ctx));
+    for(rev=2;rev<=3;rev++){
+      await new Promise(r=>setTimeout(r,40));
+      assert.ok(camera.live(ctx));
+    }
+    assert.equal(requests,1);
+    assert.ok(camera.request('frame|320|12|1024',layout,true));
+    finish();
+    await new Promise(r=>setTimeout(r,40));
+    assert.ok(camera.live(ctx));
+    assert.deepEqual(frames,[1,4]);
+    assert.ok(lens.visible&&renderer.shadowMap.needsUpdate);
+    assert.equal(scene.background,null);
+  }finally{
+    camera.reset();off();
+    if(prev)Object.defineProperty(globalThis,'document',prev);
+    else Reflect.deleteProperty(globalThis,'document');
+  }
+});
 import {gestureLcdKit} from '../src/circuit/bench.ts';
 import {espFirmware} from '../src/boards/esp/espFirmware.ts';
 import {solveDC} from '../src/electronics/dc.ts';
@@ -123,6 +179,8 @@ test('live feed requires an active sensor, selected source and mounted renderer'
     assert.deepEqual([paints,encodes],[1,1]);
     camera.request('frame|320|12|1024',l,true);
     camera.request('read|0',l,true);
+    assert.equal(camera.openStream('data:image/jpeg;base64,abcd'),undefined,'process every frame by default');
+    camera.fastMjpeg=true;
     assert.equal(camera.openStream('different JPEG'),undefined);
     const live=camera.openStream('data:image/jpeg;base64,abcd')!;
     assert.equal(live(),'data:image/jpeg;base64,abcd');

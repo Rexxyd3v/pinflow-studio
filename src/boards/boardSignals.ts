@@ -6,6 +6,8 @@ import {headerPins,isCarrier} from './esp/espPins.ts';
 // First 32 digital pins use the original bitmasks. Additional Mega pins
 // use a packed state per GPIO so D32 never aliases D0 in JS bitwise ops.
 export type BoardDrive={
+  // Cumulative counts preserve narrow STEP pulses across display frames.
+  rises?:Record<number,number>;
   extended?:number[];
   aux?:{baud?:number;listening:boolean}[];
   tones?:Record<number,{hz:number;duty:number}>;audioLoad?:Record<string,AudioLoad>;key:string; outputs:number; driven:number; pullups?:number; esp?:EspDrive;

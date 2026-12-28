@@ -147,6 +147,10 @@ impl Mailbox {
             "bus" => {
                 host[4] = n(parts.next()?)?;
                 host[1] = 1 + n(parts.next()?)?;
+                for index in [7, 0] {
+                    let route = parts.next().and_then(n).unwrap_or(0);
+                    host[index] = if (0..5).all(|i| (route >> (6*i)) & 63 < 34) {route} else {0};
+                }
             }
             "pin" => {
                 let pin = n(parts.next()?)?;
@@ -270,6 +274,8 @@ impl Mailbox {
             for (i, v) in host.iter().enumerate().skip(8) {
                 self.put(i, *v)
             }
+            self.put(7,host[7]);
+            self.put(1471,host[0]);
             self.put(1, host[1]);
             self.put(4, host[4]);
             if let Some(baud) = self.baud {

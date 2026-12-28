@@ -1,7 +1,13 @@
+import {isBareSensor,isSensor,isProbeKit,sensors} from '../electronics/sensors.ts';
+import {contactBoxes} from './bench.ts';
+import {isTransistor} from '../electronics/transistors.ts';
+import {isLogic} from '../electronics/logicIC.ts';
+import {resistorPackage} from '../electronics/componentValues.ts';
+import {hasLeads,leadShape,leadTypes} from './freeLeads.ts';
 import {routeSearch} from './routeSearch.ts';
 import {isCarrier} from '../boards/esp/espPins.ts';
 import { Vector3,CatmullRomCurve3 } from 'three';
-import { chassisSpec,isChassis,lift,deckTop,isHolder,boundsOf,byId,isBuzzer,isBoard,kindOf,jumperSeat,rgbWireGuide,socketPoint,worldPoint,type Layout,type Point,type Wire } from './bench.ts';
+import { chassisSpec,isChassis,lift,deckTop,pirLift,isHolder,boundsOf,byId,isBuzzer,isBoard,isOled,kindOf,jumperSeat,rgbWireGuide,socketPoint,worldPoint,type Layout,type Point,type Wire } from './bench.ts';
 
 type Surface={x:number;z:number;w:number;d:number;top:number;cost:number};
 type XY=Pick<Point,'x'|'z'>;
@@ -27,7 +33,15 @@ function terrain(layout:Layout) {
       surfaces.push({...center,w:side?2.1:12,d:side?12:2.1,top:53+lift(key,p),cost:30});
     }
     else if(kind==='sdModule') add(w,d,4.2,10);
-    else if(kind==='dfPlayer') add(w,d,p.holes?14.2:23.2,16);
+    else if(isProbeKit(kind))contactBoxes(key,p).forEach((box,i)=>
+      surfaces.push({...box,top:lift(key,p)+(i===0?8:i===2?2.6:5.1),cost:14}));
+    else if(isSensor(kind)&&!isBareSensor(kind))add(w,d,sensors[kind].height+(kind==='pir'?pirLift(layout.wires.some(wire=>byId.get(wire.a)?.part===key||byId.get(wire.b)?.part===key)):0),14);
+    else if((isTransistor(kind)||isBareSensor(kind))&&p.holes){
+      const {halfWidth:x,halfDepth:z}=leadShape(kind,p),s=leadTypes[kind],turned=(p.turn??0)%2;
+      add(turned?z:x,turned?x:z,s.seated+s.top,15);
+    }
+    else if(isLogic(kind)) add(w,d,p.holes?11.8:20.8,10);
+    else if(kind==='stepStick'||kind==='dfPlayer') add(w,d,p.holes?14.2:23.2,16);
     else if(kind==='nano') add(w,d,p.holes?21:p.flipped?24:31,16);
     else if(isCarrier(kind)) add(w,d,p.holes||p.flipped?16:26,16);
     else if(kind==='uno'||kind==='mega') {
@@ -42,20 +56,30 @@ function terrain(layout:Layout) {
     else if(kind==='ttMotor')add(w,d,(p.wheel||p.rearWheel)?45:24,28);
     else if(kind==='wheel')add(w,d,66,55);
     else if(kind==='buck'||kind==='relay') add(w,d,kind==='buck'?13:18,16);
-    else if(kind==='diode') add(p.turn&&p.turn%2?2.6:8,p.turn&&p.turn%2?8:2.6,14,12);
+    else if(!p.holes&&hasLeads(kind)){
+      const shape=leadShape(kind,p,true);
+      const cross=(p.turn??0)%2;
+      const {halfWidth:half,halfDepth:depth}=shape;
+      add(cross?depth:half,cross?half:depth,shape.top,14);
+    }
+    else if(kind==='diode'){
+      const s=leadShape('diode',p),d=s.halfDepth,cross=(p.turn??0)%2;
+      add(cross?d:8,cross?8:d,leadTypes.diode.seated+s.top-s.height,12);
+    }
     else if(kind==='capacitor') add(3.3,3.3,20,16);
     else if(kind==='ldr') {
-      if(!p.holes) add(w,d,7,.6);
       // GL5528 head sits 14 mm above the mount and is 1.77 mm thick.
       add(2.56,2.56,(p.holes?8.12:7.1)+15.77,16);
     }
     else if(kind==='trimmer') {
-      if(!p.holes) add(w,d,7,.6);
       add(5,5,19,16);
     }
     else if(isBuzzer(key)) {
-      if(!p.holes) add(w,d,7,.6);
       add(6.1,6.1,18,16);
+    }
+    else if(kind==='oled'||kind==='oledSpi'){
+      const center=worldPoint(p,{x:0,z:p.holes?11.45:0});
+      surfaces.push({...center,w:13.5,d:13.5,top:(p.holes?14.4:23.4)+lift(key,p),cost:20});
     }
     else if(kind==='lcd') add(w,d,17,18);
     else if(kind==='sonar') {
@@ -63,8 +87,11 @@ function terrain(layout:Layout) {
       surfaces.push({...centre,w:(p.turn??0)%2?8:23,d:(p.turn??0)%2?23:8,top:32+lift(key,p),cost:16});
     }
     else {
-      if(!p.holes) add(w,d,kind==='button'?2.6:7,.6);
-      if(kind==='resistor') add((p.turn??0)%2?1.3:4,(p.turn??0)%2?4:1.3,13,5);
+      if(kind==='resistor'){
+        const body=resistorPackage(p.resistorWatts),cross=(p.turn??0)%2;
+        const half=body.length/2+.2,radius=body.diameter/2+.1;
+        add(cross?radius:half,cross?half:radius,(p.holes?11:10)+radius,5);
+      }
       else if(kind==='button') add(3.2,3.2,p.holes?15:9,12);
       else add(3,3,21,15);
     }
@@ -98,9 +125,12 @@ export function wireEnd(layout:Layout,wire:Wire,id:string){
   const dir=seat.direction;
   // A bare conductor can enter a socket, drilled pad or screw terminal.
   // Exposed male headers still need a female adapter.
-  const bare=!!wire.solid&&!seat.female;
+  const bare=socket.leg!==undefined||!!wire.solid&&!seat.female;
   let space=Infinity;
-  const outward=dir.y<0?worldPoint({...base,x:0,z:0},{x:Math.sign(socket.x),z:0}):dir;
+  // A single row of downward headers exits towards the short PCB edge.
+  // Splitting the row laterally puts the middle wire inside its neighbours.
+  const singleRow=isOled(kindOf(socket.part))||kindOf(socket.part)==='pir';
+  const outward=dir.y<0?worldPoint({...base,x:0,z:0},singleRow?{x:0,z:-1}:isLogic(kindOf(socket.part))?{x:0,z:Math.sign(socket.z)}:{x:Math.sign(socket.x),z:0}):dir;
   const exitY=dir.y<0?lift(socket.part,base)+1.35:seat.y;
   if(dir.y<=0)for(const [key,p] of Object.entries(layout.parts)){
     if(p.hidden||!isBoard(key)||key===socket.part)continue;
@@ -115,10 +145,10 @@ export function wireEnd(layout:Layout,wire:Wire,id:string){
   const length=bare?(dir.y ? .58 : 1.35):13.4;
   // The shell is rigid. Only the bend radius can change near a PCB.
   const missing=dir.y===0?Math.max(0,length+1.55-space):0;
-  const underReach=Math.min(4.4,Math.max(.5,space-1.5));
+  const underReach=Math.min(singleRow?6.6:4.4,Math.max(.5,space-1.5));
   const elbow=Math.min(bare?2:4.8,Math.max(.1,space-length-1.45));
   const tip=new Vector3(seat.x+dir.x*length,seat.y+dir.y*length,seat.z+dir.z*length);
-  return {seat,tip,length,elbow,bare,underReach,missing};
+  return {seat,tip,length,elbow,bare,underReach,outward,missing};
 }
 
 // Keep older designs editable. A constrained end can be moved away from an
@@ -131,6 +161,27 @@ export function plugConflict(layout:Layout,previous?:Layout){
     if(previous&&old&&(wireEnd(previous,old,id)?.missing??0)>=end.missing-.001)continue;
     return id+' · Move the board '+(Math.ceil(end.missing*10)/10)+' mm farther from the plug';
   }
+}
+
+// Bucket padded footprints once per routing pass. A cable sample only
+// checks nearby objects. Preserve insertion order and exact clearance tests.
+function nearby<T extends XY>(items:T[],pad:number,size?:(item:T)=>[number,number]){
+  if(items.length<12)return (_x:number,_z:number)=>items;
+  const cells=new Map<number,Map<number,T[]>>(),empty:T[]=[];
+  const index=(v:number)=>Math.floor(v/16);
+  for(const item of items){
+    const [w,d]=size?size(item):[0,0];
+    for(let i=index(item.x-w-pad);i<=index(item.x+w+pad);i++){
+      let column=cells.get(i);
+      if(!column)cells.set(i,column=new Map());
+      for(let j=index(item.z-d-pad);j<=index(item.z+d+pad);j++){
+        let bucket=column.get(j);
+        if(!bucket)column.set(j,bucket=[]);
+        bucket.push(item);
+      }
+    }
+  }
+  return (x:number,z:number)=>cells.get(index(x))?.get(index(z))??empty;
 }
 
 export function flatRouter(layout:Layout) {
@@ -147,6 +198,8 @@ export function flatRouter(layout:Layout) {
     return Array.from({length:length+1},(_,n)=>({id,x:seat.x+d.x*n,z:seat.z+d.z*n,
       y:seat.y+Math.max(0,d.y)*reach}));
   }));
+  const surfaces=nearby(blocks,2,s=>[s.w,s.d]);
+  const contacts=nearby(pins,3.5);
   const occupied=new Map<string,number>();
   function route(wire:Wire,tipA:Vector3,tipB:Vector3,raised=false) {
     // Begin the path beyond the strain relief, so a wire going back over
@@ -164,7 +217,7 @@ export function flatRouter(layout:Layout) {
     }
     const head=exit(wire.a,tipA),tail=exit(wire.b,tipB);
     const start=head.anchor,end=tail.anchor;
-    const plugs=pins.filter(p=>p.id!==wire.a && p.id!==wire.b);
+
     const manual=wire.bends?.length;
     let path:XY[]=[start,...wire.bends??[],end];
     let best=Infinity;
@@ -175,10 +228,12 @@ export function flatRouter(layout:Layout) {
         const a=trial[i-1],b=trial[i];
         const length=distance(a,b),steps=Math.min(2048,Math.ceil(length/2));
         cost+=length;
+        if(cost>=best)return cost;
         for(let j=1;j<steps;j++) {
           const x=a.x+(b.x-a.x)*j/steps,z=a.z+(b.z-a.z)*j/steps;
-          for(const s of blocks) if(s.cost && Math.abs(x-s.x)<s.w+1.4 && Math.abs(z-s.z)<s.d+1.4) cost+=s.cost;
-          for(const p of plugs) if((p.x-x)**2+(p.z-z)**2<5) cost+=12;
+          if(cost>=best)return cost;
+          for(const s of surfaces(x,z)) if(s.cost && Math.abs(x-s.x)<s.w+1.4 && Math.abs(z-s.z)<s.d+1.4) cost+=s.cost;
+          for(const p of contacts(x,z)) if(p.id!==wire.a&&p.id!==wire.b&&(p.x-x)**2+(p.z-z)**2<5) cost+=12;
           if(occupied.has(cell(x,z))) cost+=8;
         }
       }
@@ -191,8 +246,8 @@ export function flatRouter(layout:Layout) {
       if(best>distance(start,end)*1.35+18){
         const found=routeSearch(start,end,p=>{
           let cost=occupied.has(cell(p.x,p.z))?12:0;
-          for(const b of blocks)if(Math.abs(p.x-b.x)<b.w+2&&Math.abs(p.z-b.z)<b.d+2)cost+=b.cost*2;
-          for(const plug of plugs)if((plug.x-p.x)**2+(plug.z-p.z)**2<12)cost+=30;
+          for(const b of surfaces(p.x,p.z))if(Math.abs(p.x-b.x)<b.w+2&&Math.abs(p.z-b.z)<b.d+2)cost+=b.cost*2;
+          for(const plug of contacts(p.x,p.z))if(plug.id!==wire.a&&plug.id!==wire.b&&(plug.x-p.x)**2+(plug.z-p.z)**2<12)cost+=30;
           return cost;
         });
         if(found&&score(found)<best)path=found;
@@ -206,9 +261,9 @@ export function flatRouter(layout:Layout) {
       const span=distance(start,end);
       const low=start.y+(end.y-start.y)*distance(start,{x,z})/Math.max(.001,distance(start,{x,z})+distance(end,{x,z}));
       let y=raised?Math.min(peak,low+2+near*Math.max(1.6,2*(peak-low)/Math.max(span,8))):.85;
-      for(const s of blocks) if(Math.abs(x-s.x)<s.w+1.3 && Math.abs(z-s.z)<s.d+1.3)
+      for(const s of surfaces(x,z)) if(Math.abs(x-s.x)<s.w+1.3 && Math.abs(z-s.z)<s.d+1.3)
         y=Math.max(y,s.top+.95);
-      for(const p of plugs) if((p.x-x)**2+(p.z-z)**2<5) y=Math.max(y,p.y+2.25);
+      for(const p of contacts(x,z)) if(p.id!==wire.a&&p.id!==wire.b&&(p.x-x)**2+(p.z-z)**2<5) y=Math.max(y,p.y+2.25);
       y=Math.max(y,(occupied.get(cell(x,z))??-2)+1.8);
       points.push(new Vector3(x,y,z));
     };
@@ -275,10 +330,22 @@ export function flatRouter(layout:Layout) {
     return {points,knots};
   }
   function reserve(points:readonly Vector3[]) {
-    for(const p of points) {
+    const mark=(px:number,py:number,pz:number)=>{
       for(let x=-1;x<=1;x++) for(let z=-1;z<=1;z++) {
-        const key=cell(p.x+x,p.z+z);
-        occupied.set(key,Math.max(occupied.get(key)??0,p.y));
+        const key=cell(px+x,pz+z);
+        occupied.set(key,Math.max(occupied.get(key)??0,py));
+      }
+    };
+    // Motor leads and connector elbows can have sparse control points.
+    // Reserve the span as well, including the height where two wires cross.
+    for(let i=0;i<points.length;i++){
+      const a=points[i],b=points[i+1];
+      mark(a.x,a.y,a.z);
+      if(!b)break;
+      const count=Math.min(4096,Math.ceil(Math.max(Math.abs(a.x-b.x),Math.abs(a.z-b.z))/1.1));
+      for(let j=1;j<count;j++){
+        const t=j/count;
+        mark(a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t,a.z+(b.z-a.z)*t);
       }
     }
   }
@@ -298,7 +365,7 @@ export function jumperPath(next:Layout,wire:Wire,route:ReturnType<typeof flatRou
     if(socket && dir.y<0) {
       // Bend the flexible tail under the board, then route outside the row.
       const p=next.parts[socket.part];
-      const lateral=worldPoint({...p,x:0,z:0},{x:Math.sign(socket.x),z:0});
+      const lateral=profile!.outward;
       const side=new Vector3(lateral.x,0,lateral.z);
       const h=lift(socket.part,p);
       const reach=profile!.underReach;

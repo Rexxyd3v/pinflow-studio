@@ -6,6 +6,14 @@ import { getSockets,initial,place,rotatePart,setWireHeight,type Layout } from '.
 import { flatRouter } from '../src/circuit/flatWires.ts';
 import { solveDC } from '../src/electronics/dc.ts';
 
+test('a sparse raised lead has clearance along the span between its endpoints',()=>{
+  const route=flatRouter({parts:{},wires:[]});
+  route.reserve([new Vector3(-24,4,0),new Vector3(24,12,0)]);
+  const {points,knots}=route({a:'',b:'',color:'blue',bends:[{x:0,z:0}]},
+    new Vector3(0,2,-30),new Vector3(0,2,30));
+  assert.ok(points[knots[0]].y>=9.75);
+});
+
 test('mounted GL5528 has long leads, embedded tips and clearance for a wire crossing its head',()=>{
   const bytes=readFileSync(new URL('../PinFlow-3D/ldr-gl5528.glb',import.meta.url));
   const glb=JSON.parse(bytes.toString('utf8',20,20+bytes.readUInt32LE(12)));

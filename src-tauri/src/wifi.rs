@@ -15,10 +15,25 @@ static NEXT: AtomicU64 = AtomicU64::new(1);
 pub struct Requests(Mutex<HashMap<u64, (String, UriSchemeResponder)>>);
 
 fn respond(responder: UriSchemeResponder, status: u16, content_type: &str, data: String) {
-    respond_bytes(responder, status, content_type, data.into_bytes(), None);
+    respond_bytes(responder, status, content_type, data.into_bytes(), None, None);
 }
 
-fn respond_bytes(responder: UriSchemeResponder, status: u16, content_type: &str, data: Vec<u8>, disposition: Option<String>) {
+fn preview_header(name: &str) -> bool {
+    matches!(name, "etag" | "last-modified" | "content-language" | "retry-after" | "allow" | "content-range" | "accept-ranges")
+        || (name.starts_with("x-") && (3..=66).contains(&name.len())
+            && name.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            && !matches!(name, "x-content-type-options" | "x-frame-options" | "x-xss-protection"))
+}
+
+#[test]
+fn preview_headers_do_not_override_browser_policy() {
+    for name in ["x-frame-id","etag","content-language"] { assert!(preview_header(name)); }
+    for name in ["X-Frame-Options","x-frame-options","x-content-type-options","set-cookie","location","x-t\r\n","cache-control","content-length"] {
+        assert!(!preview_header(name));
+    }
+}
+
+fn respond_bytes(responder: UriSchemeResponder, status: u16, content_type: &str, data: Vec<u8>, disposition: Option<String>, headers: Option<HashMap<String,String>>) {
     let mut reply = Response::builder()
         .status(status)
         .header("Content-Type", content_type)
@@ -29,6 +44,11 @@ fn respond_bytes(responder: UriSchemeResponder, status: u16, content_type: &str,
         .header("X-Content-Type-Options", "nosniff");
     if let Some(value) = disposition {
         reply = reply.header("Content-Disposition", value);
+    }
+    for (name, value) in headers.unwrap_or_default() {
+        if preview_header(&name) && value.len()<=1024 && value.bytes().all(|b| (32..=126).contains(&b)) {
+            reply=reply.header(name,value);
+        }
     }
     let reply = reply.body(data)
         .unwrap_or_else(|_| Response::builder().status(502).body(Vec::new()).unwrap());
@@ -65,7 +85,7 @@ pub fn route(ctx: UriSchemeContext<'_, Wry>, req: Request<Vec<u8>>, reply: UriSc
 
 #[tauri::command]
 pub fn wifi_reply(app: AppHandle, state: tauri::State<Requests>, id: u64, status: u16, mime: String,
-                  body: String, disposition: Option<String>, stream: Option<[String; 2]>) {
+                  body: String, disposition: Option<String>, headers: Option<HashMap<String,String>>, stream: Option<[String; 2]>) {
     let entry = state.0.lock().unwrap().remove(&id);
     if let Some((label, reply)) = entry {
         // Binary responses are carried across the editor IPC as data URLs.
@@ -86,7 +106,7 @@ pub fn wifi_reply(app: AppHandle, state: tauri::State<Requests>, id: u64, status
                 count += 6;
                 if count >= 8 { count -= 8; data.push((bits >> count) as u8); }
             }
-            respond_bytes(reply, status, &mime, data, disposition);
+            respond_bytes(reply, status, &mime, data, disposition,headers);
             if let (Some(paths), true) = (stream, mime == "image/jpeg" && status == 200) {
                 if let Some(view) = app.get_webview(&label) {
                     let args = serde_json::json!(paths);
@@ -95,7 +115,7 @@ pub fn wifi_reply(app: AppHandle, state: tauri::State<Requests>, id: u64, status
             }
             return;
         }
-        respond_bytes(reply, status, &mime, body.into_bytes(), disposition);
+        respond_bytes(reply, status, &mime, body.into_bytes(), disposition,headers);
     }
 }
 

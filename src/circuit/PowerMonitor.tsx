@@ -76,7 +76,7 @@ export function PowerMonitor({reading:r,point:p,powered,change}:{
         onChange={e=>change({diode:e.target.value as Diode})}>
         {Object.keys(diodeProfiles).map(id=><option key={id}>{id}</option>)}
       </select></label>
-      <p>{p.diode?.startsWith('1N4')?'Silicon':'Schottky'} · {diode.amps} A · {diode.reverse} V</p>
+      <p>{p.diode==='1N4148'?'Fast signal':p.diode?.startsWith('1N4')?'Silicon rectifier':'Schottky'} · {diode.amps} A · {diode.reverse} V</p>
       <p>A → K · stripe at K</p>
     </>}
     {kind==='capacitor' && <>

@@ -1,7 +1,7 @@
 import {accessory,net,pin,type Layout} from '../../circuit/bench.ts';
 import {espPins} from './espPins.ts';
 
-type SceneCapture=(key:string,ctx:CanvasRenderingContext2D)=>boolean|'unchanged';
+type SceneCapture=(key:string,ctx:CanvasRenderingContext2D,still:boolean)=>boolean|'unchanged';
 let sceneCapture:SceneCapture|undefined;
 export function registerSceneCamera(capture:SceneCapture){
   sceneCapture=capture;
@@ -34,8 +34,8 @@ export function cameraQuery(line:string){
   return new TextDecoder().decode(Uint8Array.from(line.slice(14).match(/../g)??[],x=>parseInt(x,16)));
 }
 
-function paint(key:string,ctx:CanvasRenderingContext2D,video?:HTMLVideoElement){
-  if(!video)return sceneCapture?.(key,ctx)??false;
+function paint(key:string,ctx:CanvasRenderingContext2D,video?:HTMLVideoElement,still=false){
+  if(!video)return sceneCapture?.(key,ctx,still)??false;
   const track=(video.srcObject as MediaStream|null)?.getVideoTracks()[0];
   if(!track||track.readyState!=='live'||track.muted||!track.enabled||video.readyState<2||!video.videoWidth||!video.videoHeight)return false;
   const {width,height}=ctx.canvas;
@@ -58,7 +58,20 @@ function jpeg(canvas:HTMLCanvasElement,quality:number,budget:number){
   }
 }
 
+// Permit credentials and AP/station changes to the supplied controller.
+// Even a one-line change elsewhere (including authentication or pixel processing)
+// must go back through the sketch's real handler.
+export function roverPreview(source:string,example:string){
+  const normalized=(code:string)=>code.trim().replaceAll('\r\n','\n')
+    .replace(/^  WiFi\.softAP\("[^"\\\n]*", "[^"\\\n]*"\);$/m,'  /* network */')
+    .replace(/^  WiFi\.begin\("[^"\\\n]*",\s*"[^"\\\n]*"\);\s*while\s*\(WiFi\.status\(\)\s*!=\s*WL_CONNECTED\)\s*delay\(\d+\);$/m,'  /* network */')
+    .replace('Serial.println(WiFi.localIP());','Serial.println(WiFi.softAPIP());');
+  return normalized(source)===normalized(example);
+}
+
 export class CameraBridge{
+  // A matching first JPEG cannot guarantee that later frames are unmodified.
+  fastMjpeg=false;
   private key:string;
   private sensor?:string;
   private frame?:ReturnType<typeof jpeg>;
@@ -77,11 +90,11 @@ export class CameraBridge{
   private lastCapture?:{width:number;quality:number};
   openStream(first:string){
     const capture=this.lastCapture;
-    if(!capture||!this.source||first!==previews.get(this.key))return;
+    if(!this.fastMjpeg||!capture||!this.source||first!==previews.get(this.key))return;
     const generation=this.generation;
     const {width,quality}=capture;
     return ()=>{
-      if(this.generation!==generation||!this.source)return;
+      if(!this.fastMjpeg||this.generation!==generation||!this.source)return;
       const canvas=width===320?this.qvga():this.previewFrame(width)?.canvas;
       if(!canvas)return;
       if(this.streamed?.width!==width||this.streamed.quality!==quality)
@@ -89,7 +102,7 @@ export class CameraBridge{
       return this.streamed.url;
     };
   }
-  private previewFrame(width:number){
+  private previewFrame(width:number,still=false){
     if(!this.sensor||!this.source||(this.virtual&&!sceneCapture))return;
     const now=performance.now();
     // One render/readback per frame, shared by the circuit and Wi-Fi viewers.
@@ -106,11 +119,11 @@ export class CameraBridge{
     // Share one frame across viewers without skipping the next one when
     // the previous paint ran a few milliseconds late.
     const frame=this.video?.getVideoPlaybackQuality?.().totalVideoFrames??0;
-    if(frame?frame!==this.paintedFrame:now>=this.nextPaint){
-      const painted=paint(this.key,this.preview,this.video);
+    if(frame?frame!==this.paintedFrame:still||now>=this.nextPaint){
+      const painted=paint(this.key,this.preview,this.video,still);
       if(!painted)return;
       this.paintedFrame=frame;
-      this.nextPaint=Math.max(now+1000/30-8,this.nextPaint+1000/30);
+      this.nextPaint=still?now+1000/30:Math.max(now+1000/30-8,this.nextPaint+1000/30);
       if(painted!=='unchanged'){
         this.encoded=this.streamed=undefined;
         this.scaledReady=false;
@@ -118,8 +131,8 @@ export class CameraBridge{
     }
     return this.preview;
   }
-  private qvga(){
-    const ctx=this.previewFrame(320);
+  private qvga(still=false){
+    const ctx=this.previewFrame(320,still);
     if(!ctx)return;
     // The preview already needs base64. Avoid decoding and sending JPEG bytes
     // back through the SD mailbox, then re-encoding them for WebView2.
@@ -148,10 +161,10 @@ export class CameraBridge{
        &&typeof video.requestVideoFrameCallback==='function'){
       await new Promise<void>(resolve=>{
         const id=video.requestVideoFrameCallback(()=>{clearTimeout(timer);resolve();});
-        const timer=setTimeout(()=>{video.cancelVideoFrameCallback(id);resolve();},22);
+        const timer=setTimeout(()=>{video.cancelVideoFrameCallback(id);resolve();},36);
       });
-      if(this.video!==video)return;
     }
+    if(video&&this.video!==video)return;
     const data=this.liveJpeg();
     if(data)this.sentFrame=this.paintedFrame;
     return data;
@@ -206,6 +219,7 @@ export class CameraBridge{
   constructor(key:string){this.key=key;}
   reset(){
     this.sensor=undefined;
+    this.fastMjpeg=false;
     this.disconnect();
   }
   request(command:string,layout:Layout,enabled:boolean){
@@ -223,7 +237,7 @@ export class CameraBridge{
       if(!Number.isSafeInteger(budget)||budget<1||budget>maxFrameBytes)return null;
       if(![160,320,640].includes(n)||!Number.isInteger(Number(q))||Number(q)<0||Number(q)>63)return null;
       if(!this.video&&!this.virtual)return null;
-      const canvas=n===320?this.qvga():this.previewFrame(n)?.canvas;
+      const canvas=n===320?this.qvga(true):this.previewFrame(n,true)?.canvas;
       this.frame=canvas&&jpeg(canvas,Number(q),budget);
       this.offset=0;
       if(!this.frame)return null;

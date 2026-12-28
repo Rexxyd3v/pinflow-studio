@@ -1,5 +1,5 @@
 import {insideMat,matPoint} from './mat.ts';
-import {place,isChassis} from './bench.ts';
+import {place,isChassis,placementExtent as extent} from './bench.ts';
 import {placedBounds,contactBoxes,contactsOverlap,getSockets,byId,kindOf,nextId,pin,worldPoint,deckAt,deckTop,lift,fitsDeck,removePart,type Layout,type Point} from './bench.ts';
 
 export function selectionSet(layout:Layout,keys:Iterable<string>){
@@ -9,7 +9,7 @@ export function selectionSet(layout:Layout,keys:Iterable<string>){
     changed=false;
     for(const [key,p] of Object.entries(layout.parts)){
       if(p.hidden||ids.has(key))continue;
-      if((p.support&&ids.has(p.support))||(p.host&&ids.has(p.host))||(p.reader&&ids.has(p.reader))||(p.deck&&ids.has(p.deck))||(p.holes&&ids.has(byId.get(p.holes[0])?.part??""))||
+      if(p.clips?.some(id=>ids.has(id))||(p.support&&ids.has(p.support))||(p.host&&ids.has(p.host))||(p.reader&&ids.has(p.reader))||(p.deck&&ids.has(p.deck))||(p.holes&&ids.has(byId.get(p.holes[0])?.part??""))||
         [...ids].some(id=>layout.parts[id].group&&layout.parts[id].group===p.group||
           layout.parts[id].wheel===key||layout.parts[id].rearWheel===key)){
         ids.add(key);changed=true;
@@ -53,10 +53,6 @@ export function detachCarrier(layout:Layout,key:string){
     delete next.parts[id].group;
     return next;
   }
-}
-function extent(key:string,p:Point){
-  const [w,d]=placedBounds(key,p);
-  return {...p,w,d};
 }
 export function dragDelta(layout:Layout,ids:Iterable<string>,dx:number,dz:number){
   if(!layout.matSize||layout.matSize==='full')return {dx,dz};
@@ -153,6 +149,7 @@ export function duplicateSelection(layout:Layout,keys:Iterable<string>){
   }
   for(const [id,key] of names){
     const p={...layout.parts[id]};
+    if(p.clips)p.clips=p.clips.map(k=>names.get(k)!);
     if(p.group){
       if(!groups.has(p.group)){while(used.has('group'+g))g++;groups.set(p.group,'group'+g);used.add('group'+g);}
       p.group=groups.get(p.group);

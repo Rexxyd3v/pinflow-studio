@@ -192,7 +192,7 @@ try{
    await page.waitForFunction(()=>window.motorStatus().reversed);
    await web.keyboard.press('Space');await web.keyboard.up('s');
    assert.equal(await web.locator('#command').innerText(),'STOP');
-   const turns=process.argv.includes('--stress')?12:2;
+   const turns=process.argv.includes('--sustained')?60:process.argv.includes('--stress')?12:2;
    const measurements=[];
    for(let n=0;n<turns;n++){
      const i=n%2,arrow=i?'ArrowRight':'ArrowLeft';
@@ -240,7 +240,8 @@ try{
    await page.evaluate(()=>{window.complete=true});
  }
  let launched=false,webError,lit=false,pulse=false;
- while(Date.now()-start<60000 && child.exitCode===null && !/CARD PASS|Guru Meditation/.test(text)){
+ const timeout=process.argv.includes('--sustained')?180000:60000;
+ while(Date.now()-start<timeout && child.exitCode===null && !/CARD PASS|Guru Meditation/.test(text)){
    if(gestures){
      if(!launched&&text.includes('Waiting for GESTURE lines')){
        launched=true;

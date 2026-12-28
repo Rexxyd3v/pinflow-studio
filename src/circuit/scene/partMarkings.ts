@@ -60,10 +60,12 @@ export function applyPrint(model:T.Object3D,part:'capacitor'|'diode'|'relay') {
     const text=isCap?(p.uf??1)+'µF '+(p.rating??160)+'V':p.diode??'1N5822';
     if(last===text) return;
     last=text;
+    const signal=!isCap&&text==='1N4148';
+    mesh.visible=!signal;
     const small=!isCap && diodeProfiles[p.diode??'1N5822'].amps===1;
     for(const node of base) {
       if(node.name.startsWith('Value')) node.visible=false;
-      else if(!isCap) node.visible=node.name.startsWith('DO41')===small;
+      else if(!isCap) node.visible=signal?node.name==='DO35':node.name!=='DO35'&&node.name.startsWith('DO41')===small;
     }
     if(!isCap) {
       mesh.position.set(small?-.00038:-.0007,small ? .00162 : .00278,0);

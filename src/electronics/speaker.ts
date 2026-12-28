@@ -2,13 +2,27 @@
 export type AudioLoad={dacDisabled?:boolean;dac?:{L:number;R:number};playing?:boolean;rms:number;amps:number;watts:number};
 export const silence:AudioLoad={rms:0,amps:0,watts:0};
 
+export function coilResistance(nominal:number,temp:number){
+  return .9*nominal*(1+.00393*(temp-25));
+}
+
+// Representative 5 V bridge. Reference loads are normalized to one volt.
+// Fold back current above 100 °C and keep the DC supply and cone model
+// on the same power budget. Clipping is an RMS estimate.
+export function bridgeLoad(signal:AudioLoad,temperature:number){
+  const headroom=Math.max(0,Math.min(1,(150-temperature)/50));
+  const gain=Math.min(1,.7/Math.max(signal.rms,1e-9),.16*headroom/Math.max(signal.amps,1e-9),
+    Math.sqrt(.12/Math.max(signal.watts,1e-9)));
+  return {...signal,rms:signal.rms*gain,amps:signal.amps*gain,watts:signal.watts*gain*gain};
+}
+
 // Representative miniature 8 Ω driver. Coil R + L in series with the
 // electrical equivalent of a damped cone resonance. No measured part data.
 export function speakerLoad(rms:number,spectrum:Float32Array,hzPerBin:number,temperature=25,nominalOhms=8):AudioLoad{
   if(!rms)return silence;
   let energy=0,voltage2=0,current2=0,power=0;
   const ratio=nominalOhms/8;
-  const coil=7.2*ratio*(1+.00393*(temperature-25));
+  const coil=coilResistance(nominalOhms,temperature);
   for(let i=1;i<spectrum.length;i++){
     const f=i*hzPerBin;
     if(f>20000)break;

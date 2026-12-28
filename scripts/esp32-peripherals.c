@@ -23,7 +23,7 @@
 #include "freertos/task.h"
 
 // Aligned DRAM mailbox. Offsets shared with picsimlab-esp32.py.
-// Host owns 1, 3, 4, 8..127, 1348..1417. Each transfer publishes its id last.
+// Host owns 1, 3, 4, 7..127, 1348..1417 and 1471. Each transfer publishes its id last.
 // SPI host publishes 1459..1460 and 1464..1465. Firmware owns the other SPI words.
 volatile uint32_t pf_mailbox[3520];
 
@@ -56,6 +56,29 @@ static bool out(int p) { return p>=0 && p<34 && (p<6 || p>11) && p!=20 && p!=24 
 static uint8_t bits[40], channel[40];
 static uint32_t periodStart[40], trigger[40];
 static bool raised[40];
+// The write-only SSD1306 shares the LCD byte ring. Tag DC and reset at
+// transfer time, before the GPIO lines can change again between host polls.
+static uint32_t oledRoute(unsigned slot){return IO[slot?1471:7];}
+static unsigned oledPin(uint32_t route,unsigned i){return (route>>(6*i))&63;}
+static void oledByte(unsigned slot,unsigned mode,uint8_t data){
+  uint32_t head=IO[2];
+  for(int n=0;head-IO[3]>=1024;n++){if(n>=1000)return;vTaskDelay(1);}
+  IO[256+(head&1023)]=data|((512+4*slot+mode)<<8);
+  IO[2]=head+1;
+}
+static void oledEdge(uint8_t pin,bool high){
+  static uint8_t shift[2],bits[2];
+  for(unsigned i=0;i<2;i++){
+    uint32_t route=oledRoute(i);
+    if(!route)continue;
+    unsigned res=oledPin(route,3),cs=oledPin(route,4);
+    if(pin==res&&!high){bits[i]=0;oledByte(i,2,0);}
+    if(pin==cs&&high)bits[i]=0;
+    if(pin!=oledPin(route,1)||!high||writtenHigh[cs]||!writtenHigh[res])continue;
+    shift[i]=(shift[i]<<1)|writtenHigh[oledPin(route,0)];
+    if(++bits[i]==8){bits[i]=0;oledByte(i,writtenHigh[oledPin(route,2)],shift[i]);}
+  }
+}
 void __wrap_pinMode(uint8_t p,uint8_t mode) {
   if(p>=40 || ((mode&2) && !out(p))) return;
   HZ(p)=0;
@@ -67,6 +90,7 @@ void __wrap_digitalWrite(uint8_t p,uint8_t v) {
   __real_digitalWrite(p,v);
   if(p<34)writtenHigh[p]=!!v;
   if(!(MODE(p)&2))return;
+  if(IO[7]||IO[1471])oledEdge(p,!!v);
   uint32_t now=esp_timer_get_time();
   if(v && !raised[p]) periodStart[p]=now;
   if(!v && raised[p] && now-periodStart[p]>=10) trigger[p]=now;
@@ -163,9 +187,9 @@ int __wrap_i2cDeinit(uint8_t n){clockHz=0;IO[5]=0;return ESP_OK;}
 int __wrap_i2cSetClock(uint8_t n,uint32_t hz){clockHz=hz;return ESP_OK;}
 int __wrap_i2cGetClock(uint8_t n,uint32_t *hz){*hz=clockHz;return ESP_OK;}
 static bool addressed(uint8_t n,uint16_t address){
-  if(n||(address!=0x27&&address!=0x3f)||!clockHz)return false;
+  if(n||(address!=0x27&&address!=0x3f&&address!=60&&address!=61)||!clockHz)return false;
   for(int i=0;i<200&&IO[4]!=IO[5];i++)vTaskDelay(1);
-  return IO[4]==IO[5] && IO[1] && ((IO[1]-1)&(address==0x27?1:2));
+  return IO[4]==IO[5] && IO[1] && ((IO[1]-1)&(address==0x27?1:address==0x3f?2:address==60?4:8));
 }
 // The two mailboxes support up to 128 bytes in each direction. Writes
 // precede reads in a combined transaction. No HAL hooks are used on hardware.
@@ -255,14 +279,16 @@ int __wrap_i2cWrite(uint8_t n,uint16_t address,const uint8_t *buf,size_t count,u
       if(ms>=timeout)return ESP_ERR_TIMEOUT;
       vTaskDelay(1);
     }
-    latch[address==0x3f]=buf[i];
-    IO[256+(head&1023)]=buf[i]|(address<<8);
+    bool oled=address==60||address==61;
+    if(!oled)latch[address==0x3f]=buf[i];
+    IO[256+(head&1023)]=buf[i]|(address<<8)|((oled&&!i)?0x10000:0);
     IO[2]=head+1;
   }
   return ESP_OK;
 }
 int __wrap_i2cRead(uint8_t n,uint16_t address,uint8_t *buf,size_t count,uint32_t timeout,size_t *read){
   if(!addressed(n,address))return transfer(n,address,NULL,0,buf,count,read);
+  if(address==60||address==61){*read=0;return ESP_FAIL;}
   for(size_t i=0;i<count;i++)buf[i]=latch[address==0x3f];
   *read=count;
   return ESP_OK;
@@ -311,6 +337,17 @@ void __wrap_spiEndTransaction(spi_t *s){}
 void __wrap_spiSimpleTransaction(spi_t *s){}
 
 static uint8_t spiByte(spi_t *s,uint8_t value){
+  bool selected=false;
+  for(unsigned i=0;i<2;i++){
+    uint32_t route=oledRoute(i);
+    if(!route||s->mosi!=oledPin(route,0)||s->sck!=oledPin(route,1))continue;
+    unsigned cs=oledPin(route,4);
+    if(!((s->hw&&cs==s->ss)||((MODE(cs)&2)&&!writtenHigh[cs])))continue;
+    selected=true;
+    if(!s->mode&&s->order!=SPI_LSBFIRST&&writtenHigh[oledPin(route,3)])
+      oledByte(i,writtenHigh[oledPin(route,2)],value);
+  }
+  if(selected)return 255;
   uint64_t low=0;
   for(unsigned p=0;p<34;p++)if((MODE(p)&2)&&!writtenHigh[p])low|=1ULL<<p;
   if(s->hw&&s->ss<34)low|=1ULL<<s->ss;

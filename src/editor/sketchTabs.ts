@@ -19,4 +19,30 @@ export function tabKeys(layout:Layout,active:string,others:string[]){
   const extras=[...new Set([active,...others])].filter(k=>boardFor(k)&&!visible.includes(k));
   return [...visible,...extras.sort()];
 }
+// Only adopt the first physical controller. Adding another board or moving
+// parts must never redirect the active sketch to a different controller.
+export function firstController(before:Layout,after:Layout){
+  const visible=(layout:Layout)=>Object.keys(layout.parts).filter(k=>boardFor(k)&&!layout.parts[k].hidden);
+  const added=visible(after);
+  if(added.length!==1||visible(before).length)return;
+  const key=added[0];
+  return {key,board:boardFor(key)!};
+}
+
+// A removed controller keeps its sketch tab. Leave intentionally selected
+// offline tabs alone when unrelated components move.
+export function replacementController(before:Layout,after:Layout,active:string,peer?:string){
+  const present=(l:Layout,k:string)=>!!l.parts[k]&&!l.parts[k].hidden;
+  if(!present(before,active)||present(after,active))return;
+  const remaining=Object.keys(after.parts).filter(k=>boardFor(k)&&present(after,k));
+  return remaining.find(k=>boardFor(k)===boardFor(active))??
+    remaining.find(k=>k===peer)??remaining[0];
+}
+
+// A populated sketch can drive onboard peripherals without a single jumper.
+// Only treat the empty editor template as a power-only circuit.
+export function hasSketch(source:string){
+  const trimmed=source.replace(/\/\*[\s\S]*?\*\/|\/\/[^\n]*/g,'').replace(/\s+/g,'');
+  return trimmed!==''&&!/^(?:#include<Arduino\.h>)?voidsetup\(\)\{\}voidloop\(\)\{\}$/.test(trimmed);
+}
 export const blankSketch='void setup() {\n}\n\nvoid loop() {\n}\n';

@@ -8,6 +8,7 @@ import {
   portBConfig, portCConfig, portDConfig, timer0Config, timer1Config, timer2Config, usart0Config, adcConfig,
 } from 'avr8js';
 
+import {timedSensors} from '../../electronics/sensorSignals.ts';
 import { echoDuration, emptyDigitalWiring, type DigitalWiring } from '../../electronics/digital.ts';
 import { ServoPulses } from '../../electronics/servo.ts';
 import type { LcdNetwork } from '../../electronics/lcd.ts';
@@ -91,11 +92,12 @@ export function runUsbSlice(runFor:(ms:number)=>number,ms:number,serial:UnoSeria
   return outputs;
 }
 
-export function createUno(hex: string, pins?:{extended?:number[];levels?:number[];driven:number;pullups?:number;servoPulseUs?:Record<number,number>;pwm?:Record<number,number>;tones?:Record<number,{hz:number;duty:number}>}, bus?:LcdNetwork, inputs?:{mega?:boolean;aux?:UnoSerial[];wiring:DigitalWiring;serial?:UnoSerial;wire?:AvrWire;spi?:SpiPort;players?:PlayerLink[];player?:(event:PlayerEvent)=>void;finish?:(key:string,index:number,cmd?:number)=>void}) {
+export function createUno(hex: string, pins?:{rises?:Record<number,number>;extended?:number[];levels?:number[];driven:number;pullups?:number;servoPulseUs?:Record<number,number>;pwm?:Record<number,number>;tones?:Record<number,{hz:number;duty:number}>}, bus?:LcdNetwork, inputs?:{scope?:{edge:(pin:number,high:boolean,us:number)=>void;us:number};mega?:boolean;aux?:UnoSerial[];wiring:DigitalWiring;serial?:UnoSerial;wire?:AvrWire;spi?:SpiPort;players?:PlayerLink[];player?:(event:PlayerEvent)=>void;finish?:(key:string,index:number,cmd?:number)=>void}) {
   const mega=!!inputs?.mega;
   // Extended I/O occupies 0x100..0x1ff before the Mega's 8 KiB SRAM.
   const cpu=new CPU(decodeUno(hex,mega),mega?8192+256:2048);
   const pulses=new ServoPulses();
+  const rises:Record<number,number>|undefined=pins?.rises?pins.rises={}:undefined;
   const gpio=mega?megaPorts(cpu):(()=>{
     const b=new AVRIOPort(cpu,portBConfig),c=new AVRIOPort(cpu,portCConfig),d=new AVRIOPort(cpu,portDConfig);
     return Array.from({length:20},(_,pin)=>({port:pin<8?d:pin<14?b:c,bit:pin<8?pin:pin<14?pin-8:pin-14}));
@@ -105,12 +107,13 @@ export function createUno(hex: string, pins?:{extended?:number[];levels?:number[
   if(inputs&&players)inputs.finish=players.ended;
   let previousLinks:PlayerLink[]|undefined;
   const spiTarget=inputs?.spi&&installSpi(cpu,inputs.spi,()=>
-    gpio.flatMap((_,n)=>state(n)===PinState.Low?[n]:[]),mega);
+    gpio.flatMap((_,n)=>state(n)===PinState.Low?[n]:[]),mega,bus);
   const rising=new Float64Array(gpio.length).fill(-Infinity);
   const falling=new Float64Array(gpio.length).fill(-Infinity);
   const duty=new Float64Array(gpio.length);
   const periods=new Float64Array(gpio.length), widths=new Float64Array(gpio.length);
   let wiring=emptyDigitalWiring;
+  const sensorBus=timedSensors(()=>cpu.cycles/16,(us,fn)=>cpu.addClockEvent(fn,Math.round(us*16)),updateInputs);
   const echoes=new Map<string,{start:number;busy:boolean;high:boolean}>();
 
   // Maintain phase in CPU cycles, independently of rendering and worker
@@ -169,6 +172,7 @@ export function createUno(hex: string, pins?:{extended?:number[];levels?:number[
       levels[pin]=contactClosed(edge.level,(cpu.cycles-edge.start)/cyclesPerMs);
     }
     for(const [pin,p] of pickups)levels[pin]=p.high;
+    if(sensorBus.connected)sensorBus.levels(levels);
     players?.levels(levels);
     gpio.forEach(({port,bit},pin)=>port.setPin(bit,levels[pin]));
   }
@@ -198,15 +202,19 @@ export function createUno(hex: string, pins?:{extended?:number[];levels?:number[
   if(pins || inputs) for(const port of new Set(gpio.map(s=>s.port))) {
     const channels=gpio.flatMap((s,pin)=>s.port===port?[{bit:s.bit,pin}]:[]);
     port.addListener((value,old)=>{
+      if(sensorBus.connected)for(const {pin} of channels)sensorBus.edge(pin,state(pin)===PinState.Low);
       const changed=value^old;
       for(const {bit,pin} of channels) if(changed&(1<<bit)) {
         const high=!!(value&(1<<bit));
+        bus?.edge(pin,high,n=>state(n)===PinState.High);
         if(high)inputs?.spi?.cards?.get(pin)?.deselect?.();
         if(state(pin)!==PinState.High && state(pin)!==PinState.Low) continue;
         const us=cpu.cycles/(cyclesPerMs/1000);
         if(!high)players?.falling(pin);
         pulses.edge(pin,high,us);
+        inputs?.scope?.edge(pin,high,us);
         if(high) {
+          if(rises)rises[pin]=(rises[pin]??0)+1;
           const period=us-rising[pin], on=falling[pin]-rising[pin];
           // Derive the audible waveform from pin edges, even when the UI
           // samples a complete number of periods and sees only LOW.
@@ -268,6 +276,8 @@ export function createUno(hex: string, pins?:{extended?:number[];levels?:number[
     if(inputs && inputs.wiring!==wiring) {
       const previous=wiring;
       wiring=inputs.wiring;
+      sensorBus.update(wiring.sensors??[]);
+      bus?.setMotion(wiring.imu??[]);
       updatePickups();
       adc.avcc=wiring.avcc??5;
       adc.aref=wiring.aref??adc.avcc;
@@ -310,6 +320,7 @@ export function createUno(hex: string, pins?:{extended?:number[];levels?:number[
       pins.driven=driven;
       pins.pullups=pullups;
       const us=cpu.cycles/(cyclesPerMs/1000);
+      if(inputs?.scope)inputs.scope.us=us;
       pins.servoPulseUs=pulses.sample(us,driven,extended);
       pins.pwm={};
       pins.tones={};

@@ -82,6 +82,8 @@ export function startSession(): { project: SessionProject; dirty: boolean; warni
   try {
     const json = localStorage.getItem(sessionKey);
     if(json)return readSession(json);
+    const previous=previousSession();
+    if(previous)return {...previous,dirty:true,warning:'Latest autosave was missing. Restored the previous version. Save a new copy.'};
   } catch {
     const previous=previousSession();
     if(previous)return {...previous,dirty:true,warning:'Latest autosave was unreadable. Restored the previous version. Save a new copy.'};

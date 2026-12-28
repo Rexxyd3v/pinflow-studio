@@ -25,24 +25,46 @@ function contact(layout:Layout,w:Wire,id:string){
 
 // The solver can run many passes per frame. Invalidate only when the
 // route, connector configuration or a physical obstacle actually changes.
-const losses=new WeakMap<Wire[],{geometry:string;values:number[]}>();
-export function routedOhms(layout:Layout){
+const losses=new WeakMap<Wire[],{geometry:string;values:number[];copper:number[]}>();
+function wireThermalKey(w:Wire){
+  const pair=w.a<w.b?[w.a,w.b]:[w.b,w.a];
+  return '$wire:'+JSON.stringify([...pair,!!w.solid])+':temp';
+}
+function copperArea(w:Wire){return w.solid ? .326 : .082;}
+const copperScale=(temperature:number)=>1+.00393*(temperature-25);
+
+// Per metre of insulated wire in still air. Approximate heat loss through
+// a 1.5 mm jacket. Length cancels in the distributed heat balance.
+export function wireTemperature(w:Wire,ma:number,old:Charge,next:Record<string,number>,dt:number){
+  const key=wireThermalKey(w),temp=old[key]??25;
+  const area=copperArea(w);
+  const wattsPerMetre=(ma/1000)**2*.0172*copperScale(temp)/area;
+  const kPerW=1/(10*Math.PI*.0015);
+  const tau=3.45*area*kPerW;
+  return next[key]=thermalStep(temp,wattsPerMetre,kPerW,tau,dt);
+}
+export function routedOhms(layout:Layout,charge?:Charge){
   const geometry=JSON.stringify([layout.flat,layout.wires.map(w=>[w.a,w.b,w.flat,w.solid,w.bends]),
     Object.entries(layout.parts).filter(([,p])=>!p.hidden).map(([key,p])=>
-      [key,p.x,p.z,p.turn,p.rise,p.deck,p.flipped,p.upright,!!p.holes,p.wheel,p.rearWheel,p.reader])]);
+      [key,p.x,p.z,p.turn,p.rise,p.deck,p.flipped,p.upright,p.holes,p.wheel,p.rearWheel,p.reader])]);
+  // Contact resistance is separate and doesn't scale with conductor length.
+  const adjusted=(values:number[],copper:number[])=>!charge?values:values.map((cold,i)=>
+    cold+copper[i]*(copperScale(charge[wireThermalKey(layout.wires[i])]??25)-1));
   const cached=losses.get(layout.wires);
-  if(cached?.geometry===geometry)return cached.values;
+  if(cached?.geometry===geometry)return adjusted(cached.values,cached.copper);
   getSockets(layout);
   const route=flatRouter(layout);
+  const copper:number[]=[];
   const values=layout.wires.map(w=>{
     const {points}=jumperPath(layout,w,route);
     const length=jumperCurve(points).getLength();
     // Approximate copper areas in mm² for solid hook-up and fine stranded wire.
-    const mm2=w.solid ? .326 : .082;
-    return .0172*length/(1000*mm2)+contact(layout,w,w.a)+contact(layout,w,w.b);
+    const ohms=.0172*length/(1000*copperArea(w));
+    copper.push(ohms);
+    return ohms+contact(layout,w,w.a)+contact(layout,w,w.b);
   });
-  losses.set(layout.wires,{geometry,values});
-  return values;
+  losses.set(layout.wires,{geometry,values,copper});
+  return adjusted(values,copper);
 }
 
 export function jumperOhms(layout:Layout,w:Wire){
