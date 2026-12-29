@@ -182,7 +182,7 @@ test('button input and ADC report real nets to the sketch, unsupported calls sto
 });
 
 test('every silver header tip in the shipped GLBs centres on its circuit contact',()=>{
-  for(const [kind,name] of [['espDev','esp32-devkit-v1'],['nodeMcu','nodemcu-32s'],['nano','arduino-nano'],['nodeWifi','nodemcu-esp8266-v2']] as const) {
+  for(const [kind,name] of [['espDev','esp32-devkit-v1'],['nodeMcu','nodemcu-32s'],['nano','arduino-nano']] as const) {
     const bytes=readFileSync(new URL('../PinFlow-3D/'+name+'.glb',import.meta.url));
     const end=20+bytes.readUInt32LE(12);
     const glb=JSON.parse(bytes.toString('utf8',20,end));

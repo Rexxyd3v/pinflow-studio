@@ -1,4 +1,4 @@
-import {cardDirectory,readCardFile,persistCard,pendingCardWrites,planUpload,checksum,writeChunk,sameRevision,type CardFile} from './cardStorage.ts';
+import {validatePath,cardDirectory,readCardFile,persistCard,pendingCardWrites,planUpload,checksum,writeChunk,sameRevision,type CardFile} from './cardStorage.ts';
 import type {solveDC} from '../electronics/dc.ts';
 
 type Circuit=Pick<ReturnType<typeof solveDC>,'storageCards'>;
@@ -18,6 +18,19 @@ export function radioReply(data:Uint8Array|null){
 export function radioQuery(line:string){
   if(!line.startsWith('radio 73647265717c'))return;
   return new TextDecoder().decode(Uint8Array.from(line.slice(18).match(/../g)??[],b=>parseInt(b,16)));
+}
+
+// Uploaded folders can be implicit (only a nested file exists). Enumerate
+// one level per handle, preserving spelling while comparing FAT names.
+export function directoryChildren(entries:Pick<CardFile,'name'|'directory'>[],path:string){
+  const prefix=path?path.replace(/\/+$/,'')+'/':'';
+  const children=new Map<string,string>();
+  for(const entry of entries){
+    if(!entry.name.toLowerCase().startsWith(prefix.toLowerCase()))continue;
+    const leaf=entry.name.slice(prefix.length).split('/')[0];
+    if(leaf&&!children.has(leaf.toLowerCase()))children.set(leaf.toLowerCase(),prefix+leaf);
+  }
+  return [...children.values()];
 }
 
 export class SdBridge{
@@ -62,17 +75,40 @@ export class SdBridge{
       const entries=await cardDirectory(card);
       if(signal.aborted)return null;
       if(op==='L'){
-        const name=entries[offset]?.name;
+        const folder=rest.join('|').replace(/^\//,'');
+        const name=directoryChildren(entries,folder)[offset];
         if(!name)return null;
         const data=new TextEncoder().encode(name);
         return data.length<=this.chunk?data:null;
+      }
+      if(['M','D','X','N'].includes(op)){
+        if(rest.length!==(op==='N'?2:1))return null;
+        const [name,to]=rest.map(p=>p.replace(/^\//,'').replace(/\/$/,''));
+        validatePath(name);
+        const file=entries.find(f=>f.name.toLowerCase()===name.toLowerCase());
+        if(op==='M'){
+          if(file&&!file.directory)return null;
+          await cardDirectory(card,{mkdir:name},signal);
+        }else if(op==='N'){
+          validatePath(to);
+          await cardDirectory(card,{transfer:{from:name,to,copy:false}},signal);
+        }else{
+          if(!file||!!file.directory!==(op==='X')||directoryChildren(entries,name).length)return null;
+          await cardDirectory(card,{remove:file.name,expected:file},signal);
+        }
+        this.cached=undefined;
+        return signal.aborted?null:ok;
       }
       const writing=op==='W'||op==='P';
       const hex=writing?rest.shift():'';
       const path=rest.join('|').replace(/^\//,'');
       const file=entries.find(f=>f.name.toLowerCase()===path.toLowerCase());
-      if(file?.directory)return null;
-      if(op==='S')return file?fileSize(file.size):null;
+      if(op==='S'){
+        if(file&&!file.directory)return fileSize(file.size);
+        // A fifth byte distinguishes a directory from an empty regular file.
+        return file?.directory||directoryChildren(entries,path).length?Uint8Array.of(0,0,0,0,1):null;
+      }
+      if(file?.directory||directoryChildren(entries,path).length)return null;
       if(op==='C'||op==='A'||writing){
         if(!path||/[\\:*?"<>|\x00-\x1f]/.test(path)||path.split('/').some(p=>!p||p==='.'||p==='..'||p.length>255))return null;
         if(!file&&(writing||planUpload(entries,[{name:path,size:0}])[0]!==path))return null;

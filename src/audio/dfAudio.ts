@@ -6,6 +6,17 @@ import type {solveDC} from '../electronics/dc.ts';
 type Module=ReturnType<typeof solveDC>['players'][number];
 export class PlayerAudio{
   private audio?:HTMLAudioElement;
+  private rate=1;
+  setRate(rate:number){
+    if(rate===this.rate)return;
+    const wasHeld=!this.rate;
+    this.rate=rate;
+    const audio=this.audio;
+    if(!audio)return;
+    if(!rate){audio.pause();return;}
+    audio.playbackRate=rate;
+    if(wasHeld&&!this.paused&&!audio.ended)void audio.play().catch(()=>{});
+  }
   private volume=15;
   private started=false;
   get playing(){return this.started&&!!this.audio&&!this.audio.paused&&!this.audio.ended;}
@@ -156,7 +167,7 @@ export class PlayerAudio{
       }
       if(cmd===14){if(this.audio){this.paused=true;this.audio.pause();}return;}
       if(cmd===13){
-        if(this.audio){this.paused=false;await this.audio.play();return;}
+        if(this.audio){this.paused=false;if(this.rate)await this.audio.play();return;}
         cmd=3;arg=this.index||1;
       }
       if(![1,2,3,8,15,18,20,23,0x47,0x48,0x4e,0x4f].includes(cmd))return;
@@ -227,7 +238,7 @@ export class PlayerAudio{
         }
       };
       this.apply();
-      await audio.play();
+      if(this.rate){audio.playbackRate=this.rate;await audio.play();}
     }catch(e){
       if(e instanceof DOMException&&e.name==='AbortError')return;
       this.stop();this.ended(key,6,0x40);this.report('DFPlayer · '+String(e));

@@ -1,13 +1,13 @@
 import {kindOf,type Layout} from '../circuit/bench.ts';
-import {isAvr,type BoardId} from '../boards/boards.ts';
+import {isUnoFamily,type BoardId} from '../boards/boards.ts';
 
 export type Peer={board:BoardId;code:string;key?:string};
 export function boardKey(layout:Layout,id:BoardId){
-  const kind={uno:'uno',mega:'mega',nano:'nano',esp32:'espDev',nodemcu:'nodeMcu',wroom32u:'wroomU',esp32cam:'espCam',esp8266:'nodeWifi'}[id];
+  const kind={unoWifi:'unoWifi',uno:'uno',mega:'mega',nano:'nano',esp32:'espDev',nodemcu:'nodeMcu',wroom32u:'wroomU',esp32cam:'espCam'}[id];
   return Object.keys(layout.parts).find(k=>kindOf(k)===kind&&!layout.parts[k].hidden);
 }
 export function partner(layout:Layout,board:BoardId){
-  const choices:BoardId[]=isAvr(board)?['esp32','nodemcu','wroom32u','esp32cam']:['uno','nano','mega'];
+  const choices:BoardId[]=isUnoFamily(board)?['esp32','nodemcu','wroom32u','esp32cam']:['uno','nano','mega','unoWifi'];
   return boardKey(layout,board)&&choices.find(id=>boardKey(layout,id));
 }
 export function baudMatches(a?:number,b?:number){

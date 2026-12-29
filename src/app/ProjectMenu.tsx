@@ -6,6 +6,9 @@ import { recoveryBench } from '../circuit/bench.ts';
 const exampleGroups = [
   ['Basics', [
     ['blink','Blink example'], ['power','5V example'], ['nano','Arduino Nano Blink'],
+    ['unoWifi','UNO R4 WiFi · Heartbeat'],
+    ['keypad','Uno · 4×4 keypad'],
+    ['scale','Uno · HX711 scale'],
     ['mega','Mega 2560 · Blink D53'], ['espDev','ESP32 DevKit Blink'], ['nodeMcu','NodeMCU Blink'],
   ]],
   ['LCD displays', [
@@ -14,9 +17,10 @@ const exampleGroups = [
     ['nodeLcd','NodeMCU LCD'], ['wroomLcd','ESP32-WROOM-32U LCD'],
   ]],
   ['Robotics', [
-    ['carTwo','2WD Robot Car'], ['usbCar','2WD USB Controller'], ['carFour','4WD Robot Car'], ['arm','4-DOF Robot Arm'],
+    ['carTwo','2WD Robot Car'], ['lineCar','2WD Line Tracer'], ['usbCar','2WD USB Controller'], ['carFour','4WD Robot Car'], ['arm','4-DOF Robot Arm'],
   ]],
   ['Communication', [
+    ['router','ESP32 · Wi-Fi router'],
     ['uart','Hybrid UART example'], ['i2c','Hybrid I²C example'], ['spi','Hybrid SPI example'], ['wireless','Wireless servo example'],
   ]],
   ['ESP32-CAM', [

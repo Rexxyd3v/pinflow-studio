@@ -1,5 +1,56 @@
 import * as T from 'three';
 import {matSizes,type MatSize} from '../mat.ts';
+import {lineTrack} from '../../robotics/lineTrack.ts';
+
+// Keep the course fixed in world coordinates when the full mat repeats.
+function lane(size:MatSize){
+  const {path,line,verge,start}=lineTrack(size);
+  type Sample=typeof path[number];
+  const positions:number[]=[],colors:number[]=[],indices:number[]=[];
+  const white=new T.Color(0xf4f4ec),black=new T.Color(0x14171a);
+  const edge=new T.Color(0xadb6b5),kerb=new T.Color(0xd5392d);
+  const curbWidth=verge*.15;
+  // One mesh of adjoining strips keeps the black stripe crisp at low zoom.
+  function strip(a:Sample,b:Sample,l:number,r:number,color:T.Color){
+    const i=positions.length/3;
+    for(const p of [a,b])for(const k of [l,r]){
+      positions.push(p.x+p.nx*k,-.03,p.z+p.nz*k);
+      colors.push(color.r,color.g,color.b);
+    }
+    indices.push(i,i+1,i+2,i+2,i+1,i+3);
+  }
+  function section(a:Sample,b:Sample,i:number,grid=-1){
+    strip(a,b,-line,line,black);
+    for(const side of [-1,1]){
+      const shoulder=verge-curbWidth;
+      const apex=a.bend===side&&b.bend===side&&Math.hypot(a.x-b.x,a.z-b.z)<7;
+      strip(a,b,side*verge,side*(verge+1.6),edge);
+      strip(a,b,side*shoulder,side*verge,apex&&i%8<4?kerb:white);
+      if(grid<0)strip(a,b,side*line,side*shoulder,white);
+      else{
+        // Leave a clear margin around the tape for the two IR sensors.
+        const margin=line+12,cell=(shoulder-margin)/4;
+        strip(a,b,side*line,side*margin,white);
+        for(let n=0;n<4;n++)strip(a,b,side*(margin+n*cell),side*(margin+(n+1)*cell),(n+grid)%2?white:black);
+      }
+    }
+  }
+  for(let i=1;i<path.length;i++)section(path[i-1],path[i],i);
+  const a=path[path.length-1],b=path[0];
+  const step=(verge-curbWidth-line-12)/4;
+  const flagX=Math.max(b.x+4*step,start.x-162);
+  const row=(i:number)=>({...a,x:flagX-i*step});
+  section(a,row(0),0);
+  for(let i=0;i<3;i++)section(row(i),row(i+1),0,i);
+  section(row(3),b,0);
+  const geometry=new T.BufferGeometry();
+  geometry.setAttribute('position',new T.Float32BufferAttribute(positions,3));
+  geometry.setAttribute('color',new T.Float32BufferAttribute(colors,3));
+  geometry.setIndex(indices);
+  const group=new T.Group();
+  group.add(new T.Mesh(geometry,new T.MeshBasicMaterial({vertexColors:true,side:T.DoubleSide,toneMapped:false})));
+  return group;
+}
 
 const repeat=200;
 function matPrint(size:MatSize){
@@ -73,13 +124,27 @@ export function cuttingMat(scene:T.Scene){
     opacity:.32,depthWrite:false,polygonOffset:true,polygonOffsetUnits:-1
   }));
   shadow.receiveShadow=true;
+  shadow.position.z=.055;
   shadow.renderOrder=-1;
   surface.add(shadow);
   scene.add(edge,surface);
 
   let active:MatSize|undefined;
-  return (size:MatSize,center:T.Vector3,span:number)=>{
+  let course:ReturnType<typeof lane>|undefined;
+  return (size:MatSize,center:T.Vector3,span:number,showLane=false)=>{
     const mat=matSizes[size];
+    if(course&&active!==size){
+      course.removeFromParent();
+      for(const node of course.children)if(node instanceof T.Mesh){
+        node.geometry.dispose();node.material.dispose();
+      }
+      course=undefined;
+    }
+    if(showLane&&!course){
+      course=lane(size);
+      scene.add(course);
+    }
+    if(course)course.visible=showLane;
     if(active!==size){
       active=size;
       surface.material.map?.dispose();

@@ -43,7 +43,15 @@ async function updateCards(cards:[number,string][]){
     return slot.ready;
   }));
 }
-self.onmessage = async ({data}:MessageEvent<{scope?:{pin:number;port:MessagePort};mega?:boolean;port?:number;cards?:[number,string][];players?:PlayerLink[];ended?:{key:string;index:number;cmd?:number};spi?:SpiCommand;wire?:WireCommand;targets?:number[];hex?:string;bus?:LcdBus;wiring?:DigitalWiring;bytes?:Uint8Array;usb?:Uint8Array;command?:string}>)=>{
+let clocked=false,rate=1,last=0;
+let advance:((stepMs?:number)=>void)|undefined;
+self.onmessage = async ({data}:MessageEvent<{rate?:number;stepMs?:number;scope?:{pin:number;port:MessagePort};mega?:boolean;port?:number;cards?:[number,string][];players?:PlayerLink[];ended?:{key:string;index:number;cmd?:number};spi?:SpiCommand;wire?:WireCommand;targets?:number[];hex?:string;bus?:LcdBus;wiring?:DigitalWiring;bytes?:Uint8Array;usb?:Uint8Array;command?:string}>)=>{
+  if(data.rate!==undefined){
+    rate=data.rate;
+    last=performance.now();
+    if(!data.hex)return;
+  }
+  if(data.stepMs!==undefined)clocked=data.stepMs>0;
   if(data.scope)capture.watch(data.scope.port,data.scope.pin);
   if(data.players)inputs.players=data.players;
   if(data.ended)inputs.finish?.(data.ended.key,data.ended.index,data.ended.cmd);
@@ -61,22 +69,27 @@ self.onmessage = async ({data}:MessageEvent<{scope?:{pin:number;port:MessagePort
   }
   // A command sent together with a hot-swap must observe the replacement.
   if(data.command && serial.listening)serial.incoming.push(...new TextEncoder().encode(data.command));
-  if(!data.hex)return;
+  if(!data.hex){
+    // Only a fresh physics frame advances a clocked board. USB, I²C and
+    // scope messages can arrive independently between frames.
+    if(data.stepMs)advance?.(data.stepMs);
+    return;
+  }
   const pins={rises:{} as Record<number,number>,extended:undefined as number[]|undefined,levels:undefined as number[]|undefined,driven:0,pullups:0,tones:{},servoPulseUs:{} as Record<number,number>,pwm:{} as Record<number,number>};
   inputs.mega=!!data.mega;
   const hex=data.hex;
   let runFor = createUno(hex,pins,network,inputs);
   const holdReset=brownoutGuard();
   let reset=false;
-  let last = performance.now();
+  last = performance.now();
   let previous = -1;
   let previousExtended: number[] | undefined;
   let ms = 0;
   let lastSent = 0;
   // Cap catch-up work after suspension, and keep CPU emulation off the editor thread.
-  setInterval(() => {
+  advance = (stepMs) => {
     const now = performance.now();
-    const delta = Math.min(now - last, 32);
+    const delta = stepMs ?? Math.min(now - last, 32)*rate;
     if(holdReset(inputs.wiring,delta)) {
       if(!reset) {
         for(const card of media.values())card.reset?.();
@@ -85,8 +98,8 @@ self.onmessage = async ({data}:MessageEvent<{scope?:{pin:number;port:MessagePort
         usb.length=serial.incoming.length=serial.outgoing.length=0;
         serial.listening=false;
         for(const port of aux){port.listening=false;port.incoming.length=port.outgoing.length=0;}
-        self.postMessage({outputs:0,driven:0,pullups:0,pwm:{},servoPulseUs:{},tones:{},ms:0,text:'',lcd:network.frames()});
       }
+      if(!reset||stepMs)self.postMessage({outputs:0,driven:0,pullups:0,pwm:{},servoPulseUs:{},tones:{},ms:0,text:'',lcd:network.frames()});
       reset=true;
       last=now;
       return;
@@ -104,7 +117,7 @@ self.onmessage = async ({data}:MessageEvent<{scope?:{pin:number;port:MessagePort
     last = now;
     const animated=Object.keys(pins.tones).length || Object.keys(pins.servoPulseUs).length || Object.keys(pins.pwm).length;
     const extendedChanged=pins.extended?.some((state,i)=>state!==previousExtended?.[i]);
-    if (outputs !== previous || extendedChanged || rx || (inputs.mega&&aux.some(p=>p.outgoing.length)) || ms - lastSent >= (animated?32:100)) {
+    if (stepMs || outputs !== previous || extendedChanged || rx || (inputs.mega&&aux.some(p=>p.outgoing.length)) || ms - lastSent >= (animated?32:100)) {
       const bytes=Uint8Array.from(serial.outgoing);
       const text=bytes.length?decoder.decode(bytes,{stream:true}):'';
       serial.outgoing.length=0;
@@ -118,5 +131,7 @@ self.onmessage = async ({data}:MessageEvent<{scope?:{pin:number;port:MessagePort
       previous = outputs;
       previousExtended = pins.extended;
     }
-  }, 12);
+  };
+  if(data.stepMs)advance(data.stepMs);
+  setInterval(()=>{if(rate&&!clocked)advance?.();},12);
 };

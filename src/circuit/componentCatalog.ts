@@ -14,35 +14,46 @@ export function catalogItem(kind:Part,diode?:string):Item {
   return kind;
 }
 export function deviceLabel(kind:Part,key:string){
+  if(kind==='scaleBase'||kind==='scalePan')return 'Clear acrylic · Ø120 mm';
+  if(kind==='maleHeader'||kind==='femaleHeader')return '2.54 mm · single row';
+  if(kind==='irRemote')return 'IR remote'+(key===kind?'':' #'+key.slice(kind.length));
+  if(kind==='keypad')return '4×4 keypad'+(key===kind?'':' #'+key.slice(kind.length));
+  if(kind==='router')return 'AX10 · Virtual Wi-Fi';
   if(isSensor(kind))return sensors[kind].id+(kind===key?'':' #'+key.slice(kind.length));
   if(!isTransistor(kind))return key;
   return transistorTypes[kind].name+(kind===key?'':' #'+key.slice(kind.length));
 }
 export const categories=[
-  {name:'Microcontrollers', icon:'Cpu', items:['uno','nano','mega','espDev','nodeMcu','wroomU','espCam','camMb','ovLens']},
-  {name:'Breadboards & wires', icon:'Cable', items:['breadboard','halfboard','fullboard','wire']},
+  {name:'Microcontrollers', icon:'Cpu', items:['uno','unoWifi','nano','mega','espDev','nodeMcu','wroomU','espCam','camMb','ovLens']},
+  {name:'Breadboards & wires', icon:'Cable', items:['breadboard','halfboard','fullboard','wire','maleHeader','femaleHeader']},
   {name:'Perfboards',icon:'CircuitBoard',items:perfKinds},
   {name:'Basic components', icon:'Component', items:['resistor','capacitor','diode','led','rgb']},
   {name:'Semiconductors',icon:'Component',items:['rectifier','signalDiode','schottky',...transistorKinds]},
   {name:'Logic gates',icon:'Cpu',items:logicKinds},
-  {name:'Inputs & sensors', icon:'Radio', items:['button','sonar','ldr','trimmer',...sensorKinds]},
-  {name:'Motors & drivers', icon:'Gauge', items:['servo','ttMotor','driver','stepStick']},
-  {name:'Power & relays', icon:'Zap', items:['battery','batteryPair','batteryTriple','batteryQuad','buck','relay']},
-  {name:'Audio & displays', icon:'Volume2', items:['activeBuzzer','passiveBuzzer','lcd','oled','oledSpi','speaker','dfPlayer']},
+  {name:'Inputs & sensors', icon:'Radio', items:['button','keypad','irRemote','sonar','ldr','trimmer',...sensorKinds]},
+  {name:'Motors & drivers', icon:'Gauge', items:['servo','ttMotor','driver','lBridge','tbBridge','pcaPwm','stepStick']},
+  {name:'Power & relays', icon:'Zap', items:['battery','batteryPair','batteryTriple','batteryQuad','buck','boost','relay']},
+  {name:'Audio & displays', icon:'Volume2', items:['activeBuzzer','passiveBuzzer','lcd','oled','oledSpi','tft','speaker','dfPlayer']},
+  {name:'Networking',icon:'Router',items:['router']},
   {name:'Storage', icon:'HardDrive', items:['microSd','sdModule']},
-  {name:'Chassis & wheels', icon:'CarFront', items:['chassisTwo','chassisFour','wheel','caster','encoderDisc','motorBracket','spacer']},
+  {name:'Chassis & wheels', icon:'CarFront', items:['chassisTwo','chassisFour','wheel','caster','encoderDisc','motorBracket','spacer','scaleBase','scalePan']},
   {name:'Props',icon:'Box',items:['parcel']},
 ] as const;
 export const names={
+  lBridge:'L298N',tbBridge:'TB6612FNG',pcaPwm:'PCA9685',tft:'1.8″ TFT · SPI',
   ...sensorMap(k=>sensors[k].name),
   rectifier:'1N4007 · Rectifier',signalDiode:'1N4148 · Signal',schottky:'1N5819 · Schottky',
   ...transistorMap(s=>s.name+' · '+s.type),
   ...logicMap(kind=>partNumber(kind)+' · '+logicChips[kind].description),
   perfGreenS:'Green · 3 × 7 cm',perfGreenM:'Green · 5 × 7 cm',perfGreenL:'Green · 7 × 9 cm',
   perfBrownS:'Brown · 3 × 7 cm',perfBrownM:'Brown · 5 × 7 cm',perfBrownL:'Brown · 7 × 9 cm',
+  maleHeader:'Male header',femaleHeader:'Female header',
+  irRemote:'IR remote',
+  keypad:'4×4 keypad',
+  router:'Wi-Fi router',
   parcel:'Cargo box',
-  nodeWifi:'Legacy ESP8266',
   uno:'Arduino Uno R3',
+  unoWifi:'Arduino UNO R4 WiFi',
   mega:'Arduino Mega 2560 R3',
   nano:'Arduino Nano',
   espCam:'ESP32-CAM',camMb:'ESP32-CAM-MB',ovLens:'OV2640 camera',
@@ -71,6 +82,7 @@ export const names={
   batteryTriple:'3-cell holder',
   batteryQuad:'4-cell holder',
   buck:'LM2596 buck',
+  boost:'XL6009 boost',
   relay:'Relay module',
   activeBuzzer:'Active buzzer',
   passiveBuzzer:'Passive buzzer',
@@ -82,6 +94,8 @@ export const names={
   sdModule:'microSD reader',
   chassisTwo:'2WD chassis',
   chassisFour:'4WD chassis',
+  scaleBase:'Scale base',
+  scalePan:'Weighing pan',
   wheel:'TT wheel',
   caster:'Caster',
   encoderDisc:'Encoder disc',
@@ -104,9 +118,18 @@ export function catalogItems({filter,sort,query,recent,favorites}:{
 }
 export const thumbnail=(item:Item)=>perfKind(item)?'/parts/'+item+'.svg':item==='parcel'?'/parts/parcel.svg':item==='wire'?new URL('../../PinFlow-3D/jumper-wires.png',import.meta.url).href:'/parts/'+item+'.png';
 
-const aliases:Partial<Record<Item,string>>={uno:'atmega328p',mega:'atmega2560 mega2560 rev3',sonar:'ultrasonic',ldr:'ldr gl5528',wheel:'65 mm',spacer:'brass standoff',speaker:'mini speaker',lcd:'16x2 i²c',relay:'5v 12v',trimmer:'potentiometer',sdModule:'microsd module'};
+const aliases:Partial<Record<Item,string>>={unoWifi:'renesas ra4m1 r4 wifi led matrix wifis3',uno:'atmega328p',mega:'atmega2560 mega2560 rev3',sonar:'ultrasonic',ldr:'ldr gl5528',wheel:'65 mm',spacer:'brass standoff',speaker:'mini speaker',lcd:'16x2 i²c',relay:'5v 12v',trimmer:'potentiometer',sdModule:'microsd module'};
 const keywords:Partial<Record<Item,string>>={
+    boost:'XL6009E1 step up step-up voltage regulator DC DC converter adjustable',
+    lBridge:'dual H bridge DC motor driver',tbBridge:'dual H bridge DC motor driver',pcaPwm:'16 channel servo pwm driver i2c',tft:'ST7735S 128x160 LCD color display',
+    maleHeader:'2.54 mm breakaway 40 pin strip connector dupont',
+    femaleHeader:'2.54 mm 40 pin strip socket connector dupont',
+    irRemote:'infrared remote control 21 key NEC 38 kHz VS1838B MP3 car',
+    keypad:'4x4 4 x 4 membrane keypad keyboard switch matrix buttons 16 keys',
+    router:'wifi wi-fi wireless network router virtual internet access point ssid tp link tp-link archer ax10',
     parcel:'package parcel cardboard carton robot arm gripper box',
+    scaleBase:'scale chassis acrylic round plate feet screws HX711 load cell mounting kit',
+    scalePan:'scale chassis top acrylic plate weight tray HX711 load cell',
     nano:'arduino nano atmega328p classic mini usb',
     espCam:'camera ai thinker esp32cam',camMb:'usb programmer ch340',ovLens:'camera sensor ribbon flex lens',
     espDev:'esp-32 doit esp32 devkit v1 30 pin',wroomU:'esp32 wroom 32u devkitc v4 38 pin u.fl external antenna',nodeMcu:'node mcu esp32 wroom esp32s 38 pin',

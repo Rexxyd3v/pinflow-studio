@@ -11,6 +11,7 @@ import {listen} from '@tauri-apps/api/event';
 import {Monitor,Smartphone,Wifi,ArrowLeft,ArrowRight,Globe,Maximize2,Minimize2,Minus,RotateCw,X} from 'lucide-react';
 import {desktop} from '../app/desktop';
 import {browserAddress} from './webProject';
+import {viewFrame,type ViewFrame} from './viewFrame';
 import './web.css';
 import {RoverController} from './RoverController';
 import {VirtualUsb} from './VirtualUsb';
@@ -18,8 +19,8 @@ import type {Simulation} from '../simulation/useSimulation';
 
 // Serialize native creation, resizing and disposal even during rapid tab changes.
 let pending=Promise.resolve();
-function command(action:string, bounds?:number[], address?:string) {
-  const result=pending.then(()=>invoke<void>('browser_action',{action,bounds,address}));
+function command(action:string, frame?:ViewFrame, address?:string) {
+  const result=pending.then(()=>invoke<void>('browser_action',{action,...frame,address}));
   pending=result.catch(()=>{});
   return result;
 }
@@ -86,10 +87,6 @@ export function WebPreview({usbRover,layout,hidden,minimize,close,board,sim}:{us
   const [history,indexHistory]=useState<string[]>([]);
   const [index,select]=useState(-1);
   const [revision,reload]=useState(0);
-  function bounds(){
-    const r=host.current!.getBoundingClientRect();
-    return [r.left,r.top,r.width,r.height].map(n=>Math.max(0,Math.round(n*devicePixelRatio)));
-  }
   useEffect(()=>{
     if(!desktop)return;
     const stop=listen<string>('browser-location',({payload})=>{
@@ -103,9 +100,10 @@ export function WebPreview({usbRover,layout,hidden,minimize,close,board,sim}:{us
     if(hidden||!browsing||local){void command('hide');return;}
     let last='',frame=0;
     function sync(){
-      const rect=bounds();
-      if(rect.join()!==last){
-        last=rect.join();
+      const rect=viewFrame(host.current!);
+      const key=rect.bounds.join()+':'+rect.zoom;
+      if(key!==last){
+        last=key;
         void command('bounds',rect);
       }
       frame=requestAnimationFrame(sync);
@@ -114,6 +112,8 @@ export function WebPreview({usbRover,layout,hidden,minimize,close,board,sim}:{us
     void command('show');
     return ()=>cancelAnimationFrame(frame);
   },[url,hidden,browsing,local]);
+  const [,refreshNetwork]=useState(0);
+  useEffect(()=>sim.air.onRouterChange(()=>refreshNetwork(n=>n+1)),[sim.air]);
   const navigation=useRef<WifiNavigation|null>(null);
   const knownHosts=useRef(new Set<string>());
   for(const d of sim.air.devices.values())for(const address of d.addresses)knownHosts.current.add(address);
@@ -149,7 +149,7 @@ export function WebPreview({usbRover,layout,hidden,minimize,close,board,sim}:{us
       }
       report('');setLocal(undefined);setDraft(address);setUrl(address);input.current?.blur();
       if(desktop) requestAnimationFrame(()=>{
-        if(host.current)void command('go',bounds(),address).catch(e=>report(String(e)));
+        if(host.current)void command('go',viewFrame(host.current),address).catch(e=>report(String(e)));
       });
       else {
         indexHistory([...history.slice(0,index+1),address]);select(index+1);
@@ -174,8 +174,9 @@ export function WebPreview({usbRover,layout,hidden,minimize,close,board,sim}:{us
       select(next);setUrl(history[next]);setDraft(history[next]);reload(v=>v+1);
     }
   }
-  return <section ref={pane} style={expanded?undefined:{flexBasis:size}} hidden={hidden} className={'web-pane'+(expanded?' expanded':'')} aria-label="Web Preview">
-    {!expanded&&<div className="web-divider" role="separator" aria-label="Resize Web Preview"
+  return <section ref={pane} style={phone||expanded?undefined:{flexBasis:size}} hidden={hidden}
+    className={'web-pane'+(phone?' phone-mode':expanded?' expanded':'')} aria-label="Web Preview">
+    {!phone&&!expanded&&<div className="web-divider" role="separator" aria-label="Resize Web Preview"
       aria-orientation="vertical" aria-valuenow={size} aria-valuemin={330} aria-valuemax={maximum}
       title="Drag to resize · Double-click to reset" tabIndex={0}
       onDoubleClick={()=>setWidth(undefined)}
@@ -204,7 +205,7 @@ export function WebPreview({usbRover,layout,hidden,minimize,close,board,sim}:{us
         <button aria-pressed={phone} onClick={()=>setPhone(true)}><Smartphone/>Phone</button>
       </nav>
       <button type="button" title="Minimize Web Preview" aria-label="Minimize Web Preview" onClick={minimize}><Minus/></button>
-      <button type="button" title={expanded?'Restore':'Expand'} onClick={()=>expand(!expanded)}>{expanded?<Minimize2/>:<Maximize2/>}</button>
+      {!phone&&<button type="button" title={expanded?'Restore':'Expand'} onClick={()=>expand(!expanded)}>{expanded?<Minimize2/>:<Maximize2/>}</button>}
       <button type="button" title="Close Web Preview" onClick={close}><X/></button>
     </div>
     <VirtualDesktop phone={phone} back={()=>navigate('back')} state={workspace} air={sim.air} theme={theme} close={closeWindow}

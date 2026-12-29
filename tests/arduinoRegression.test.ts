@@ -199,7 +199,7 @@ for(const name of ['carTwo','carFour'] as const)test(name+' collision, reverse, 
 });
 
 test('all non-ESP parts retain physics and group identity across movement, copy and restore',()=>{
-  for(const part of Object.keys(sizes).filter(k=>!['espDev','nodeMcu','nodeWifi'].includes(k))){
+  for(const part of Object.keys(sizes).filter(k=>!['espDev','nodeMcu'].includes(k))){
     const l=place(emptyBench(),part,{x:part.startsWith("chassis")?-100:0,z:0})!;
     l.physics={losses:true,bounce:true,light:50,grip:40,traction:50,payload:5};
     const moved=nudgePart(rotatePart(l,part)!,part,'ArrowRight')!;

@@ -31,7 +31,7 @@ pub async fn usb_exchange(app: AppHandle, packet: serde_json::Value) -> Result<(
 }
 
 #[tauri::command]
-pub async fn browser_action(app: AppHandle, action: String, address: Option<String>, bounds: Option<[u32; 4]>) -> Result<(), String> {
+pub async fn browser_action(app: AppHandle, action: String, address: Option<String>, bounds: Option<[u32; 4]>, zoom: Option<f64>) -> Result<(), String> {
     let [x, y, w, h] = bounds.unwrap_or_default();
     let position = PhysicalPosition::new(x as i32, y as i32);
     let size = PhysicalSize::new(w.max(1), h.max(1));
@@ -64,12 +64,16 @@ pub async fn browser_action(app: AppHandle, action: String, address: Option<Stri
                     let _ = view.app_handle().emit_to("main", "browser-location", page.url().as_str());
                 }
             });
-        window.add_child(builder, position, size).map_err(|e| e.to_string())?;
+        let view = window.add_child(builder, position, size).map_err(|e| e.to_string())?;
+        apply_scale(&view, zoom)?;
         return Ok(());
     }
     let Some(view) = current else { return Ok(()) };
     match action.as_str() {
-        "bounds" => view.set_bounds(Rect {position: position.into(), size: size.into()}),
+        "bounds" => {
+            view.set_bounds(Rect {position: position.into(), size: size.into()}).map_err(|e| e.to_string())?;
+            return apply_scale(&view, zoom);
+        }
         "hide" => view.hide(),
         "show" => view.show(),
         "back" => view.eval("history.back()"),
@@ -78,4 +82,11 @@ pub async fn browser_action(app: AppHandle, action: String, address: Option<Stri
         "close" => view.close(),
         _ => return Err("Unknown browser action".into()),
     }.map_err(|e| e.to_string())
+}
+
+pub(crate) fn apply_scale(view: &tauri::Webview, zoom: Option<f64>) -> Result<(), String> {
+    if let Some(scale) = zoom {
+        view.set_zoom(scale.clamp(0.25, 1.0)).map_err(|e| e.to_string())?;
+    }
+    Ok(())
 }

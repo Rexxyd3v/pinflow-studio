@@ -14,7 +14,8 @@ function fixture(kind:SensorKind){
   const l=emptyBench();
   l.parts.uno={x:-100,z:0};
   l.parts[kind]={x:0,z:0,sense:sensorValues(kind,{})};
-  link(l,'5V',sensors[kind].id+' VCC');link(l,'GND 1',sensors[kind].id+' GND');
+  link(l,'5V',sensors[kind].id+(kind==='loadCell'?' E+':' VCC'));
+  link(l,'GND 1',sensors[kind].id+(kind==='loadCell'?' E-':' GND'));
   return l;
 }
 test('Exactly one entry per new sensor, real contacts, saved controls, no output without supply',()=>{
@@ -22,7 +23,9 @@ test('Exactly one entry per new sensor, real contacts, saved controls, no output
     const s=sensors[kind],l=fixture(kind);
     assert.equal(allParts.filter(item=>item===kind).length,1);
     assert.ok(matches(kind,s.id));
-    const r=solveDC(parseBench(l)).sensorReadings[0];
+    let parsed:Layout;
+    assert.doesNotThrow(()=>{parsed=parseBench(l);},kind);
+    const r=solveDC(parsed!).sensorReadings[0];
     assert.ok(r.enabled&&!r.issue,kind);
     l.wires.pop();
     const off=solveDC(l).sensorReadings[0];
@@ -62,13 +65,14 @@ test('DHT11 side header and PIR underside leads keep their physical seats when r
   assert.ok(!solveDC(dht).digital.sensors?.length);
 });
 test('ADC outputs and comparators respond to independently adjustable signal and trip points',()=>{
-  for(const kind of ['soilProbe','rainPlate','flame','gasSmoke','gasAir','soundMic'] as const){
+  for(const kind of ['soilProbe','rainPlate','flame','gasSmoke','gasAir','soundMic','tcrt'] as const){
     const s=sensors[kind],l=fixture(kind);
     link(l,s.id+' AO','A0');link(l,s.id+' DO','D3');
     l.parts[kind].sense=[10,60];
     const a=solveDC(l);
     l.parts[kind].sense=[80,60];
     const b=solveDC(l);
+    assert.ok(a.sensorReadings[0]&&b.sensorReadings[0],kind);
     const digital=(r:typeof a)=>r.digital.nets.find(n=>n.pins.includes(3))?.level;
     assert.ok(!a.fault&&!b.fault);
     assert.equal(a.sensorReadings[0].detected,false);
@@ -77,6 +81,22 @@ test('ADC outputs and comparators respond to independently adjustable signal and
     assert.equal(typeof digital(a),'boolean');
     assert.notEqual(digital(a),digital(b));
   }
+});
+test('TCRT5000 AO follows reflected light and its trimmer threshold switches active-low DO',()=>{
+  const l=fixture('tcrt');
+  link(l,'TCRT5000 AO','A0');link(l,'TCRT5000 DO','D2');
+  l.parts.tcrt.sense=[20,50];
+  const dark=solveDC(parseBench(l));
+  assert.equal(dark.sensorReadings[0].detected,false);
+  assert.equal(dark.digital.nets.find(n=>n.pins.includes(2))?.level,true);
+  const darkAo=dark.digital.analog![0];
+  l.parts.tcrt.sense=[80,50];
+  const bright=solveDC(parseBench(l));
+  assert.equal(bright.sensorReadings[0].detected,true);
+  assert.equal(bright.digital.nets.find(n=>n.pins.includes(2))?.level,false);
+  assert.ok(bright.digital.analog![0]<darkAo);
+  l.parts.tcrt.sense=[80,90];
+  assert.equal(solveDC(l).sensorReadings[0].detected,false);
 });
 test('Obstacle and magnetic switches are active low. PIR stays high until the timer expires',()=>{
   for(const kind of ['obstacle','hallSwitch','pir'] as const){
@@ -129,6 +149,60 @@ test('DS18B20 responds to ROM search, conversion and scratchpad reads including 
   }
   d.reset();write(204);write(68);d.reset();write(85);d.rom.forEach(write);write(190);
   assert.deepEqual([read(),read()],[56,255]);
+});
+test('Two DS18B20s share D2, enumerate both ROMs and retain independent temperatures',()=>{
+  const l=emptyBench();
+  l.parts.uno={x:-100,z:0};
+  l.parts.breadboard={x:0,z:70};
+  for(const [i,key] of ['dallas','dallas2'].entries()){
+    l.parts[key]={x:i*45,z:0,sense:[17+20*i]};
+    for(const [j,label] of ['GND','DQ','VCC'].entries()){
+      link(l,pin(key,'DS18B20 '+label),'BB '+(i?'B':'A')+(j+1));
+      if(!i)link(l,['GND 1','D2','5V'][j],'BB C'+(j+1));
+    }
+  }
+  l.parts.resistor={x:40,z:70,resistance:4700};
+  link(l,'R1 A','BB D2');link(l,'R1 B','BB D3');
+  const lines=solveDC(parseBench(l)).digital.sensors!;
+  assert.equal(lines.length,2);
+  let now=0;
+  const events:{at:number;fn:()=>void}[]=[],levels:boolean[]=[];
+  const bus=timedSensors(()=>now,(us,fn)=>events.push({at:now+us,fn}),()=>bus.levels(levels));
+  bus.update(lines);
+  const advance=(t:number)=>{
+    while(events.length&&events[0].at<=t)events.shift()!.fn();
+    now=t;
+  };
+  function slot(width:number){
+    bus.edge(2,true);now+=width;bus.edge(2,false);
+    const release=now;
+    advance(release+10);
+    const bit=Number(levels[2]);
+    advance(release+(width>450?480:65));
+    return bit;
+  }
+  const send=(byte:number)=>{for(let i=0;i<8;i++)slot(byte>>i&1?5:55);};
+  const read=()=>Array.from({length:8},(_,i)=>slot(5)<<i).reduce((a,b)=>a+b);
+  slot(480);send(0xcc);send(0x44);
+  for(const line of lines){
+    const rom=new DallasProbe(line.key).rom;
+    slot(480);send(0xf0);
+    let conflicts=0;
+    for(let i=0;i<64;i++){
+      const bit=slot(5),inverse=slot(5),wanted=rom[i>>3]>>(i%8)&1;
+      if(bit===inverse){assert.equal(bit,0);conflicts++;}
+      else assert.equal(bit,wanted);
+      slot(wanted?5:55);
+    }
+    assert.equal(conflicts,1);
+    slot(480);send(0x55);rom.forEach(send);
+    bus.update([...lines].reverse());
+    send(0xbe);
+    assert.equal((read()+(read()<<8))/16,line.values[0]);
+  }
+  bus.update([lines[0]]);
+  slot(480);send(0x33);
+  assert.deepEqual(Array.from({length:8},read),new DallasProbe(lines[0].key).rom);
 });
 test('DHT checksums, NEC timings and two directions of encoder phase',()=>{
   const line:SensorLine={key:'dhtWhite',kind:'dhtWhite',pin:3,values:[-1.2,50],press:0};

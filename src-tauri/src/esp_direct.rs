@@ -36,6 +36,7 @@ fn standalone(source: &str) -> bool {
             name,
             "Arduino.h"
                 | "PinFlowRadio.h"
+                | "PinFlowR4.h"
                 | "PinFlowBLEClient.h"
                 | "PinFlowESPNow.h"
                 | "esp_camera.h"
@@ -299,6 +300,8 @@ fn external_headers_stay_with_cli() {
     assert!(standalone("#include <freertos/task.h>\n#include <esp_sleep.h>"));
     assert!(standalone("#include <esp_err.h>\n#include <optional>\n#include <freertos/timers.h>"));
     assert!(!standalone("#include <WiFi.h>\n#include <Servo.h> // external"));
+    assert!(standalone("#include \"PinFlowR4.h\""));
+    assert!(!standalone("#include \"PinFlowR4.h\"\n#include <Wire.h>"));
     assert!(!standalone("#include <vector"));
     assert!(!standalone(" # include <Servo.h>"));
     assert!(!standalone("#include CUSTOM_HEADER"));

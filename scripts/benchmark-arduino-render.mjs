@@ -6,7 +6,7 @@ import {build} from 'esbuild';
 
 const {chromium}=createRequire(import.meta.url)('playwright-core');
 mkdirSync('.verification',{recursive:true});
-const js=await build({stdin:{contents:"import {createBench} from './src/circuit/scene/benchScene.ts';import {emptyBench} from './src/circuit/bench.ts';window.createBench=createBench;window.emptyBench=emptyBench;",resolveDir:process.cwd()},bundle:true,write:false,format:'esm',resolveExtensions:['.ts','.js','.tsx','.mjs']});
+const js=await build({stdin:{contents:"import {createBench} from './src/circuit/scene/benchScene.ts';import {emptyBench} from './src/circuit/bench.ts';import {solveDC} from './src/electronics/dc.ts';window.solveDC=solveDC;window.createBench=createBench;window.emptyBench=emptyBench;",resolveDir:process.cwd()},bundle:true,write:false,format:'esm',resolveExtensions:['.ts','.js','.tsx','.mjs']});
 // Optional Uno and Nano Blink hex paths enable a simultaneous AVR worker run.
 const firmware=process.argv.slice(2).map(path=>readFileSync(path,'utf8'));
 if(firmware.length&&firmware.length!==2)throw Error('Pass both Uno and Nano Blink hex files.');
@@ -146,6 +146,106 @@ if(!worker)console.log('animation',await page.evaluate(async l=>{
   await settle(()=>model.servoAngle('servo3')===0);
   return {frames,msPerFrame,stopped,cleared:true};
 },JSON.parse(readFileSync('examples/4dof-robot-arm.pinflow.json')).circuit));
+if(!worker){
+ const {duplicateSelection}=await import('../src/circuit/selection.ts');
+ const {parseBench}=await import('../src/circuit/bench.ts');
+ const kit=JSON.parse(readFileSync('examples/2wd-robot-car.pinflow.json')).circuit;
+ const twin=duplicateSelection(parseBench(kit),['chassisTwo']).layout;
+ console.log('fleet',await page.evaluate(async l=>{
+   l.physics={lineTrack:true};
+   model.update(l);model.fit(true);
+   const frame=()=>new Promise(requestAnimationFrame);
+   await frame();
+   const points=()=>['SCL','U2 SCL'].map(k=>model.position(k).x);
+   const start=points();
+   const signals=[1,2,3,4].map(n=>({key:n===1?'ttMotor':'ttMotor'+n,kind:'ttMotor',rpm:n<3?30:-60}));
+   model.powerDevices(signals,true);
+   for(let i=0;i<20;i++)model.stepTrack(.01,signals);
+   await frame();
+   const travel=points().map((x,i)=>x-start[i]);
+   if(travel[0]>=-10||travel[1]<=20)throw Error('Independent drives failed '+travel);
+   const cars=model.motionState().vehicles;
+   if(cars.size!==2)throw Error('Expected two vehicle frames');
+   for(const v of cars.values()){
+     if(v.root.children.filter(c=>c.isMesh&&c.geometry.type==='TubeGeometry').length!==l.wires.length/2)
+       throw Error('Jumper did not travel with its chassis');
+   }
+   model.update({...l,parts:{...l.parts,led2:{x:500,z:500}}});
+   if(points().some((x,i)=>Math.abs(x-start[i]-travel[i])>1e-6))throw Error('Pose lost on edit');
+   model.resetMotion();await frame();
+   if(points().some((x,i)=>Math.abs(x-start[i])>1e-6))throw Error('Reset failed');
+   const wired={...l,wires:[...l.wires,{a:'D10',b:'U2 D10',color:'#aa0044'}]};
+   model.update(wired);
+   model.stepTrack(.1,signals);
+   if(points().some((x,i)=>Math.abs(x-start[i])>1e-6))throw Error('Cross-deck cable ignored');
+   model.update(l);model.stepTrack(.1,signals);
+   if(points().some((x,i)=>Math.abs(x-start[i])<1))throw Error('Failed to release tether');
+   for(let i=0;i<120;i++)model.stepTrack(.02,signals);
+   model.fit(true,'',true);
+   const inFrame=()=>['SCL','U2 SCL'].map(id=>model.position(id).project(model.controls.object));
+   if(inFrame().some(p=>Math.max(Math.abs(p.x),Math.abs(p.y))>1))throw Error('Fit missed a moving vehicle');
+   model.fit(true,'chassisTwo2');
+   const followed=model.controls.target.x;
+   model.stepTrack(.1,signals);
+   if(model.controls.target.x<=followed)throw Error('Did not follow vehicle 2');
+   const other=points()[1];
+   model.resetMotion('chassisTwo');
+   if(Math.abs(points()[0]-start[0])>.001||points()[1]!==other)throw Error('Selective reset failed');
+   model.powerDevices([],false);await frame();
+   if(points().some((x,i)=>Math.abs(x-start[i])>1e-6))throw Error('Stop failed');
+   model.update(emptyBench());await frame();
+   if(model.motionState().vehicles.size)throw Error('Stale vehicle');
+   return {travel,reset:true,tether:true};
+ },twin));
+ console.log('drive regression',await page.evaluate(async l=>{
+   l.physics={lineTrack:true};
+   l.parts.parcel={x:-150,z:0};
+   model.update(l);
+   const car=()=>model.motionState().vehicles.get('chassisTwo');
+   let charge={};
+   const tick=()=>{
+     const result=solveDC(l,0,0,undefined,{},undefined,{},charge,.02,undefined,undefined,[{key:'uno',driven:184,outputs:40}]);
+     model.stepTrack(.02,result.devices);
+     charge={...result.charges,'chassisTwo:blocked':Number(car().collision)};
+   };
+   for(let i=0;i<35;i++)tick();
+   if(!car().collision)throw Error('Expected collision');
+   const before=car().pose.x;
+   l={...l,parts:{...l.parts}};
+   delete l.parts.parcel;
+   model.update(l);
+   for(let i=0;i<25;i++)tick();
+   if(car().collision||car().pose.x>before-10)throw Error('Motor remained stalled');
+   model.powerDevices([],false);
+   model.update({...l,physics:{}});
+   await new Promise(r=>requestAnimationFrame(()=>requestAnimationFrame(r)));
+   const raf=window.requestAnimationFrame,queue=[];
+   window.requestAnimationFrame=callback=>queue.push(callback);
+   await new Promise(r=>raf(r));
+   let time=performance.now();
+   performance.now=()=>time;
+   function trial(fps){
+     model.resetMotion();
+     const signals=['ttMotor','ttMotor2'].map(key=>({key,kind:'ttMotor',rpm:120}));
+     model.powerDevices(signals,true);
+     const start=car().pose.x;
+     for(let i=0;i<fps;i++){
+       time+=1000/fps;
+       for(const cb of queue.splice(0))cb(time);
+     }
+     return start-car().pose.x;
+   }
+   try{
+     const fast=trial(25),slow=trial(10);
+     if(fast<100||Math.abs(fast-slow)>1)throw Error('FPS-dependent drive '+fast+' / '+slow);
+     return {unstalled:true,mm25fps:fast,mm10fps:slow};
+   }finally{
+     delete performance.now;window.requestAnimationFrame=raf;
+     model.powerDevices([],false);
+     for(const cb of queue.splice(0))raf(cb);
+   }
+ },parseBench(kit)));
+}
 await page.evaluate(()=>model.dispose());
 if(errors.length)throw new Error(errors.join('\n'));
 }finally{await browser.close();}

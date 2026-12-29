@@ -17,7 +17,7 @@
 }
 button:focus-visible, select:focus-visible {outline:2px solid var(--focus);outline-offset:-2px}
 .topbar {min-height:60px; padding-block:7px;}
-.identity strong,.identity strong span {color:var(--hi);font-weight:600;letter-spacing:-.025em}
+.identity strong {color:var(--hi);font-weight:600;letter-spacing:-.025em}
 .project,.topbar .modes,.topbar .action-group {background:none;border:none;padding:0;box-shadow:none}
 .project {border-left:1px solid var(--line);border-radius:0;padding-left:8px}
 .project .file-name {font-size:15px}
@@ -28,6 +28,13 @@ footer button:is([aria-pressed=true],[aria-expanded=true]):not(:last-child),.sid
   color:var(--mint);background:var(--pine);box-shadow:none
 }
 .topbar .actions {gap:16px}
+.run-options {display:flex;position:relative}
+.topbar .run-options:has(.run-toggle)>.primary:first-child {border-radius:7px 0 0 7px;padding-right:10px}
+.topbar .actions .run-options .run-toggle {border-radius:0 7px 7px 0;padding:0 8px;border-left:1px solid #0003}
+.run-options .run-toggle svg {margin:0;width:16px;height:16px}
+.run-options .studio-pop {top:calc(100% + 8px);min-width:226px;z-index:50}
+.run-options .studio-pop button {justify-content:flex-start;gap:9px;width:100%;min-height:36px;font-size:14px;border:0;background:transparent}
+.run-options .studio-pop button:enabled:hover {background:var(--pine);color:var(--mint)}
 .topbar .actions .primary {min-height:38px;font-size:15px;padding-inline:16px;border-radius:7px}
 .topbar .actions .primary[data-running=true] {color:white;background:#b53733}
 .topbar .actions .primary[data-running=true]:hover {background:#982621}
@@ -42,7 +49,7 @@ footer>button {flex-shrink:0}
 footer button {font-weight:500;gap:7px}
 footer .status {border-left:1px solid var(--line);margin-left:7px;padding-left:16px;color:var(--mint)}
 footer .status .dot {background:var(--mint)}
-footer .health:not(.problem) {font-size:0;gap:0;color:var(--mint)}
+footer .health:not(.problem,.warning) {font-size:0;gap:0;color:var(--mint)}
 footer .hardware .core {display:inline-flex}
 .workspace {--library-width:clamp(205px,18.3vw,250px);--inspector-width:clamp(245px,19.2vw,270px)}
 .library h2,.inspector>h2,.bench-list .inspector-heading {font-size:18px;font-weight:600;min-height:54px;display:flex;align-items:center;justify-content:space-between}
@@ -100,4 +107,55 @@ footer .hardware .core {display:inline-flex}
   footer .status code,footer .status .dot {display:none}
 .hardware select {max-width:95px}
   footer button {padding-inline:4px}
+}
+
+/* Simulation transport and workspace commands */
+.topbar .actions .pause-run {width:34px;min-height:36px;padding:0;color:var(--mint);background:var(--pine);border-color:transparent}
+.run-options .studio-pop {right:0;left:auto;max-height:calc(100vh - 104px);overflow:auto}
+.sim-rates {display:flex;gap:3px}
+.run-options .studio-pop .sim-rates button {justify-content:center;padding:4px;font-size:13px}
+.sim-rates button[aria-pressed=true] {background:var(--pine);color:var(--mint)}
+footer .hardware .board-picker select {max-width:none;field-sizing:content;min-width:132px;padding-right:6px}
+footer .port-picker[data-desktop=false],footer .port-picker[data-desktop=false]+button {display:none}
+footer .health {display:inline-flex}
+footer .health.warning,.bench .motion-note,.issue-list small[data-warning=true] {color:#f6c665}
+[data-theme=light] :is(footer .health.warning,.bench .motion-note,.issue-list small[data-warning=true]) {color:#885206}
+.bench .motion-note {display:inline-flex;align-items:center;gap:6px;font-weight:500}
+.bench .motion-note button {border:1px solid var(--edge);color:var(--text);background:var(--tile)}
+footer .health.problem {color:var(--danger,#e06852)}
+footer .status {min-width:0;overflow:hidden}
+footer .status .truncate {min-width:0}
+dialog.studio-dialog {background:var(--panel);color:var(--text);border:1px solid var(--edge);border-radius:12px;padding:0;width:min(510px,90vw);margin:12vh auto auto;box-shadow:0 18px 70px #0004;overflow:hidden}
+dialog.studio-dialog::backdrop {background:#09141d66}
+.studio-dialog section {padding:14px}
+.studio-dialog h2 {display:flex;align-items:center;justify-content:space-between;margin:0 2px 10px;font-size:17px}
+.studio-dialog label {display:flex;align-items:center;gap:8px;border:1px solid var(--focus);padding:0 11px;border-radius:7px;background:var(--canvas)}
+.studio-dialog input {width:100%;color:var(--text);background:none;border:none;outline:none;padding:10px 0}
+.studio-dialog [role=listbox],.issue-list {max-height:min(53vh,420px);overflow:auto;margin-top:10px}
+.studio-dialog [role=option] {width:100%;display:flex;justify-content:space-between;background:none;border:0;color:var(--text);height:36px}
+.studio-dialog [role=option]:hover {background:var(--well)}
+.studio-dialog [aria-selected=true] {background:var(--pine);color:var(--mint)}
+.studio-dialog kbd,.issue-list p {color:var(--muted);font-size:13px}
+.issue-list article {padding:12px 4px;border-top:1px solid var(--line);overflow-wrap:anywhere}
+.issue-list small {color:var(--danger,#dd674e);display:block;margin-bottom:4px}
+.issue-list p {margin:5px 0;line-height:1.55}
+.issue-list button.quiet {color:var(--mint);padding-inline:0}
+@media(max-width:1190px){
+  footer .hardware label,.hardware {gap:1px}
+  footer .status {margin-left:2px;padding-left:7px}
+  footer button span {display:none}
+  .topbar .actions:has(.pause-run) .action-group span,.topbar .run-options:has(.run-toggle) .primary span {display:none}
+}
+@media(max-width:940px) {
+  footer .hardware .core,footer .hardware label>svg {display:none}
+  footer .hardware label {padding:0;border:0}
+  footer .health {font-size:0;gap:0}
+  .topbar .actions {gap:4px}
+  .topbar .action-group {padding-right:3px}
+}
+@media(max-width:800px) {
+  footer .hardware label:not(.board-picker) select {max-width:85px}
+  footer .hardware .board-picker select {min-width:120px}
+  .topbar .modes button {font-size:13px;gap:0;padding-inline:8px}
+  .topbar .modes button::after {display:none}
 }

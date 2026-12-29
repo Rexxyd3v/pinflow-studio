@@ -1,6 +1,7 @@
 import {casterX,spacerSeats,colors,emptyBench,gearSeats,getSockets,kindOf,nextId,pin,place,worldPoint,type Layout,type Part,type Point} from '../circuit/bench.ts';
+import {lineTrack} from './lineTrack.ts';
 
-export type CarName='carTwo'|'carFour'|'cameraCar';
+export type CarName='carTwo'|'carFour'|'cameraCar'|'lineCar';
 
 // One H-bridge channel per motor. Rear gearboxes are physically reversed.
 // Swap those outputs rather than reversing the sketch's sense of forward.
@@ -29,11 +30,15 @@ export function fitDrivetrain(original:Layout,deck:string){
   return {layout,motors};
 }
 
-export function carExample(example:CarName,cameraSketch?:string){
+export function carExample(example:CarName,sketch?:string){
   const camera=example==='cameraCar';
   const four=example==='carFour';
   const deck=four?'chassisFour':'chassisTwo';
   const initial=emptyBench();
+  if(example==='lineCar'){
+    initial.matSize='180x120';
+    initial.physics={lineTrack:true};
+  }
   initial.parts[deck]={x:0,z:0};
   const kit=fitDrivetrain(initial,deck);
   const motors=kit.motors;
@@ -91,10 +96,28 @@ export function carExample(example:CarName,cameraSketch?:string){
       wire(drv(channel+'2'),pin(motor,i?'TT +':'TT −'),colors.Black);
     }
   }
+  if(example==='lineCar'){
+    if(!sketch)throw Error('Line tracer firmware missing');
+    const {start,line}=lineTrack(layout.matSize);
+    // Facing -X, the driver's left is +Z. The two optical spots straddle
+    // the edges of the tape and the plugs exit out past the front bumper.
+    for(const [i,id] of ['tcrt','tcrt2'].entries()){
+      seat('tcrt',{x:-89,z:i?-line:line,turn:1});
+      const pad=(label:string)=>pin(id,'TCRT5000 '+label);
+      wire(pad('VCC'),i?'BB D12':'BB C12',colors.Red);
+      wire(pad('GND'),i?'BB D7':'BB C7',colors.Black);
+      wire(pad('AO'),i?'A1':'A0',i?colors.Sky:colors.Yellow);
+      wire(pad('DO'),i?'D8':'D2',i?colors.Violet:colors.Mint);
+    }
+    const grid=place(layout,deck,start);
+    if(!grid)throw Error('Cannot place car on the track');
+    getSockets(grid);
+    return {circuit:grid,name:'2WD Line Tracer',code:sketch};
+  }
   getSockets(layout);
   if(camera){
-    if(!cameraSketch)throw Error('Camera firmware missing');
-    return {circuit:layout,name:'ESP32-CAM 2WD',code:cameraSketch};
+    if(!sketch)throw Error('Camera firmware missing');
+    return {circuit:layout,name:'ESP32-CAM 2WD',code:sketch};
   }
   const code=`// PinFlow ${four?'4WD':'2WD'} | Uno with L9110S motor drivers and a separate motor supply
 const byte inputPins[][2] = { {3, 4}, {5, 7}${four?', {6, 8}, {9, 10}':''} };

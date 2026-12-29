@@ -26,6 +26,27 @@
   position:relative;border:0;border-radius:0;padding:0 2px;height:36px;
   font-size:13px;font-weight:500;color:var(--muted)
 }
+.bench-list .remote-keys {grid-template-columns:repeat(3,minmax(0,1fr))}
+.bench-list .remote-keys button {font-size:12px;padding:0 3px}
+.bench-list .remote-keys button:nth-child(6) {background:#007746}
+.bench-list .remote-keys button:nth-child(9) {background:#552b88}
+.bench-list .remote-keys button:nth-child(n+10) {background:#222431}
+.bench-list .membrane-keys { display:grid; grid-template-columns:repeat(4,1fr); gap:5px; margin:10px 0; }
+.bench-list .membrane-keys button { min-width:0; height:36px; justify-content:center; color:white; background:#076fa7; border:0; border-radius:5px; font-size:15px; font-weight:600; touch-action:none; user-select:none; }
+.bench-list .membrane-keys button[data-red=true] { background:#b6323d; }
+.bench-list .membrane-keys button:hover { filter:brightness(1.12); }
+.bench-list .membrane-keys button[aria-pressed=true] { transform:translateY(1px); filter:brightness(.76); box-shadow:inset 0 0 0 2px white; }
+.bench-list .router-options .part-actions button[aria-pressed=true] {color:var(--primary);background:var(--pine)}
+.bench-list .router-options form {display:grid;grid-template-columns:1fr;gap:10px;position:relative}
+.bench-list .router-options form label {display:grid;gap:5px;font-weight:500}
+.bench-list .router-options form input {width:100%;min-width:0;font:inherit;box-sizing:border-box;padding:8px;border:1px solid var(--edge);border-radius:6px;background:var(--panel);color:var(--text)}
+.bench-list .router-options form label:nth-child(2) input {padding-right:38px}
+.bench-list .router-options form label:nth-child(2),.bench-list .router-eye {grid-area:2/1}
+.bench-list .router-options .router-eye {align-self:end;justify-self:end;margin:3px;width:32px;height:32px;justify-content:center;border:0;background:transparent}
+.bench-list .router-options .router-internet {display:flex;align-items:center;gap:6px;margin:8px 0}
+.bench-list .router-options small {display:flex;align-items:center;gap:6px;font-size:12px;line-height:1.5;color:var(--muted);margin:0 0 8px;overflow-wrap:anywhere}
+.bench-list .router-options small[role=alert] {color:var(--danger,#dc533d)}
+.bench-list .router-options p {overflow-wrap:anywhere}
 .bench .components .part-filters>button:is(:hover,[aria-pressed=true]) {background:transparent;color:var(--hi)}
 .bench .components .part-filters>button[aria-pressed=true] {font-weight:600}
 .part-filters>button[aria-pressed=true]::after {
@@ -71,6 +92,20 @@
 .part-row .part-pick img,.part-row .part-pick>svg {width:50px;height:38px;object-fit:contain;pointer-events:none}
 .part-row .part-pick>svg {height:24px;color:var(--icon)}
 .part-row .part-pick img {border-radius:4px}
+.bench .components .part-row .part-pick {grid-template-columns:60px minmax(0,1fr);min-height:54px}
+.components .part-row .part-pick img {width:60px;height:46px;filter:drop-shadow(0 2px 1px var(--shadow))}
+.part-pick small {display:block;color:var(--muted);font-size:11px;font-weight:400;margin-top:2px}
+.bench-list .inspect-group {border-top:1px solid var(--line)}
+.bench-list .inspect-group>summary {cursor:pointer;font-weight:600;font-size:14px;padding:12px 0}
+.inspect-group>summary:focus-visible {outline:2px solid var(--focus)}
+.bench-list .inspect-group>summary::marker {color:var(--muted)}
+.wire-list>div,.pin-reference {display:flex;align-items:center;gap:4px}
+.wire-list>div>button:first-child {flex:1;justify-content:flex-start}
+.pin-reference {flex-wrap:wrap;margin-bottom:12px}
+.bench .pin-reference button {border:1px solid var(--line);font-size:12px;padding:4px 7px}
+.bench .pin-reference button:is(:hover,:focus) {background:var(--pine);color:var(--mint)}
+.bench .dc-alert .locate-fault {margin-left:8px;color:inherit;text-decoration:underline;text-underline-offset:3px}
+.view-tools .tool-menu:not(.mat-menu) .studio-pop {min-width:182px;max-height:min(340px,45vh);overflow:auto;left:auto;right:0}
 .bench .part-row .part-star {width:30px;height:30px;margin-right:4px;padding:0;opacity:0;color:var(--muted)}
 .part-star svg {width:16px;height:16px}
 .bench .part-row:is(:hover,:focus-within) .part-star,.bench .part-row .part-star[aria-pressed=true] {opacity:1}
@@ -169,4 +204,43 @@
   .part-row .part-pick img,.part-row .part-pick>svg {width:40px;height:30px}
   .bench .part-row .part-star {margin-right:0}
   .part-scroll {padding:4px 7px 10px}
+}
+
+.bench .components h2 .library-layout {margin-left:auto;margin-right:2px}
+.bench .components h2 .library-layout+button {margin-left:0}
+.bench .components .part-row .part-pick {grid-template-columns:68px minmax(0,1fr);min-height:58px;gap:7px}
+.components .part-row .part-pick img {width:68px;height:50px}
+.bench .components[data-grid=true] .model-grid {display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:4px;padding-block:6px}
+.components[data-grid=true] .part-row {position:relative;align-items:stretch}
+.bench .components[data-grid=true] .part-row .part-pick {grid-template-columns:minmax(0,1fr);grid-template-rows:64px auto;gap:6px;text-align:center;justify-items:center;align-items:start;padding:8px 4px;overflow-wrap:anywhere;line-height:1.25}
+.components[data-grid=true] .part-row .part-pick img {width:88px;max-width:100%;height:64px}
+.components[data-grid=true] .part-pick small {display:none}
+.bench .components[data-grid=true] .part-row .part-star {position:absolute;top:0;right:0;margin:0;background:var(--tile);width:26px;min-height:26px;height:26px}
+.bench .components[data-grid=true] .part-row .part-star[aria-pressed=true] {background:var(--pine)}
+.bench .components[data-grid=true] .part-row:not(:hover):not(:focus-within) .part-star[aria-pressed=false] {pointer-events:none}
+.power-settings {margin-block:6px 12px}
+.power-settings label {display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0}
+.power-settings label output {margin-left:auto}
+.power-settings input[type=range] {width:100%;margin-inline:0}
+.bench .selection-bar,.circuit-map {position:absolute;z-index:2;box-shadow:0 3px 12px var(--shadow);border:1px solid var(--edge);border-radius:9px;background:var(--panel)}
+.bench .selection-bar {display:flex;gap:2px;padding:3px;top:16px;left:50%;transform:translateX(-50%)}
+.bench .selection-bar button {width:34px;height:34px;padding:0}
+.bench .selection-bar button:last-child:hover {color:var(--danger,#d6433c)}
+.circuit-map {right:18px;top:17px;overflow:hidden}
+.circuit-map>svg {display:block;width:164px;height:96px;cursor:crosshair}
+.circuit-map>svg:focus-visible {outline:2px solid var(--focus);outline-offset:-2px}
+.circuit-map polygon {fill:var(--mint);fill-opacity:.12;stroke:var(--mint);stroke-width:1.5;vector-effect:non-scaling-stroke}
+.bench .circuit-map button {position:absolute;right:1px;top:1px;background:var(--panel);width:24px;min-height:24px;padding:0}
+.bench .circuit-map button svg {width:14px;height:14px}
+.bench .part-settings:not(:has(> :nth-child(2))) {display:none}
+.bench .readings:not(:has(> :nth-child(2))) {display:none}
+@container (max-width:1060px){
+  .bench .selection-bar {top:66px}
+  .bench .circuit-map {top:auto;bottom:70px}
+  .bench-main:has(.dc-alert,.wire-tools) .selection-bar {display:none}
+}
+@container (max-width:680px){
+  .bench .circuit-map>svg {width:123px;height:72px}
+  .bench .circuit-map {top:66px;bottom:auto}
+  .bench .selection-bar {left:12px;transform:none}
 }

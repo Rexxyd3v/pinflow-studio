@@ -226,9 +226,32 @@ test('passive buzzer blocks generate tone and stop on the selected pin',()=>{
   assert.match(result.code,/tone\(8, .*440.*\);[\s\S]*noTone\(8\);/);
 });
 
+test('CAM LCD uses exposed defaults and detects I2C conflicts',()=>{
+  const lcd=(...blocks:BlockState[])=>fromBlocks([block('pf_setup',undefined,{DO:stack(...blocks,block('pf_lcd_clear'))})],'esp32cam');
+  assert.match(lcd().code,/Wire.begin\(13, 14\);\s+blockLcd.init/);
+  assert.match(lcd(block('pf_lcd_bus',{SDA:'14',SCL:'15'})).code,/Wire.begin\(14, 15\)/);
+  assert.equal(lcd(block('pf_lcd_bus',{SDA:'14',SCL:'14'})).code,'');
+  assert.equal(lcd(block('pf_mode',{PIN:'13',MODE:'OUTPUT'})).code,'');
+});
+
+test('Map guards zero ranges and serial checks respect setup order',()=>{
+  const print=block('pf_serial_print',undefined,{VALUE:value(777)});
+  const begin=block('pf_serial_begin',{BAUD:'9600'});
+  const order=fromBlocks([block('pf_setup',undefined,{DO:stack(print,begin)})]);
+  assert.ok(order.diagnostics.some(d=>d.severity==='warning'&&d.message.includes('Start serial before')));
+  const mapped=(hi:BlockState)=>fromBlocks([block('pf_setup',undefined,{DO:
+    block('pf_wait',undefined,{MS:block('pf_map',undefined,{VALUE:value(3),LOW:value(5),HIGH:hi,FROM:value(0),TO:value(10)})})})]);
+  assert.equal(mapped(value(5)).code,'');
+  assert.match(mapped(value(0)).code,/map\(3, 5, 0, 0, 10\)/);
+  const dynamic=mapped(block('pf_analog',{PIN:'A0'})).code;
+  assert.match(dynamic,/lo==hi/);
+  assert.equal(dynamic.match(/analogRead/g)?.length,1);
+});
+
 test('LCD blocks use LiquidCrystal_I2C and cover the block catalog', () => {
   const result=fromBlocks([
     block('pf_setup',undefined,{DO:stack(
+      block('pf_lcd_bus',{SDA:'A4',SCL:'A5'}),
       block('pf_lcd_clear'),
       block('pf_lcd_light',{LIGHT:'OFF'}),
       block('pf_lcd_print',{ROW:'2',COL:3},{VALUE:block('text',{TEXT:'Hi'})}),

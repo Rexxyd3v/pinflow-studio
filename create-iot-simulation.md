@@ -67,7 +67,7 @@ Inspect the current repository and run the relevant tests. Check what has change
 Account for the following starting conditions and recheck them before relying on them.
 
 - The desktop AVR path runs compiled firmware in a worker. Arduino CLI, the board core and required libraries must be installed locally. Preserve this path for Uno and Nano.
-- The ESP path uses a bounded interpreter. Audit supported syntax and APIs. At the time of this plan, some servo handling is specific to ESP8266. Verify ESP32 Servo and LEDC support before promising web-controlled movement.
+- Verify ESP32 Servo and LEDC support before promising web-controlled movement.
 - The current Serial Monitor has a virtual text path and a native port path. The Windows bridge reads bytes and writes text. Browser streams need lossless binary transport in both directions.
 - The current simulation selects a matching board instance. Multiple placed boards do not automatically imply multiple running programs.
 - The project format currently uses version 1 and a 2 MiB limit enforced in TypeScript and Rust. A project must keep its actual circuit when website files are added.
@@ -82,7 +82,6 @@ Treat this table as the target for the built-in boards. Gate menus and diagnosti
 | Arduino Nano classic | Yes | External module required | External module required | External module required | External module required |
 | ESP32 DevKit V1, original ESP32 | Yes | Yes | Yes | Yes | Yes |
 | NodeMCU ESP-32S, original ESP32 | Yes | Yes | Yes | Yes | Yes |
-| NodeMCU ESP8266 V2 | Yes | Yes | Yes | No | No |
 
 USB Serial here means a serial connection through the board's USB-to-UART interface. A local project website can control Uno and Nano over serial without either board hosting HTTP. Do not give these boards imaginary radios. Keep future modules such as HC-05, HC-06 and external Wi-Fi adapters separate, with their own physical wiring and supported protocols. Check later ESP chip variants individually.
 
@@ -198,14 +197,14 @@ Create an in-memory network per project. It must work without a real router, ext
 
 - Support station mode, SoftAP mode and a virtual browser client that can join the selected network. Show SSID, association state, assigned IP, signal setting, connected clients and server port.
 - Implement a deterministic address allocator and meaningful states for connecting, connected, authentication failure, unavailable network, disconnected and reconnecting. Handle address conflicts. Permit test presets for delay, link loss and optional seeded packet loss. Label RSSI as a simulation setting unless a propagation model exists.
-- Start with `WiFi.h` and `WebServer.h` on ESP32, plus `ESP8266WiFi.h` and `ESP8266WebServer.h` on ESP8266. Check installed core versions and examples. Respect the appropriate names, constants, overloads and return values.
+- Start with `WiFi.h` and `WebServer.h` on ESP32. Check installed core versions and examples. Respect the appropriate names, constants, overloads and return values.
 - Cover `WiFi.mode`, `begin`, `status`, `localIP`, `softAP`, `softAPIP`, `RSSI` and `disconnect` as needed. Simulate connection progress on the virtual clock.
 - Cover server construction, `on`, `onNotFound`, `begin`, `handleClient`, `hasArg`, `arg`, `sendHeader` and `send`. Support GET and POST, query decoding, form data, JSON, content types, statuses, timeouts and concurrent request limits.
 - Register callbacks from the actual sketch. A synchronous server handles work when firmware services it. A long delay can leave a request waiting. No listener means connection failure. An unknown path on a running server follows its handler or returns 404. A successful request returns the sketch's actual response.
 - Keep page navigation, forms, asset loads and supported JavaScript requests on the same virtual transport. Respect origin boundaries. Test relative URLs, redirects, missing assets and disconnected networks. Report unsupported requests distinctly.
 - Close listeners and invalidate stale connections on reset, power loss, stop and project change. A device restarting on the same address must not receive old commands.
 
-Use the official [ESP32 Wi-Fi API](https://docs.espressif.com/projects/arduino-esp32/en/latest/api/wifi.html), [ESP32 HelloServer](https://github.com/espressif/arduino-esp32/blob/master/libraries/WebServer/examples/HelloServer/HelloServer.ino), [ESP8266 HelloServer](https://github.com/esp8266/Arduino/blob/master/libraries/ESP8266WebServer/examples/HelloServer/HelloServer.ino) and [ESP32 LEDC API](https://docs.espressif.com/projects/arduino-esp32/en/latest/api/ledc.html) as compatibility references.
+Use the official [ESP32 Wi-Fi API](https://docs.espressif.com/projects/arduino-esp32/en/latest/api/wifi.html), [ESP32 HelloServer](https://github.com/espressif/arduino-esp32/blob/master/libraries/WebServer/examples/HelloServer/HelloServer.ino) and [ESP32 LEDC API](https://docs.espressif.com/projects/arduino-esp32/en/latest/api/ledc.html) as compatibility references.
 
 ## 10. Bluetooth simulation
 
@@ -303,7 +302,7 @@ Deliver small, working milestones. Start with one real path through all layers. 
 | 2 | Web editor and isolated preview | A local multi-file page runs offline, shows console errors, saves, reopens and remains isolated from the host. |
 | 3 | Web Serial compatibility | The Arduino slider example works end to end from a user-selected virtual port. Commands and responses appear exactly once. |
 | 4 | Windows physical USB adapter | Connect, read, write, unplug, busy-port handling and upload handoff pass with an injected test transport. Verify real hardware separately when available and authorized. |
-| 5 | ESP runtime and virtual Wi-Fi | ESP32 and ESP8266 sketches join a simulated network or create an AP. Test valid and failed connections, reset and signal controls. |
+| 5 | ESP runtime and virtual Wi-Fi | ESP32 sketches join a simulated network or create an AP. Test valid and failed connections, reset and signal controls. |
 | 6 | HTTP server and device website | Load a sketch-served page, control a wired servo and relay, and inspect requests. A changed route or disabled handler changes the page behavior. |
 | 7 | Bluetooth Classic and BLE | Demonstrate one virtual SPP command and one BLE write and notification. Unsupported profiles are unavailable. |
 | 8 | WebSocket and MQTT | Demonstrate live bidirectional updates, reconnects and an offline broker using a documented protocol subset. |
@@ -339,13 +338,13 @@ Ship each example as a complete, editable project when its phase is implemented.
 - Provide `GET /`, `GET /api/state` and `POST /api/servo`. Accept a clearly documented payload such as form data `angle=120`. Return the acknowledged target as JSON and report invalid requests without changing the last target. Include firmware code for every handler.
 - Use a supported ESP32 PWM or servo library path that also compiles for the installed core. Verify pulse behavior and physical wiring. Remove the server start call, deliberately stall request handling, disconnect Wi-Fi and test power loss separately.
 
-### C. ESP8266 sensor dashboard
+### C. ESP32 sensor dashboard
 
 Use NodeMCU V2 in station mode. Wire a potentiometer to A0 within the board's modeled range. Read the voltage through the simulated ADC. Serve the value through HTTP and plot it from local JavaScript. Turn the potentiometer while running. Verify that data changes come from the sketch. Display a stale-data indication on disconnect.
 
 ### D. ESP32 Bluetooth controller
 
-Create separate Classic and BLE projects. Use a virtual phone to send a command to a wired LED with a resistor or a relay with a visible load. Display the actual reply or BLE notification. Test disconnect, invalid payload, wrong characteristic and missing subscription. Confirm that no Bluetooth option is enabled for the ESP8266.
+Create separate Classic and BLE projects. Use a virtual phone to send a command to a wired LED with a resistor or a relay with a visible load. Display the actual reply or BLE notification. Test disconnect, invalid payload, wrong characteristic and missing subscription.
 
 ### E. Connected laboratory
 
@@ -400,7 +399,7 @@ Use create-iot-simulation.md.
 
 Mode                 Plan / Implement / Review / Build
 Scope                Phase number, named feature or full plan
-Target boards        Uno, Nano, ESP32 DevKit V1, NodeMCU ESP-32S, ESP8266 V2
+Target boards        Uno, Nano, ESP32 DevKit V1, NodeMCU ESP-32S
 Preview source       Project website / Device HTTP response
 Transport            Virtual USB / Physical USB / Wi-Fi / Classic / BLE
 Example              Servo, LED, relay, sensor dashboard or custom circuit

@@ -1,7 +1,5 @@
-import {wifiPins} from './esp/espPins.ts';
-export type BoardId = 'mega' | 'uno' | 'nano' | 'esp8266' | 'esp32' | 'nodemcu' | 'wroom32u' | 'esp32cam';
-// Keep the legacy ID decodable so the file picker can explain incompatible projects.
-export const supportedBoards=['uno','nano','mega','esp32','nodemcu','wroom32u','esp32cam'] as const satisfies readonly BoardId[];
+export const supportedBoards=['uno','unoWifi','nano','mega','esp32','nodemcu','wroom32u','esp32cam'] as const;
+export type BoardId = typeof supportedBoards[number];
 export type PinUse = 'digital' | 'analog' | 'pwm' | 'output' | 'pullup';
 
 interface Board {
@@ -59,23 +57,14 @@ const baseBoards: Record<'uno'|'esp32', Board> = {
 
 export const boards:Record<BoardId,Board>={
   uno:baseBoards.uno,
+  unoWifi:{...baseBoards.uno,name:'Arduino UNO R4 WiFi',fqbn:'arduino:renesas_uno:unor4wifi',core:'arduino:renesas_uno',
+    cautions:{0:'D0 is Serial1 RX.',1:'D1 is Serial1 TX.'},
+    peripherals:['USB serial','ADC','PWM','I²C','SPI','12×8 LED matrix','WiFiS3']},
   mega:{...baseBoards.uno,name:'Arduino Mega 2560 R3',fqbn:'arduino:avr:mega:cpu=atmega2560',
     digital:[...sequence(54),...sequence(16,'A')],analog:sequence(16,'A'),
     pwm:[...sequence(14).slice(2),'44','45','46'],
     peripherals:['USB serial','ADC','PWM','Servo','I²C','SPI']},
   nano:{...baseBoards.uno,name:'Arduino Nano',fqbn:'arduino:avr:nano:cpu=atmega328',analog:sequence(8,'A')},
-  esp8266:{
-    name:'NodeMCU ESP8266 V2',fqbn:'esp8266:esp8266:nodemcuv2',core:'esp8266:esp8266',
-    digital:['16','5','4','0','2','14','12','13','15','3','1'],
-    analog:['A0'],pwm:['16','5','4','0','2','14','12','13','15','3','1'],inputOnly:[],
-    restrictions:baseBoards.esp32.restrictions,
-    cautions:{
-      '0':'D3 (GPIO0) must be HIGH for normal boot.', '2':'D4 (GPIO2) must be HIGH for normal boot.',
-      '15':'D8 (GPIO15) must be LOW for normal boot.',
-      '1':'GPIO1 is shared with serial TX.', '3':'GPIO3 is shared with serial RX.',
-    },
-    peripherals:['USB serial','ADC','PWM','Servo','I²C'],
-  },
   esp32:baseBoards.esp32,
   esp32cam:{...baseBoards.esp32,name:'AI Thinker ESP32-CAM',fqbn:'esp32:esp32:esp32cam',
     digital:['0','1','2','3','4','12','13','14','15'],analog:['0','2','4','12','13','14','15'],
@@ -88,14 +77,10 @@ export const boards:Record<BoardId,Board>={
 };
 
 export const isAvr=(board:BoardId)=>boards[board].core==='arduino:avr';
-export function pinNumber(board:Board,pin:string) {
-  return board===boards.esp8266 && /^D[0-8]$/.test(pin)?String(wifiPins[pin]):pin;
-}
+export const isUnoFamily=(board:BoardId)=>isAvr(board)||board==='unoWifi';
 export function pinError(board: Board, pin: string, use: PinUse): string | undefined {
-  pin=pinNumber(board,pin);
   if(use==='analog' && board.analog.includes(pin)) return;
   if(!board.digital.includes(pin) && board.analog.includes(pin)) return pin+' is analog input only.';
-  if(board===boards.esp8266 && use==='pullup' && pin==='16') return 'D0 (GPIO16) has no internal pull-up.';
   if (Object.hasOwn(board.restrictions, pin)) return board.restrictions[pin];
   if (!board.digital.includes(pin)) return `Pin ${pin} is unavailable on ${board.name}.`;
   if (board.inputOnly.includes(pin) && ['output', 'pwm', 'pullup'].includes(use)) {

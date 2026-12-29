@@ -19,11 +19,6 @@ export const espBoards = {
     "name":"NodeMCU ESP-32S","prefix":"MCU","span":9,"width":25.4,"length":48.25,
     "left":["3V3","EN","SVP","SVN","P34","P35","P32","P33","P25","P26","P27","P14","P12","GND1","P13","SD2","SD3","CMD","5V"],
     "right":["GND2","P23","P22","TX","RX","P21","GND3","P19","P18","P5","P17","P16","P4","P0","P2","P15","SD1","SD0","CLK"]
-  },
-  "nodeWifi": {
-    "name":"NodeMCU ESP8266 V2","prefix":"WIFI","span":9,"width":25.4,"length":48.26,
-    "left":["A0","RSV1","RSV2","SD3","SD2","SD1","CMD","SD0","CLK","GND1","3V3","EN","RST","GND2","VIN"],
-    "right":["D0","D1","D2","D3","D4","3V3B","GND3","D5","D6","D7","D8","RX","TX","GND4","3V3C"]
   }
 } as const;
 
@@ -37,10 +32,8 @@ export const nanoBoard = {
 export const headerBoards={...espBoards,nano:nanoBoard};
 export type HeaderKind=keyof typeof headerBoards;
 export function isCarrier(kind:string):kind is HeaderKind {return Object.hasOwn(headerBoards,kind);}
-export const wifiPins:Record<string,number>={D0:16,D1:5,D2:4,D3:0,D4:2,D5:14,D6:12,D7:13,D8:15,RX:3,TX:1,A0:17};
 export function allowedPull(kind:HeaderKind,gpio:number,mode:string) {
   if(mode!=='up' && mode!=='down') return true;
-  if(kind==='nodeWifi') return (gpio===16)===(mode==='down');
   return kind!=='nano' || mode==='up';
 }
 
@@ -54,13 +47,13 @@ const aliases:Record<string,number|undefined>={VP:36,VN:39,SVP:36,SVN:39,TX:1,RX
 export function headerPins(kind:HeaderKind) {
   const {left,right,prefix,span}=headerBoards[kind];
   return [left,right].flatMap((row,side)=>row.map((name,i)=>{
-    const gpio:number|undefined=kind==='nodeWifi'?wifiPins[name]:
+    const gpio:number|undefined=
       kind==='nano'?(name==='RX0'?0:name==='TX1'?1:/^A[0-7]$/.test(name)?14+Number(name.slice(1)):/^D/.test(name)?Number(name.slice(1)):undefined):
       /^(?:IO|[DP])\d+$/.test(name)?Number(name.replace(/^\D+/,'')):aliases[name];
     return {id:prefix+' '+name,name,gpio,dx:side*span,dz:i,
       x:(side-.5)*span*espPitch,z:(i-(row.length-1)/2)*espPitch,
-      inputOnly:gpio!==undefined && (kind==='nano'?gpio>=20:kind==='nodeWifi'?gpio===17:gpio>=34),
-      adc:gpio!==undefined && (kind==='nano'?gpio>=14:kind==='nodeWifi'?gpio===17:[0,2,4,12,13,14,15,25,26,27,32,33,34,35,36,39].includes(gpio)),
+      inputOnly:gpio!==undefined && (kind==='nano'?gpio>=20:gpio>=34),
+      adc:gpio!==undefined && (kind==='nano'?gpio>=14:[0,2,4,12,13,14,15,25,26,27,32,33,34,35,36,39].includes(gpio)),
       flash:kind==='espCam'&&gpio===16||/^(SD[0-3]|CMD|CLK)$/.test(name)};
   }));
 }

@@ -12,7 +12,7 @@ export function isAppend(before:CardFile,after:CardFile){
     before.crc32!==undefined&&after.crc32!==undefined&&after.appendBase===lineage(before);
 }
 export type Transfer={from:string;to:string;copy:boolean};
-export type CardChange={add:File[];folder?:string}|{remove:string}|{save:CardWrite}|{transfer:Transfer};
+export type CardChange={add:File[];folder?:string}|{remove:string;expected?:CardFile}|{mkdir:string}|{save:CardWrite}|{transfer:Transfer};
 export function sameRevision(a:CardFile,b:CardFile){
   return a.card===b.card&&a.name===b.name&&a.modified===b.modified&&a.size===b.size&&a.crc32===b.crc32;
 }
@@ -268,7 +268,28 @@ export async function cardDirectory(card:string,change?:CardChange,signal?:Abort
               }
               if(!change.transfer.copy)entries.delete(key);
             }
+          }else if(change&&'mkdir' in change){
+            validatePath(change.mkdir);
+            const parts=change.mkdir.split('/');
+            let name='';
+            for(const part of parts){
+              name=name?name+'/'+part:part;
+              const prior=rows.find(f=>f.name.toLowerCase()===name.toLowerCase());
+              if(prior){
+                if(!prior.directory)throw Error('A file already exists with the folder name.');
+                name=prior.name;
+                continue;
+              }
+              const row:CardFile={card,name,size:0,modified:Date.now(),directory:true,crc32:0};
+              entries.add(row);
+              contents.put(new Blob(),[card,name]);
+              rows.push(row);
+            }
+            checkSpace(rows);
           }else if(change&&'remove' in change){
+            const expected=change.expected;
+            if(expected&&!rows.some(f=>f.name===change.remove&&sameRevision(f,expected)&&f.directory===expected.directory))
+              throw Error('Card entry changed before deletion.');
             protectDraft(change.remove);
             if(rows.some(row=>row.name.toLowerCase().startsWith(change.remove.toLowerCase()+'/')))throw Error('Remove files inside this folder first.');
             entries.delete([card,change.remove]);

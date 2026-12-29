@@ -112,8 +112,9 @@ export function laminate(p:Pieces,w:number,d:number,holes:number[][],color:numbe
         ctx.fillStyle=c;ctx.beginPath();ctx.arc(a,b,r*scale,0,pi*2);ctx.fill();
       }
     };
-    const print=(txt:string,a:number,b:number,u:number,v:number)=>{
+    const print=(txt:string,a:number,b:number,u:number,v:number,angle=0)=>{
       ctx.save();ctx.translate(a,b);if(back)ctx.scale(-1,1);
+      if(angle)ctx.rotate(angle);
       stamp(ctx,txt,0,0,u,v,'#f1f1e6');ctx.restore();
     };
     // Bake tight contact shadows for the tiny SMD packages. Scene shadows

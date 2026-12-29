@@ -1,6 +1,6 @@
 import {cppLibraries} from './cppImport.ts';
 import type * as Blockly from 'blockly';
-import { boards, isAvr, pinError, pinNumber } from '../boards/boards.ts';
+import { boards, isUnoFamily, pinError } from '../boards/boards.ts';
 import type { BoardId, PinUse } from '../boards/boards.ts';
 
 export type Diagnostic = { severity: 'error' | 'warning'; message: string; blockId?: string };
@@ -60,6 +60,8 @@ export function generate(workspace: Blockly.Workspace, boardId: BoardId): Genera
     [variable.getId(), `pf_var_${index}`] as const,
   ));
   let usesLcd=false;
+  const lcdDefault=boardId==='esp32cam'?['13','14']:boardId==='mega'?['20','21']:isUnoFamily(boardId)?['A4','A5']:['21','22'];
+  let lcdBus:string[]|undefined;
   let startsSerial = false;
   const triggers = new Set<string>(), echoes = new Set<string>();
   const issue = (message: string, block?: Blockly.Block, severity: Diagnostic['severity'] = 'error') =>
@@ -70,7 +72,7 @@ export function generate(workspace: Blockly.Workspace, boardId: BoardId): Genera
   }
 
   function pin(block: Blockly.Block, use: PinUse, name = 'PIN'): string {
-    const id = pinNumber(board,field(block, name));
+    const id = field(block, name);
     const error = pinError(board, id, use);
     if (error) {
       issue(error, block);
@@ -120,8 +122,13 @@ export function generate(workspace: Blockly.Workspace, boardId: BoardId): Genera
       case 'pf_serial_available':
         usesSerial.add(block);
         return { kind: 'serialRead', type: 'number', api: block.type === 'pf_serial_read' ? 'read' : 'available' };
-      case 'pf_map': return {kind:'map',type:'number',
-        values:['VALUE','LOW','HIGH','FROM','TO'].map(name=>input(block,name,['number']))};
+      case 'pf_map': {
+        const values=['VALUE','LOW','HIGH','FROM','TO'].map(name=>input(block,name,['number']));
+        const [,lo,hi]=values;
+        if(lo.kind==='number'&&hi.kind==='number'&&Math.trunc(lo.value)===Math.trunc(hi.value))
+          issue('Map input limits must be different whole numbers.',block);
+        return {kind:'map',type:'number',values};
+      }
       case 'pf_distance': {
         const trig = pin(block, 'output', 'TRIG');
         const echo = pin(block, 'digital', 'ECHO');
@@ -202,6 +209,20 @@ export function generate(workspace: Blockly.Workspace, boardId: BoardId): Genera
         };
       case 'pf_repeat':
         return { kind: 'repeat', count: bounded(block, 'COUNT', maxRepeat), body: readBody(block, 'DO') };
+      case 'pf_lcd_bus': {
+        if(block.getRootBlock().type!=='pf_setup'||block.getSurroundParent()?.type!=='pf_setup')
+          issue('Place the LCD bus directly in When program starts.',block);
+        if(lcdBus)issue('Use only one LCD bus configuration.',block);
+        usesLcd=true;
+        lcdBus=['SDA','SCL'].map(name=>field(block,name));
+        if(lcdBus[0]===lcdBus[1])issue('SDA and SCL must use different pins.',block);
+        for(const [i,id] of lcdBus.entries()){
+          const error=pinError(board,id,'output');
+          if(error)issue(error,block);
+          else if(isUnoFamily(boardId)&&id!==lcdDefault[i])issue('Use the fixed I²C pins for '+board.name+'.',block);
+        }
+        return;
+      }
       case 'pf_lcd_print': {
         usesLcd=true;
         const row=Number(field(block,'ROW')),col=Number(field(block,'COL'));
@@ -271,7 +292,7 @@ export function generate(workspace: Blockly.Workspace, boardId: BoardId): Genera
   for (const id of servoPins) {
     if (pwmPins.has(id) || writtenPins.has(id)) issue(`Pin ${id} cannot be shared between servo and digital or PWM output.`);
   }
-  if (isAvr(boardId) && servoPins.size) {
+  if (boardId!=='unoWifi' && isUnoFamily(boardId) && servoPins.size) {
     const groups = boardId==='mega' ? [[5,44,45,46],[1,11,12],[3,2,3,5],[4,6,7,8]] : [[1,9,10]];
     for(const [timer,...channels] of groups.slice(0, Math.ceil(servoPins.size/12))) {
       const conflict=channels.find(id=>pwmPins.has(String(id)));
@@ -279,11 +300,36 @@ export function generate(workspace: Blockly.Workspace, boardId: BoardId): Genera
     }
   }
   if (!cpp && !startsSerial && usesSerial.size) issue('Add Start serial at the beginning of the program.', usesSerial.values().next().value);
-  const useServoLibrary=isAvr(boardId)||boardId==='esp8266';
+  if(!cpp&&startsSerial&&usesSerial.size){
+    // A begin inside one side of a conditional does not cover the other side.
+    const checkOrder=(owner:Blockly.Block,name:string,ready:boolean):boolean=>{
+      for(let b=owner.getInputTargetBlock(name);b;b=b.getNextBlock()){
+        if(!b.isEnabled())continue;
+        if(b.type==='pf_serial_begin'){ready=true;continue;}
+        if(!ready){
+          const early=usesSerial.has(b)||b.inputList.some(i=>{
+            const input=b!.getInputTargetBlock(i.name);
+            return input?.outputConnection&&input.getDescendants(false).some(child=>usesSerial.has(child));
+          });
+          if(early)issue('Start serial before reading or printing on this path.',b,'warning');
+        }
+        if(b.type==='pf_if'||b.type==='pf_if_else'||b.type==='pf_repeat'){
+          const yes=checkOrder(b,'DO',ready);
+          if(b.type==='pf_if_else')ready=checkOrder(b,'ELSE',ready)&&yes;
+        }
+      }
+      return ready;
+    };
+    const roots=workspace.getTopBlocks(false).filter(b=>b.isEnabled());
+    const setup=roots.find(b=>b.type==='pf_setup'),loop=roots.find(b=>b.type==='pf_loop');
+    const ready=setup?checkOrder(setup,'DO',false):false;
+    if(loop)checkOrder(loop,'DO',ready);
+  }
+  const useServoLibrary=isUnoFamily(boardId);
   const libraries = useServoLibrary && servoPins.size ? ['Servo'] : [];
   if(usesLcd) {
     libraries.push('Wire','LiquidCrystal_I2C');
-    for(const id of boardId==='mega'?['20','21']:isAvr(boardId)?['A4','A5']:boardId==='esp8266'?['4','5']:['21','22']) if(pins[id]) issue(id+' is reserved for LCD I2C.');
+    for(const id of lcdBus??lcdDefault) if(pins[id]) issue(id+' is reserved for LCD I2C.');
   }
   if (diagnostics.some(({ severity }) => severity === 'error')) return { code: '', diagnostics, pins, libraries };
 
@@ -318,7 +364,13 @@ export function generate(workspace: Blockly.Workspace, boardId: BoardId): Genera
         return '('+distance+')';
       }
       case 'serialRead': return `Serial.${expr.api}()`;
-      case 'map': return `map(${expr.values.map(value=>emitExpression(value,conditional)).join(', ')})`;
+      case 'map': {
+        const args=expr.values.map(value=>emitExpression(value,conditional)).join(', ');
+        if(expr.values[1].kind==='number'&&expr.values[2].kind==='number')return 'map('+args+')';
+        // Evaluate sensor reads only once. Fall back to the output minimum
+        // when a variable input range collapses after conversion to long.
+        return '([](long v,long lo,long hi,long a,long b){ return lo==hi ? a : map(v,lo,hi,a,b); })('+args+')';
+      }
       case 'binary': {
         const skip=conditional||expr.operator==='&&'||expr.operator==='||';
         return `(${emitExpression(expr.left,conditional)} ${expr.operator} ${emitExpression(expr.right,skip)})`;
@@ -356,11 +408,12 @@ export function generate(workspace: Blockly.Workspace, boardId: BoardId): Genera
 
   function setupLines(): string[] {
     const setup:string[]=[];
+    if(usesLcd&&!isUnoFamily(boardId))setup.push('  Wire.begin('+(lcdBus??lcdDefault).join(', ')+');');
     if(usesLcd) setup.push('  blockLcd.init();','  blockLcd.backlight();');
     for(const trig of triggers) setup.push('  pinMode('+trig+', OUTPUT);');
     for(const echo of echoes) setup.push('  pinMode('+echo+', INPUT);');
     for(const id of servoPins) {
-      setup.push(useServoLibrary?`  ${servoName(id)}.attach(${id}${boardId==='esp8266'?', 544, 2400':''});`:`  ledcAttach(${id}, 50, 16);`);
+      setup.push(useServoLibrary?`  ${servoName(id)}.attach(${id});`:`  ledcAttach(${id}, 50, 16);`);
     }
     return setup;
   }

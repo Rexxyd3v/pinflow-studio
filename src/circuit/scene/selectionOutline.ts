@@ -27,10 +27,10 @@ export function createSelectionOutline(renderer:T.WebGLRenderer) {
         for(int i=0;i<8;i++) {
           float angle=float(i)*0.78539816;
           vec2 direction=pixel*vec2(cos(angle),sin(angle));
-          edge=max(edge,texture2D(silhouette,coord+direction*2.5).a);
-          halo=max(halo,texture2D(silhouette,coord+direction*3.7).a);
+          edge=max(edge,texture2D(silhouette,coord+direction*1.65).a);
+          halo=max(halo,texture2D(silhouette,coord+direction*2.65).a);
         }
-        float alpha=mix(max(edge,halo*.88),.095,inside);
+        float alpha=mix(max(edge*.95,halo*.32),.034,inside);
         vec3 color=mix(vec3(1.),vec3(0.,.72,.49),max(edge,inside));
         gl_FragColor=vec4(color,alpha);
       }`

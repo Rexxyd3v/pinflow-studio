@@ -2,7 +2,7 @@
 // Use a separate WebView2 profile so recovery and virtual files stay isolated.
 import {createRequire} from 'node:module';
 import {spawn} from 'node:child_process';
-import {readFileSync,mkdtempSync,mkdirSync} from 'node:fs';
+import {readFileSync,mkdtempSync,mkdirSync,writeFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 import {setTimeout as wait} from 'node:timers/promises';
 import {createServer} from 'node:net';
@@ -161,12 +161,16 @@ async function checkArmUpgrade(page,button){
   await page.locator('input[type=file][accept*=".json"]').first().setInputFiles({
     name:'Original.pinflow.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(project))
   });
+  await page.locator('.file-name').filter({hasText:project.name}).waitFor();
+  const inspector=button('Toggle inspector');
+  if(await inspector.getAttribute('aria-pressed')!=='true')await inspector.click();
   const upgrade=button('Add servo supply');
   await upgrade.waitFor();
   await page.locator('.bench-status').first().waitFor({state:'hidden'});
   await upgrade.click();
   const powerWire=button('Remove BUCK OUT+ to BBH T+25');
   await powerWire.waitFor();
+  if(!await button('Undo').isVisible())await button('Show circuit tools').click();
   await page.getByTitle('Undo (Ctrl+Z)').click();
   await upgrade.waitFor();
   await button('Remove 5V to BBH T+1').waitFor();
@@ -239,14 +243,22 @@ async function checkScene(page,button,open){
     return (performance.now()-t)/12;
   });
   console.log('moving 4WD, display interval ms',drag);
-  const sustained=await page.evaluate(async()=>{
+  const duration=process.env.PINFLOW_LONG_SCENE==='1'?60000:5000;
+  const sustained=await page.evaluate(async duration=>{
     const frame=()=>new Promise(requestAnimationFrame);
-    const begin=await frame();
-    let now=begin,frames=0;
-    while(now-begin<5000){now=await frame();frames++;}
-    return (1000*frames/(now-begin)).toFixed(1);
-  });
-  console.log('4WD display callbacks per second, 5 s',sustained);
+    const begin=await frame(),intervals=[];
+    let now=begin;
+    while(now-begin<duration){
+      const previous=now;
+      now=await frame();
+      intervals.push(now-previous);
+    }
+    intervals.sort((a,b)=>a-b);
+    const percentile=p=>intervals[Math.ceil(intervals.length*p)-1].toFixed(1);
+    return {callbacksPerSecond:(1000*intervals.length/(now-begin)).toFixed(1),
+      medianMs:percentile(.5),p95Ms:percentile(.95)};
+  },duration);
+  console.log('4WD display callbacks, '+(duration/1000)+' s',sustained);
   await wait(1200);
   await button('Stop simulation').click();
   await open('2wd-robot-car');
@@ -333,6 +345,539 @@ async function checkInstruments(page,button,open){
 
 }
 const only=process.argv[3];
+if(only==='r4')await session(async(page,button)=>{
+  await button('Project menu').click();
+  await button('Examples').hover();
+  await button('Basics').hover();
+  await button('UNO R4 WiFi · Heartbeat').click();
+  await page.locator('.file-name').filter({hasText:'Heartbeat'}).waitFor();
+  await page.locator('.bench-status').first().waitFor({state:'hidden'});
+  await page.locator('[data-socket="R4 D13"]').first().waitFor({state:'attached'});
+  await button('Run simulation').click();
+  const monitor=page.locator('#circuit-serial');
+  if(await monitor.getAttribute('aria-expanded')!=='true')await monitor.click();
+  await page.waitForFunction(()=>/PinFlow-R4 ready at \d+\.\d+\.\d+\.\d+|Access point failed/.test(document.querySelector('#panel-serial')?.innerText??'')||
+    /[Cc]ompil(e|ation) failed|build failed|error occurred|error: |1 error\b/.test(document.body.innerText),null,{timeout:240000});
+  const body=await page.locator('#panel-serial').first().innerText({timeout:2000}).catch(()=>'');
+  if(!body.includes('PinFlow-R4 ready at ')){
+    console.log(body.slice(-600));
+    await page.getByText("Code",{exact:true}).first().click();
+    await wait(400);
+    await page.getByText("Build output",{exact:true}).first().click({timeout:2500}).catch(()=>{});
+    console.log((await page.locator('body').innerText()).slice(-3500));
+  }
+  assert.match(body,/PinFlow-R4 ready at \d+\.\d+\.\d+\.\d+/);
+  console.log('PASS',body.match(/PinFlow-R4 ready at [\d.]+/)[0]);
+  await button('Circuit').click();
+  if(await monitor.getAttribute('aria-expanded')==='true')await monitor.click();
+  await button('Fit all').click();
+  const canvas=page.locator('.bench-view canvas').first();
+  // Count the visible red pixels in the actual composited viewport. Serial
+  // alone cannot verify that the 3D model received both firmware frames.
+  const reds=[];
+  for(let n=0;n<16;n++){
+    const png=await canvas.screenshot({path:profile+'/matrix-'+n+'.png'});
+    reds.push(await page.evaluate(async data=>{
+      const bytes=Uint8Array.from(atob(data),c=>c.charCodeAt(0));
+      const image=await createImageBitmap(new Blob([bytes],{type:'image/png'}));
+      const context=new OffscreenCanvas(image.width,image.height).getContext('2d');
+      context.drawImage(image,0,0);
+      const pixels=context.getImageData(0,0,image.width,image.height).data;
+      image.close();
+      let count=0;
+      for(let i=0;i<pixels.length;i+=4)if(pixels[i]>210&&pixels[i+1]<110&&pixels[i+2]<110)count++;
+      return count;
+    },png.toString('base64')));
+    if(reds.length>=4&&Math.max(...reds)>Math.min(...reds)+100)break;
+    await wait(83+n*9);
+  }
+  console.log('Heartbeat intensity samples',reds);
+  assert.ok(Math.max(...reds)>Math.min(...reds)+100,'Expected both a lit matrix and a cleared matrix');
+  await button('Stop simulation').click();
+});
+if(only==='esp-clock')await session(async(page,button)=>{
+  const sample=JSON.parse(readFileSync('examples/esp32-serial-echo.pinflow.json'));
+  sample.code='void setup(){Serial.begin(115200);} void loop(){Serial.print("CLOCK ");Serial.println(millis());delay(100);}';
+  await page.locator('input[type=file][accept*=".json"]').first().setInputFiles({
+    name:'clock.pinflow.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(sample))});
+  await page.locator('.file-name').filter({hasText:sample.name}).waitFor();
+  await button('Run simulation').click();
+  await button('Serial monitor').click();
+  const read=()=>page.evaluate(()=>Array.from(document.body.innerText.matchAll(/CLOCK (\d+)/g),m=>Number(m[1])));
+  await page.waitForFunction(()=>document.body.innerText.match(/CLOCK \d+/g)?.length>=4,null,{timeout:155000});
+  await wait(1500); // Let the guest finish its boot-time serial backlog.
+  await button('Pause simulation').click();
+  await wait(250);
+  const samples=await read();
+  await wait(1100);
+  assert.deepEqual(await read(),samples);
+  await button('Resume simulation').click();
+  await wait(800);
+  const after=await read();
+  console.log('Guest clock (ms)',samples.slice(-3),after.slice(-8));
+  assert.ok(after.at(-1)>samples.at(-1),'QEMU did not resume');
+  assert.ok(after.at(-1)-samples.at(-1)<1500,'Guest millis advanced during pause');
+  await button('Stop simulation').click();
+  console.log('PASS QEMU guest clock',samples.at(-1),after.at(-1));
+});
+if(only==='fleet')await session(async(page,button)=>{
+  const {duplicateSelection}=await import('../src/circuit/selection.ts');
+  const {parseBench}=await import('../src/circuit/bench.ts');
+  const sample=JSON.parse(readFileSync('examples/2wd-robot-car.pinflow.json'));
+  sample.circuit=duplicateSelection(parseBench(sample.circuit),['chassisTwo']).layout;
+  sample.name='Two independent 2WD cars';
+  const source=sample.code.split('void loop()')[0];
+  sample.code=source+'void loop(){ drive(1,1,100); }';
+  sample.sketches={uno2:{code:source+'void loop(){ drive(-1,-1,100); }'}};
+  await page.locator('input[type=file][accept*=".json"]').first().setInputFiles({
+    name:'fleet.pinflow.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(sample))});
+  await page.locator('.file-name').filter({hasText:sample.name}).waitFor();
+  await page.locator('.bench-view canvas').first().waitFor();
+  await page.locator('.bench-status').first().waitFor({state:'hidden'});
+  await button('Orbit').click();await button('Top').click();
+  assert.equal((await page.locator('button[title="Camera views"]').innerText()).trim(),'Top');
+  await page.keyboard.press('Control+Shift+p');
+  await page.getByRole('combobox',{name:'Search commands'}).fill('diagnostics');
+  await page.keyboard.press('Enter');
+  await page.getByRole('dialog',{name:'Diagnostics'}).waitFor();
+  await page.keyboard.press('Escape');
+  await button('Mat size').click();await button('180 × 120 cm').click();
+  await wait(500);
+  const read=()=>page.evaluate(()=>['SCL','U2 SCL'].map(id=>{
+    const box=document.querySelector('[data-socket="'+id+'"]').getBoundingClientRect();
+    return box.x+box.width/2;
+  }));
+  const restoreView=async()=>{
+    await page.locator('button[title="Camera views"]').click();
+    await page.locator('.view-tools .studio-pop button').filter({hasText:/^Top$/}).click();
+    await button('Mat size').click();await button('180 × 120 cm').click();
+    await wait(400);
+  };
+  const start=await read();
+  await button('Board run options').click();
+  await button('Run all boards (2)').click();
+  await button('Hybrid').click();
+  const panel=page.locator('dialog.pair-dialog[open]');
+  for(let i=0;i<150;i++){
+    if(!await panel.isVisible())await button('Hybrid').click();
+    const status=await panel.innerText({timeout:2500});
+    if(status.includes('2 of 2 running'))break;
+    if(i%15===0)console.log('Starting fleet',i,status.split('\n')[1]);
+    assert.ok(!await panel.locator('[role=alert]').count(),status);
+    await wait(1000);
+  }
+  assert.ok(await panel.getByText('2 of 2 running',{exact:true}).isVisible());
+  // The first sketch can start driving while the second is compiling.
+  // Restart both from the mat origin once both firmwares are cached.
+  await panel.getByText('Stop all',{exact:true}).click();
+  await panel.getByText('0 of 2 running',{exact:true}).waitFor();
+  await wait(600);
+  await button('Close hybrid settings').click();
+  await restoreView();
+  await button('Hybrid').click();
+  await panel.getByText('Run all',{exact:true}).click();
+  await panel.getByText('2 of 2 running',{exact:true}).waitFor();
+  await button('Close hybrid settings').click();
+  await wait(300);
+  const before=await read();
+  const cadence=await page.evaluate(async()=>{
+    const paint=()=>new Promise(requestAnimationFrame);
+    let last=await paint();
+    const start=last,gaps=[];
+    do{
+      const now=await paint();
+      gaps.push(now-last);
+      last=now;
+    }while(last-start<700);
+    gaps.sort((a,b)=>a-b);
+    return {fps:Math.round(1000*gaps.length/(last-start)),p95ms:Math.round(gaps[Math.floor(.95*gaps.length)])};
+  });
+  console.log('Two live Unos, display cadence',cadence);
+  const after=await read();
+  console.log('Two live Unos, projected SCL positions',start,before,after);
+  await button('Hybrid').click();
+  assert.ok(after[0]<before[0]-2&&after[1]>before[1]+2,'Both cars must move in opposite directions in the same interval');
+  await panel.getByText('Stop all',{exact:true}).click();
+  await panel.getByText('0 of 2 running',{exact:true}).waitFor();
+  await wait(550);
+  const stopped=await read();
+  assert.ok(stopped.every((x,i)=>Math.abs(x-start[i])<2),'Both cars must return to the saved placements');
+  await button('Close hybrid settings').click();
+  await button('Board run options').click();
+  await button('Run selected board').click();
+  await button('Hybrid').click();
+  await panel.getByText('1 of 2 running',{exact:true}).waitFor();
+  await wait(600);
+  const single=await read();
+  assert.ok(single[0]<start[0]-2&&Math.abs(single[1]-start[1])<2,'Run selected moved the wrong car');
+  await button('Close hybrid settings').click();
+  await button('Pause simulation').click();
+  await wait(240);
+  const parked=await read(),time=page.locator('footer .status code');
+  const frozen=await time.innerText();
+  await wait(500);
+  assert.equal(await time.innerText(),frozen,'AVR time must stop');
+  assert.deepEqual(await read(),parked);
+  await button('Board run options').click();
+  await button('0.5×').click();
+  await button('Resume simulation').click();
+  await wait(580);
+  assert.ok((await read())[0]<parked[0]-1);
+  const clock=async()=>{const [m,s]= (await time.innerText()).split(':');return (+m*60 + +s);};
+  const t=await clock();await wait(1000);
+  const diff=await clock()-t;
+  assert.ok(diff>.2&&diff<.85,'Expected half speed, got '+diff);
+  await button('Board run options').click();
+  await button('Restart simulation').click();
+  await button('Pause simulation').waitFor({timeout:65000});
+  await wait(200);
+  assert.ok(await clock()<1.5,'Restart should reset AVR time');
+  await button('Board run options').click();
+  await button('2×').click();
+  const health=page.locator('footer .health');
+  await health.filter({hasText:'Mat edge'}).waitFor({timeout:30000});
+  assert.equal(await health.evaluate(el=>el.classList.contains('problem')),false,'Mat edge is not an electrical fault');
+  await button('Pause simulation').click();
+  await health.click();
+  const notices=page.getByRole('dialog',{name:'Diagnostics'});
+  await notices.getByText(/Reached mat edge/).first().waitFor();
+  await page.keyboard.press('Escape');
+  await page.locator('.motion-note button').first().click();
+  await health.filter({hasText:'Mat edge'}).waitFor({state:'hidden',timeout:4000});
+  console.log('PASS mat edge warning and reset');
+  await button('Stop simulation').click();
+  console.log('PASS pause, resume, speed, restart and command palette');
+  console.log('PASS simultaneous 2WD movement, independent motor directions and Stop all');
+});
+// A disposable local header changes between runs. No user library is touched,
+// and both simulations use exactly the same sketch text and board ID.
+if(only==='firmware-cache')await session(async(page,button)=>{
+  for(const name of ['trimmer-led','three-avr']){
+    const sample=JSON.parse(readFileSync('examples/'+name+'.pinflow.json'));
+    const header=profile.replaceAll('\\','/')+'/version-'+name+'.h';
+    sample.name='Cache check '+name;
+    sample.code='#include "'+header+'"\nvoid setup(){Serial.begin(115200);}\nvoid loop(){Serial.println(QA_VERSION);delay(100);}';
+    const version=v=>writeFileSync(header,'#define QA_VERSION "QA_VERSION_'+v+'"\n');
+    version(1);
+    await page.locator('input[type=file][accept*=".json"]').first().setInputFiles({
+      name:'cache.pinflow.json',mimeType:'application/json',buffer:Buffer.from(JSON.stringify(sample))});
+    await page.locator('.file-name').filter({hasText:sample.name}).waitFor();
+    const run=async n=>{
+      if(name==='three-avr'){
+        await button('Hybrid').click();
+        const panel=page.locator('dialog.pair-dialog[open]');
+        await panel.getByText('Run all',{exact:true}).click();
+        if(!await panel.locator('details[open]').count())await panel.locator('summary').first().click();
+        await panel.locator('details').filter({hasText:'QA_VERSION_'+n}).waitFor({timeout:90000});
+        await panel.getByText('Stop all',{exact:true}).click();
+        await button('Done').click();
+      }else{
+        await button('Run simulation').click();
+        if(await button('Serial monitor').getAttribute('aria-expanded')!=='true')await button('Serial monitor').click();
+        await page.locator('.serial-stream:not([hidden]) pre[aria-label="Serial output"]').filter({hasText:'QA_VERSION_'+n}).waitFor({timeout:60000});
+        await button('Stop simulation').click();
+      }
+      console.log(name,'firmware version',n);
+    };
+    await run(1);
+    version(2);
+    await button('Compile').click();
+    await page.waitForFunction(()=>document.body.innerText.includes('Build succeeded'),undefined,{timeout:65000});
+    await run(2);
+  }
+  console.log('PASS unchanged AVR source uses rebuilt dependencies in Run and Run all');
+});
+// A fixed-step solver test alone misses timing differences between the AVR
+// worker and the WebView render loop. Track a real socket in the top view.
+if(only==='tracer')await session(async(page,button)=>{
+  await button('Project menu').click();
+  await button('Examples').hover();
+  await button('Robotics').hover();
+  await button('2WD Line Tracer').click();
+  await page.locator('.file-name').filter({hasText:'2WD Line Tracer'}).waitFor();
+  await page.locator('.bench-view canvas').first().waitFor();
+  await page.locator('.bench-status').first().waitFor({state:'hidden'});
+  if(await button('Serial monitor').getAttribute('aria-expanded')!=='true')await button('Serial monitor').click();
+  await button('Orbit').click();
+  await button('Top').click();
+  await button('Mat size').click();
+  await button('180 × 120 cm').click();
+  await button('Run simulation').click();
+  const output=page.locator('.serial-stream:not([hidden]) pre[aria-label="Serial output"]');
+  await output.filter({hasText:/Left \d+/}).waitFor({timeout:90000});
+  const lap=[[-749,308],[-219,0],[-749,-308],[0,-142],[750,-220],[285,290],[-370,462]];
+  const milestones=[...lap,...lap];
+  const start=Date.now(),timeout=start+360000;
+  let next=0;
+  while(next<milestones.length&&Date.now()<timeout){
+    const {x,z}=await page.evaluate(()=>{
+      const b=document.querySelector('.bench-view canvas').getBoundingClientRect();
+      const p=document.querySelector('[data-socket="SCL"]').getBoundingClientRect();
+      const scale=.84*Math.min(b.width/1800,b.height/1200);
+      return {x:(p.x+p.width/2-b.x-b.width/2)/scale,z:(p.y+p.height/2-b.y-b.height/2)/scale};
+    });
+    const [gx,gz]=milestones[next];
+    if(Math.hypot(x-gx,z-gz)<120){
+      next++;
+      console.log('Gate',next,Math.round(x),Math.round(z),Math.round((Date.now()-start)/1000)+'s');
+      if(next===1||next===lap.length+1){
+        // Previously, unmounting the renderer returned the car to the
+        // starting straight while the firmware timer kept advancing.
+        const tab=next===1?'Code':'Blocks';
+        const canvas=page.locator('.bench-view canvas').first();
+        await button(tab).click();
+        await canvas.waitFor({state:'hidden'});
+        await wait(1500);
+        await button('Circuit').click();
+        await canvas.waitFor({state:'visible'});
+        await page.locator('.bench-status').first().waitFor({state:'hidden'});
+        await wait(500);
+        const after=await page.evaluate(()=>{
+          const b=document.querySelector('.bench-view canvas').getBoundingClientRect();
+          const p=document.querySelector('[data-socket="SCL"]').getBoundingClientRect();
+          const scale=.84*Math.min(b.width/1800,b.height/1200);
+          return [(p.x+p.width/2-b.x-b.width/2)/scale,(p.y+p.height/2-b.y-b.height/2)/scale];
+        });
+        assert.ok(Math.hypot(after[0]-x,after[1]-z)<300,'Vehicle jumped after '+tab);
+        assert.ok(Math.hypot(after[0]+344,after[1]-421)>200,'Vehicle restarted after '+tab);
+        console.log('PASS pose continuity through',tab,after.map(Math.round));
+      }
+    }
+    assert.ok(!/Searching|Line lost/.test(await output.textContent()),'Left the track approaching sector '+(next+1));
+    await wait(500);
+  }
+  assert.equal(next,milestones.length,'Did not complete the lap');
+  await button('Stop simulation').click();
+  console.log('PASS built-in 2WD Line Tracer completed two laps in WebView2');
+});
+// Check actual 3D presses and serial decoding in the packaged application.
+if(only==='keypad')await session(async(page,button)=>{
+  await button('Project menu').click();
+  await button('Examples').hover();
+  await button('Basics').hover();
+  await button('Uno · 4×4 keypad').click();
+  await page.locator('.file-name').filter({hasText:'Uno keypad'}).waitFor();
+  const canvas=page.locator('.bench-view canvas').first();
+  await canvas.waitFor();
+  await page.locator('.bench-status').first().waitFor({state:'hidden'});
+  if(await button('Serial monitor').getAttribute('aria-expanded')!=='true')await button('Serial monitor').click();
+  await button('Run simulation').click();
+  await page.waitForFunction(()=>document.body.innerText.includes('Keypad ready'),undefined,{timeout:65000});
+  await button('Orbit').click();
+  await button('Top').click();
+  await wait(750);
+  await page.screenshot({path:profile+'/keypad.png'});
+  // Use two free Uno headers as a ruler so zoom and sidebar width don't matter.
+  const keys='123A456B789C*0#D';
+  const expectKeys=prefix=>page.waitForFunction(expected=>{
+    const output=document.querySelector('.serial-stream:not([hidden]) pre[aria-label="Serial output"]');
+    return output?.textContent.replace(/\s/g,'')==='Keypadready'+expected;
+  },prefix,{timeout:4000});
+  for(let i=0;i<keys.length;i++){
+    const {px,py}=await page.evaluate(i=>{
+      const center=id=>{
+        const el=document.querySelector('[data-socket="'+id+'"]');
+        const rect=el.getBoundingClientRect();
+        if(!rect.width)throw new Error('Missing socket '+id);
+        return {x:rect.x+rect.width/2,y:rect.y+rect.height/2};
+      };
+      const left=center('SCL'),right=center('D0');
+      const scale=(right.x-left.x)/44.704;
+      return {px:left.x+((i%4-1.5)*14.8+29.954)*scale,
+        py:left.y+((Math.floor(i/4)-1.5)*16.35-159.37)*scale};
+    },i);
+    await page.mouse.move(px,py);
+    await page.mouse.down();
+    try{
+      await expectKeys(keys.slice(0,i+1));
+    }finally{await page.mouse.up();}
+    await wait(220);
+  }
+  await page.keyboard.down('a');
+  try{
+    await expectKeys(keys+'A');
+  }finally{await page.keyboard.up('a');}
+  await button('Stop simulation').click();
+  console.log('PASS all 16 3D membrane keys and keyboard input with simulated Uno');
+});
+
+// Optional. Compiles a library sketch and verifies the timed single-wire response in AVR.
+if(only==='dht11'){
+  const {emptyBench,snapMount,parseBench}=await import('../src/circuit/bench.ts');
+  const {blankProject}=await import('../src/app/session.ts');
+  const project=blankProject();
+  project.name='QA DHT11';
+  const layout=emptyBench();
+  layout.parts.uno={x:-100,z:0};
+  layout.parts.breadboard={x:0,z:0};
+  const mounted=snapMount(layout,'dhtBlue',{x:0,z:10.16});
+  mounted.parts.dhtBlue.sense=[27,64];
+  mounted.wires=mounted.parts.dhtBlue.holes.map((id,i)=>({
+    a:['D2','GND 1','5V'][i], b:id.replace(' H',' F'), color:'#ff6600',
+  }));
+  project.circuit=parseBench(mounted);
+  project.code=`#include <DHT.h>
+DHT sensor(2,DHT11);
+void setup(){
+  Serial.begin(9600);
+  sensor.begin();
+}
+void loop(){
+  delay(2100);
+  Serial.print("TEMP=");
+  Serial.print(sensor.readTemperature(),0);
+  Serial.print(" HUM=");
+  Serial.println(sensor.readHumidity(),0);
+}`;
+  await session(async(page,button)=>{
+    await page.locator('input[type=file][accept*=".json"]').first().setInputFiles({
+      name:'DHT.pinflow.json', mimeType:'application/json', buffer:Buffer.from(JSON.stringify(project)),
+    });
+    await page.locator('.file-name').filter({hasText:project.name}).waitFor();
+    await page.locator('.bench-view canvas').first().waitFor();
+    await page.locator('.bench-status').first().waitFor({state:'hidden'});
+    await button('Serial monitor').click();
+    await button('Run simulation').click();
+    await page.waitForFunction(()=>document.body.innerText.includes('TEMP=27 HUM=64'),undefined,{timeout:65000});
+    console.log('PASS DHT.h TEMP=27 HUM=64 on simulated Uno D2 and breadboard');
+    await button('Stop simulation').click();
+  });
+}
+// Optional ESP32 toolchain + QEMU check in the isolated desktop profile.
+if(only==='router')await session(async(page,button)=>{
+  await button('Project menu').click();
+  await button('Examples').hover();
+  await button('Communication').hover();
+  await button('ESP32 · Wi-Fi router').click();
+  await page.locator('.file-name').filter({hasText:'ESP32 Wi-Fi router'}).waitFor();
+  await page.locator('.bench-view canvas').first().waitFor();
+  await page.locator('.bench-status').first().waitFor({state:'hidden'});
+  await wait(1200);
+  await page.screenshot({path:profile+'/router.png'});
+  await button('Wi-Fi networks').click();
+  await page.locator('.wifi-network').filter({hasText:'PinFlow Lab'}).getByRole('button',{name:'Connect',exact:true}).click();
+  await page.getByLabel('Wi-Fi password',{exact:true}).fill('wrongpass');
+  await button('Join').click();
+  await page.getByText('Incorrect password. Try again.').waitFor();
+  await page.getByLabel('Wi-Fi password',{exact:true}).fill('pinflow123');
+  await button('Join').click();
+  await page.getByText('Connected · 192.168.20.2').waitFor();
+  console.log('PASS sample, password rejection and Web Preview join');
+  await button('Run simulation').click();
+
+  const url=button('Open http://192.168.20.10/');
+  await url.waitFor({timeout:155000});
+  console.log('PASS ESP32 station + WebServer');
+  await button('Send').click();
+  const view=page.locator('.radio-page');
+  await view.getByText('GPIO 2 is off').waitFor();
+  await view.getByText('Turn on').click();
+  await view.getByText('GPIO 2 is on').waitFor();
+  await view.getByText('Turn off').click();
+  await view.getByText('GPIO 2 is off').waitFor();
+  console.log('PASS LED off -> on -> off');
+  await url.click();
+  let website;
+  for(let n=0;n<60&&!website;n++){
+    website=page.context().browser().contexts().flatMap(c=>c.pages()).find(p=>p.url().startsWith('http://pfwifi.localhost'));
+    if(!website)await wait(250);
+  }
+  assert.ok(website,'No virtual browser page');
+  await website.getByText('GPIO 2 is off').waitFor({timeout:14000});
+  await website.getByText('Turn on').click();
+  await website.getByText('GPIO 2 is on').waitFor({timeout:14000});
+  await website.getByText('Turn off').click();
+  await website.getByText('GPIO 2 is off').waitFor({timeout:14000});
+  console.log('PASS WebView LED commands');
+  await page.bringToFront();
+  await button('Stop simulation').click();
+  await button('Wi-Fi networks').click();
+  await page.locator('.wifi-network').getByRole('button',{name:'Disconnect',exact:true}).click();
+  await button('Minimize Web Preview').click();
+  // Top view makes the router case a stable target regardless of orbit.
+  const canvas=page.locator('.bench-view canvas').first();
+  const inspector=page.locator('.router-options');
+  await button('Orbit').click();
+  await button('Top').click();
+  await wait(650);
+  await canvas.click();
+  await inspector.waitFor({timeout:8000});
+  await button('Power on').click();
+  await button('Power off').click();
+  await inspector.getByLabel('Network name (SSID)').fill('Class Lab');
+  await button('Apply network settings').click();
+  await button('Start WPS').click();
+  await button('Pairing…').waitFor();
+  await button('Web Preview').click();
+  await page.locator('.wifi-network').getByText('Class Lab').waitFor();
+  await button('Join via WPS').click();
+  await page.getByText('Connected · 192.168.20.2').waitFor();
+  console.log('PASS Inspector, WPS, power switch, custom SSID');
+});
+if(only==='project-flow'){
+  const original='void setup(){Serial.begin(9600);}\nvoid loop(){Serial.println(21345);}';
+  const other='void setup(){}\nvoid loop(){delay(22);}';
+  const read=page=>page.evaluate(()=>JSON.parse(localStorage.getItem('pinflow.session.1')));
+  await session(async(page,button,open)=>{
+    await open('trimmer-led');
+    await button('Code').click();
+    const code=page.getByLabel('Arduino sketch',{exact:true});
+    const board=page.getByLabel('Board',{exact:true});
+    await code.fill(original);
+    await board.selectOption('nano');
+    await page.locator('.sketch-tabs [title="Arduino Nano"]').waitFor();
+    assert.notEqual(await code.inputValue(),original);
+    await code.fill(other);
+    await button('Circuit').click();
+    await page.locator('canvas[aria-label="3D circuit"]').waitFor();
+    const run=button('Run simulation');
+    assert.ok(await run.isDisabled());
+    assert.match(await run.getAttribute('title'),/Place Arduino Nano/);
+    await button('Code').click();
+    await page.locator('.sketch-tabs [title="Arduino Uno R3"]').click();
+    assert.equal(await code.inputValue(),original);
+    assert.equal((await read(page)).sketches.nano.code,other);
+    console.log('PASS independent Uno and Nano sketches, missing-board guard');
+  });
+  await session(async(page,button)=>{
+    await page.getByLabel('Arduino sketch',{exact:true}).waitFor();
+    const restored=await read(page);
+    assert.equal(restored.code,original);
+    assert.equal(restored.sketches.nano.code,other);
+    await button('Project menu').click();
+    await button('New project').click();
+    if(restored.dirty)await button('Discard changes').click();
+    const view=page.locator('canvas[aria-label="3D circuit"]');
+    await view.waitFor();
+    for(const [name,id] of [['Mini','breadboard'],['DHT11','dhtBlue']]){
+      await page.keyboard.press('Control+k');
+      await page.getByLabel('Search components').fill(name);
+      await page.locator('.part-pick').filter({hasText:name}).first().click();
+      await view.click();
+      await page.waitForFunction(key=>{
+        const part=JSON.parse(localStorage.getItem('pinflow.session.1')).circuit.parts[key];
+        return part&&!part.hidden;
+      },id,{timeout:10000});
+    }
+    const holes=(await read(page)).circuit.parts.dhtBlue.holes;
+    assert.equal(holes?.length,3);
+    await page.screenshot({path:profile+'/dht11.png'});
+    const tools=async()=>{
+      if(!await button('Undo').isVisible())await button('Show circuit tools').click();
+    };
+    await button('Code').click();
+    await button('Circuit').click();
+    await tools();
+    await button('Undo').click();
+    assert.ok(!(await read(page)).circuit.parts.dhtBlue?.holes);
+    await button('Blocks').click();
+    await button('Circuit').click();
+    await tools();
+    await button('Redo').click();
+    assert.deepEqual((await read(page)).circuit.parts.dhtBlue.holes,holes);
+    console.log('PASS EXE restart, DHT11 mounted, cross-workspace undo and redo',holes);
+  });
+}
 if(only==='breadboards'){
   await session(async(page,button)=>{
     const view=page.locator('canvas[aria-label="3D circuit"]');
@@ -399,9 +944,13 @@ if(only==='oled'){
       await display.getByText('Display on',{exact:true}).waitFor({timeout:95000});
       await wait(600);
       const before=await view.screenshot();
-      await wait(510);
-      const after=await view.screenshot({path:profile+'/oled-'+protocol+'.png'});
-      assert.ok(!after.equals(before),'No movement in '+protocol+' view');
+      let changed=false;
+      for(let i=0;i<7&&!changed;i++){
+        await wait(350+i*45);
+        const after=await view.screenshot({path:profile+'/oled-'+protocol+'.png'});
+        changed=!after.equals(before);
+      }
+      assert.ok(changed,'No movement in '+protocol+' view');
       await button('Stop simulation').click();
       await display.getByText('Power off',{exact:true}).waitFor();
       console.log('PASS EXE',name,'running, animating, power off');

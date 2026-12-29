@@ -1,0 +1,432 @@
+{
+  "formatVersion": 1,
+  "name": "Uno TFT Image from SD",
+  "board": "uno",
+  "boardConfiguration": {
+    "fqbn": "arduino:avr:uno"
+  },
+  "workspace": {
+    "blocks": {
+      "languageVersion": 0,
+      "blocks": [
+        {
+          "type": "pf_cpp_sketch",
+          "x": 30,
+          "y": 25,
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "pf_cpp_raw",
+                "fields": {
+                  "CODE": "#include <SPI.h>\n#include <SD.h>\n#include <Adafruit_GFX.h>\n#include <Adafruit_ST7735.h>\n\n// Uno R3: SD CS D10, MOSI D11, MISO D12, SCK D13.\n// TFT CS D9, DC D8, RES D7, SDA/MOSI D11, SCK D13.\n// Use a 5 V compatible breakout or level shifters on physical hardware.\nconst byte SD_CS = 10;\nAdafruit_ST7735 tft(9, 8, 7);\n\n"
+                },
+                "next": {
+                  "block": {
+                    "type": "pf_cpp_function",
+                    "fields": {
+                      "NAME": "setup",
+                      "HEAD": "void setup() {"
+                    },
+                    "inputs": {
+                      "DO": {
+                        "block": {
+                          "type": "pf_cpp_call",
+                          "fields": {
+                            "BEFORE": "\n  ",
+                            "NAME": "Serial.begin",
+                            "SPACE": "",
+                            "ARGS": "115200",
+                            "AFTER": ";"
+                          },
+                          "next": {
+                            "block": {
+                              "type": "pf_cpp_call",
+                              "fields": {
+                                "BEFORE": "\n  ",
+                                "NAME": "pinMode",
+                                "SPACE": "",
+                                "ARGS": "SD_CS, OUTPUT",
+                                "AFTER": ";"
+                              },
+                              "next": {
+                                "block": {
+                                  "type": "pf_cpp_call",
+                                  "fields": {
+                                    "BEFORE": "\n  ",
+                                    "NAME": "digitalWrite",
+                                    "SPACE": "",
+                                    "ARGS": "SD_CS, HIGH",
+                                    "AFTER": ";"
+                                  },
+                                  "next": {
+                                    "block": {
+                                      "type": "pf_cpp_call",
+                                      "fields": {
+                                        "BEFORE": "\n  ",
+                                        "NAME": "pinMode",
+                                        "SPACE": "",
+                                        "ARGS": "9, OUTPUT",
+                                        "AFTER": ";"
+                                      },
+                                      "next": {
+                                        "block": {
+                                          "type": "pf_cpp_call",
+                                          "fields": {
+                                            "BEFORE": "\n  ",
+                                            "NAME": "digitalWrite",
+                                            "SPACE": "",
+                                            "ARGS": "9, HIGH",
+                                            "AFTER": ";"
+                                          },
+                                          "next": {
+                                            "block": {
+                                              "type": "pf_cpp_call",
+                                              "fields": {
+                                                "BEFORE": "\n  ",
+                                                "NAME": "tft.initR",
+                                                "SPACE": "",
+                                                "ARGS": "INITR_BLACKTAB",
+                                                "AFTER": ";"
+                                              },
+                                              "next": {
+                                                "block": {
+                                                  "type": "pf_cpp_call",
+                                                  "fields": {
+                                                    "BEFORE": "\n  ",
+                                                    "NAME": "tft.setRotation",
+                                                    "SPACE": "",
+                                                    "ARGS": "1",
+                                                    "AFTER": ";"
+                                                  },
+                                                  "next": {
+                                                    "block": {
+                                                      "type": "pf_cpp_call",
+                                                      "fields": {
+                                                        "BEFORE": "\n  ",
+                                                        "NAME": "tft.fillScreen",
+                                                        "SPACE": "",
+                                                        "ARGS": "ST77XX_BLACK",
+                                                        "AFTER": ";"
+                                                      },
+                                                      "next": {
+                                                        "block": {
+                                                          "type": "pf_cpp_raw",
+                                                          "fields": {
+                                                            "CODE": "\n  if (!SD.begin(SD_CS)) {\n    tft.setCursor(4, 4);\n    tft.setTextColor(ST77XX_RED);\n    tft.print(F(\"SD error\"));\n    return;\n  }\n  File image = SD.open(\"IMAGE.BMP\", FILE_READ);"
+                                                          },
+                                                          "next": {
+                                                            "block": {
+                                                              "type": "pf_cpp_raw",
+                                                              "fields": {
+                                                                "CODE": "\n  if (!image) {\n    tft.setCursor(4, 4);\n    tft.print(F(\"No IMAGE.BMP\"));\n    return;\n  }\n  // Uncompressed, 24-bit BMP with a 40-byte DIB header.\n  byte header[54];"
+                                                              },
+                                                              "next": {
+                                                                "block": {
+                                                                  "type": "pf_cpp_raw",
+                                                                  "fields": {
+                                                                    "CODE": "\n  if (image.read(header, sizeof(header)) != sizeof(header) ||\n      header[0] != 'B' || header[1] != 'M' ||\n      header[26] != 1 || header[27] != 0 ||\n      header[28] != 24 || header[29] != 0 ||\n      header[30] || header[31] || header[32] || header[33]) {\n    image.close();\n    tft.print(F(\"Use 24-bit BMP\"));\n    return;\n  }\n  uint32_t offset = (uint32_t)header[10] | (uint32_t)header[11] << 8 |\n                    (uint32_t)header[12] << 16 | (uint32_t)header[13] << 24;"
+                                                                  },
+                                                                  "next": {
+                                                                    "block": {
+                                                                      "type": "pf_cpp_raw",
+                                                                      "fields": {
+                                                                        "CODE": "\n  uint32_t w = (uint32_t)header[18] | (uint32_t)header[19] << 8 |\n               (uint32_t)header[20] << 16 | (uint32_t)header[21] << 24;"
+                                                                      },
+                                                                      "next": {
+                                                                        "block": {
+                                                                          "type": "pf_cpp_raw",
+                                                                          "fields": {
+                                                                            "CODE": "\n  uint32_t h = (uint32_t)header[22] | (uint32_t)header[23] << 8 |\n               (uint32_t)header[24] << 16 | (uint32_t)header[25] << 24;"
+                                                                          },
+                                                                          "next": {
+                                                                            "block": {
+                                                                              "type": "pf_cpp_raw",
+                                                                              "fields": {
+                                                                                "CODE": "\n  // Center-crop oversized bottom-up BMPs to the 160 x 128 screen.\n  // Reject invalid dimensions and files whose pixel data is incomplete.\n  if (!w || !h || w > 100000UL || h > 100000UL) {\n    image.close();\n    tft.print(F(\"Invalid BMP size\"));\n    return;\n  }\n  uint32_t stride = (w * 3 + 3) & ~3UL;"
+                                                                              },
+                                                                              "next": {
+                                                                                "block": {
+                                                                                  "type": "pf_cpp_call",
+                                                                                  "fields": {
+                                                                                    "BEFORE": "\n  uint32_t fileSize = ",
+                                                                                    "NAME": "image.size",
+                                                                                    "SPACE": "",
+                                                                                    "ARGS": "",
+                                                                                    "AFTER": ";"
+                                                                                  },
+                                                                                  "next": {
+                                                                                    "block": {
+                                                                                      "type": "pf_cpp_raw",
+                                                                                      "fields": {
+                                                                                        "CODE": "\n  if (offset > fileSize || stride > (fileSize - offset) / h) {\n    image.close();\n    tft.print(F(\"Incomplete BMP\"));\n    return;\n  }\n  uint16_t drawW = w > 160 ? 160 : w;"
+                                                                                      },
+                                                                                      "next": {
+                                                                                        "block": {
+                                                                                          "type": "pf_cpp_raw",
+                                                                                          "fields": {
+                                                                                            "CODE": "\n  uint16_t drawH = h > 128 ? 128 : h;"
+                                                                                          },
+                                                                                          "next": {
+                                                                                            "block": {
+                                                                                              "type": "pf_cpp_raw",
+                                                                                              "fields": {
+                                                                                                "CODE": "\n  uint32_t cropX = (w - drawW) / 2, cropY = (h - drawH) / 2;"
+                                                                                              },
+                                                                                              "next": {
+                                                                                                "block": {
+                                                                                                  "type": "pf_cpp_raw",
+                                                                                                  "fields": {
+                                                                                                    "CODE": "\n  int x0 = (160 - drawW) / 2, y0 = (128 - drawH) / 2;"
+                                                                                                  },
+                                                                                                  "next": {
+                                                                                                    "block": {
+                                                                                                      "type": "pf_cpp_raw",
+                                                                                                      "fields": {
+                                                                                                        "CODE": "\n  uint16_t pixels[16];"
+                                                                                                      },
+                                                                                                      "next": {
+                                                                                                        "block": {
+                                                                                                          "type": "pf_cpp_raw",
+                                                                                                          "fields": {
+                                                                                                            "CODE": "\n  byte bytes[48];"
+                                                                                                          },
+                                                                                                          "next": {
+                                                                                                            "block": {
+                                                                                                              "type": "pf_cpp_raw",
+                                                                                                              "fields": {
+                                                                                                                "CODE": "\n  for (uint16_t y = 0; y < drawH; ++y) {\n    uint32_t pos = offset + (h - 1 - (cropY + y)) * stride + cropX * 3;\n    if (!image.seek(pos)) break;\n    for (uint16_t x = 0; x < drawW; x += 16) {\n      byte n = (drawW - x < 16) ? drawW - x : 16;\n      if (image.read(bytes, n * 3) != n * 3) {\n        image.close();\n        return;\n      }\n      for (byte i = 0; i < n; ++i) {\n        pixels[i] = tft.color565(bytes[i * 3 + 2], bytes[i * 3 + 1], bytes[i * 3]);\n      }\n      tft.drawRGBBitmap(x0 + x, y0 + y, pixels, n, 1);\n    }\n  }\n  image.close();"
+                                                                                                              },
+                                                                                                              "next": {
+                                                                                                                "block": {
+                                                                                                                  "type": "pf_cpp_call",
+                                                                                                                  "fields": {
+                                                                                                                    "BEFORE": "\n  ",
+                                                                                                                    "NAME": "Serial.println",
+                                                                                                                    "SPACE": "",
+                                                                                                                    "ARGS": "F(\"Image displayed\")",
+                                                                                                                    "AFTER": ";\n"
+                                                                                                                  }
+                                                                                                                }
+                                                                                                              }
+                                                                                                            }
+                                                                                                          }
+                                                                                                        }
+                                                                                                      }
+                                                                                                    }
+                                                                                                  }
+                                                                                                }
+                                                                                              }
+                                                                                            }
+                                                                                          }
+                                                                                        }
+                                                                                      }
+                                                                                    }
+                                                                                  }
+                                                                                }
+                                                                              }
+                                                                            }
+                                                                          }
+                                                                        }
+                                                                      }
+                                                                    }
+                                                                  }
+                                                                }
+                                                              }
+                                                            }
+                                                          }
+                                                        }
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "next": {
+                      "block": {
+                        "type": "pf_cpp_raw",
+                        "fields": {
+                          "CODE": "\n\n"
+                        },
+                        "next": {
+                          "block": {
+                            "type": "pf_cpp_function",
+                            "fields": {
+                              "NAME": "loop",
+                              "HEAD": "void loop() {"
+                            },
+                            "next": {
+                              "block": {
+                                "type": "pf_cpp_raw",
+                                "fields": {
+                                  "CODE": "\n"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "pinConfiguration": {},
+  "requiredLibraries": [
+    "SD",
+    "Adafruit GFX Library",
+    "Adafruit ST7735 and ST7789 Library"
+  ],
+  "metadata": {
+    "createdAt": "2026-12-28T14:38:11.528Z",
+    "updatedAt": "2026-12-28T14:38:11.528Z"
+  },
+  "code": "#include <SPI.h>\n#include <SD.h>\n#include <Adafruit_GFX.h>\n#include <Adafruit_ST7735.h>\n\n// Uno R3: SD CS D10, MOSI D11, MISO D12, SCK D13.\n// TFT CS D9, DC D8, RES D7, SDA/MOSI D11, SCK D13.\n// Use a 5 V compatible breakout or level shifters on physical hardware.\nconst byte SD_CS = 10;\nAdafruit_ST7735 tft(9, 8, 7);\n\nvoid setup() {\n  Serial.begin(115200);\n  pinMode(SD_CS, OUTPUT);\n  digitalWrite(SD_CS, HIGH);\n  pinMode(9, OUTPUT);\n  digitalWrite(9, HIGH);\n  tft.initR(INITR_BLACKTAB);\n  tft.setRotation(1);\n  tft.fillScreen(ST77XX_BLACK);\n  if (!SD.begin(SD_CS)) {\n    tft.setCursor(4, 4);\n    tft.setTextColor(ST77XX_RED);\n    tft.print(F(\"SD error\"));\n    return;\n  }\n  File image = SD.open(\"IMAGE.BMP\", FILE_READ);\n  if (!image) {\n    tft.setCursor(4, 4);\n    tft.print(F(\"No IMAGE.BMP\"));\n    return;\n  }\n  // Uncompressed, 24-bit BMP with a 40-byte DIB header.\n  byte header[54];\n  if (image.read(header, sizeof(header)) != sizeof(header) ||\n      header[0] != 'B' || header[1] != 'M' ||\n      header[26] != 1 || header[27] != 0 ||\n      header[28] != 24 || header[29] != 0 ||\n      header[30] || header[31] || header[32] || header[33]) {\n    image.close();\n    tft.print(F(\"Use 24-bit BMP\"));\n    return;\n  }\n  uint32_t offset = (uint32_t)header[10] | (uint32_t)header[11] << 8 |\n                    (uint32_t)header[12] << 16 | (uint32_t)header[13] << 24;\n  uint32_t w = (uint32_t)header[18] | (uint32_t)header[19] << 8 |\n               (uint32_t)header[20] << 16 | (uint32_t)header[21] << 24;\n  uint32_t h = (uint32_t)header[22] | (uint32_t)header[23] << 8 |\n               (uint32_t)header[24] << 16 | (uint32_t)header[25] << 24;\n  // Center-crop oversized bottom-up BMPs to the 160 x 128 screen.\n  // Reject invalid dimensions and files whose pixel data is incomplete.\n  if (!w || !h || w > 100000UL || h > 100000UL) {\n    image.close();\n    tft.print(F(\"Invalid BMP size\"));\n    return;\n  }\n  uint32_t stride = (w * 3 + 3) & ~3UL;\n  uint32_t fileSize = image.size();\n  if (offset > fileSize || stride > (fileSize - offset) / h) {\n    image.close();\n    tft.print(F(\"Incomplete BMP\"));\n    return;\n  }\n  uint16_t drawW = w > 160 ? 160 : w;\n  uint16_t drawH = h > 128 ? 128 : h;\n  uint32_t cropX = (w - drawW) / 2, cropY = (h - drawH) / 2;\n  int x0 = (160 - drawW) / 2, y0 = (128 - drawH) / 2;\n  uint16_t pixels[16];\n  byte bytes[48];\n  for (uint16_t y = 0; y < drawH; ++y) {\n    uint32_t pos = offset + (h - 1 - (cropY + y)) * stride + cropX * 3;\n    if (!image.seek(pos)) break;\n    for (uint16_t x = 0; x < drawW; x += 16) {\n      byte n = (drawW - x < 16) ? drawW - x : 16;\n      if (image.read(bytes, n * 3) != n * 3) {\n        image.close();\n        return;\n      }\n      for (byte i = 0; i < n; ++i) {\n        pixels[i] = tft.color565(bytes[i * 3 + 2], bytes[i * 3 + 1], bytes[i * 3]);\n      }\n      tft.drawRGBBitmap(x0 + x, y0 + y, pixels, n, 1);\n    }\n  }\n  image.close();\n  Serial.println(F(\"Image displayed\"));\n}\n\nvoid loop() {}\n",
+  "circuit": {
+    "parts": {
+      "uno": {
+        "x": -60,
+        "z": 85
+      },
+      "breadboard": {
+        "x": 0,
+        "z": 12
+      },
+      "resistor": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "led": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "tft": {
+        "x": 65,
+        "z": -40
+      },
+      "sdModule": {
+        "x": -60,
+        "z": -40,
+        "turn": 0
+      },
+      "microSd": {
+        "x": -75.6,
+        "z": -40,
+        "turn": 0,
+        "reader": "sdModule",
+        "cardId": "4af2a6da-29d4-46b6-a03e-e098b91cdf74"
+      }
+    },
+    "wires": [
+      {
+        "a": "5V",
+        "b": "BB A1",
+        "color": "#e43738"
+      },
+      {
+        "a": "BB B1",
+        "b": "SD VCC",
+        "color": "#e43738"
+      },
+      {
+        "a": "BB C1",
+        "b": "TFT VCC",
+        "color": "#e43738"
+      },
+      {
+        "a": "GND 1",
+        "b": "BB A2",
+        "color": "#303239"
+      },
+      {
+        "a": "BB B2",
+        "b": "SD GND",
+        "color": "#303239"
+      },
+      {
+        "a": "BB C2",
+        "b": "TFT GND",
+        "color": "#303239"
+      },
+      {
+        "a": "D10",
+        "b": "SD CS",
+        "color": "#159569"
+      },
+      {
+        "a": "D11",
+        "b": "BB A3",
+        "color": "#eaa615"
+      },
+      {
+        "a": "BB B3",
+        "b": "SD MOSI",
+        "color": "#eaa615"
+      },
+      {
+        "a": "BB C3",
+        "b": "TFT SDA",
+        "color": "#159569"
+      },
+      {
+        "a": "D12",
+        "b": "SD MISO",
+        "color": "#2684e8"
+      },
+      {
+        "a": "D13",
+        "b": "BB A4",
+        "color": "#8b5cf6"
+      },
+      {
+        "a": "BB B4",
+        "b": "SD SCK",
+        "color": "#8b5cf6"
+      },
+      {
+        "a": "BB C4",
+        "b": "TFT SCK",
+        "color": "#eaa615"
+      },
+      {
+        "a": "D9",
+        "b": "TFT CS",
+        "color": "#e87924"
+      },
+      {
+        "a": "D8",
+        "b": "TFT DC",
+        "color": "#2684e8"
+      },
+      {
+        "a": "D7",
+        "b": "TFT RES",
+        "color": "#8b5cf6"
+      },
+      {
+        "a": "3V3",
+        "b": "TFT BL",
+        "color": "#e458a1"
+      }
+    ]
+  },
+  "view": "circuit"
+}

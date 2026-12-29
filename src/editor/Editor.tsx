@@ -2,7 +2,8 @@ import * as Blockly from 'blockly';
 import { memo, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Blocks, CodeXml, Maximize, Minus, Plus, Redo2, Undo2 } from 'lucide-react';
 import { LibraryIcon, LibrarySearch } from './Library.tsx';
-import { categories, toolbox } from './blocks.ts';
+import { categories, setPinTarget, toolbox } from './blocks.ts';
+import type {BoardId} from '../boards/boards.ts';
 
 const theme = Blockly.Theme.defineTheme('pinflow', {
   name: 'pinflow', base: Blockly.Themes.Classic,
@@ -27,8 +28,8 @@ export function fitBlocks(ws: Blockly.WorkspaceSvg) {
   ws.scrollCenter();
 }
 
-export const Editor = memo(function Editor({ onReady, active,project,board,viewCode }: {
-  project:string;board:string;viewCode:()=>void;
+export const Editor = memo(function Editor({ onReady, active,project,board,target,viewCode }: {
+  project:string;board:string;target:BoardId;viewCode:()=>void;
   onReady: (workspace: Blockly.WorkspaceSvg) => void; active: boolean; revision: number;
 }) {
   const host = useRef<HTMLDivElement>(null);
@@ -47,6 +48,7 @@ export const Editor = memo(function Editor({ onReady, active,project,board,viewC
     element.querySelectorAll('.blocklyTrash image').forEach(image => {
       image.setAttributeNS('http://www.w3.org/1999/xlink', 'href', '/blockly/bin.svg');
     });
+    setPinTarget(ws,target);
     canvas.current = ws;
     onReady(ws);
     ws.addChangeListener(e => {
@@ -62,6 +64,11 @@ export const Editor = memo(function Editor({ onReady, active,project,board,viewC
       canvas.current = null;
     };
   }, [onReady]);
+  useLayoutEffect(()=>{
+    const ws=canvas.current!;
+    setPinTarget(ws,target);
+    ws.getToolbox()?.clearSelection();
+  },[target]);
 
   useLayoutEffect(() => {
     const ws = canvas.current!;

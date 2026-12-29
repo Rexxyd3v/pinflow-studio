@@ -103,7 +103,7 @@ pub async fn esp_boot(
     if source.is_empty() || source.len() > 2 * 1024 * 1024 {
         return Err("Invalid sketch size".into());
     }
-    if !matches!(board.as_str(), "esp32" | "nodemcu" | "wroom32u" | "esp32cam") {
+    if !matches!(board.as_str(), "unoWifi" | "esp32" | "nodemcu" | "wroom32u" | "esp32cam") {
         return Err("Expected ESP32 board".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
@@ -186,7 +186,8 @@ fn boot(
             let running=state.0.lock().map_err(|_| "Emulator unavailable")?
                 .values().filter(|m| !m.standby).count();
             let jobs = compiler::live_jobs(permit.jobs,running);
-            let _ = output.send(format!("ESP32 simulation · {jobs} compiler jobs\n"));
+            let name = if board=="unoWifi" {"UNO R4 WiFi"} else {"ESP32"};
+            let _ = output.send(format!("{name} simulation · {jobs} compiler jobs\n"));
             let Some(mut args) = esp_cache::build_args(&root, &cli, jobs, |line| {
                 let _ = output.send(line.into());
             })? else {return Ok(())};
@@ -197,7 +198,7 @@ fn boot(
                 &output,
             )?;
             if !status.success() {
-                return Err("ESP32 simulation build failed. Check Build output.".into());
+                return Err(format!("{name} simulation build failed. Check Build output."));
             }
             Ok(())
         },
@@ -248,7 +249,7 @@ fn boot(
         fs::copy(esp_cache::build_dir(&root).join(file), dir.path().join(file))
             .map_err(|e| e.to_string())?;
     }
-    let _ = output.send("Booting ESP32 firmware…\n".into());
+    let _ = output.send(if board=="unoWifi" {"Starting UNO R4 WiFi compatibility simulation…\n"} else {"Booting ESP32 firmware…\n"}.into());
     let mut launch = if native {
         let mut cmd = command(&env::current_exe().map_err(|e| e.to_string())?);
         cmd.arg("--pinflow-qemu");
@@ -357,7 +358,9 @@ pub async fn esp_exchange(
             return Err("Too much emulator input".into());
         }
         if !input.is_empty() {
+            let clock = matches!(input.as_str(), "pause\n" | "resume\n");
             machine.input.try_send(input.into_bytes()).map_err(|_| "QEMU input stalled")?;
+            if clock { return Ok(Vec::new()); } // Keep pending events for the next normal poll.
         }
         machine.events.clone()
     };

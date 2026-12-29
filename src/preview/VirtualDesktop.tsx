@@ -1,5 +1,5 @@
 import {useEffect,useLayoutEffect,useRef,useState,type ReactNode,type PointerEvent} from 'react';
-import {FileSpreadsheet,FileText,Folder,ArrowLeft,BatteryFull,Bluetooth,ChevronRight,Grid2X2,House,Layers,Minus,Radio,Settings2,Settings,Square,Terminal,Wifi,WifiOff,Check,X,Copy} from 'lucide-react';
+import {FileSpreadsheet,FileText,Folder,BatteryFull,Bluetooth,ChevronLeft,ChevronRight,Grid2X2,Layers,Minus,Radio,Settings2,Settings,Square,Terminal,Wifi,WifiOff,Check,X,Copy} from 'lucide-react';
 import type {RadioNetwork} from './radio/radio';
 import './virtual-desktop.css';
 
@@ -18,6 +18,8 @@ export type DesktopApp=keyof typeof apps;
 export type Screen=DesktopApp|'Desktop'|'Start';
 type Open=(app:Screen)=>void;
 const pinned:DesktopApp[]=['Browser','Files','Settings','Bluetooth','BLE','Wi-Fi','Notepad','Sheets'];
+const phoneApps:DesktopApp[]=['Files','Notepad','Sheets','Settings'];
+const phoneDock:DesktopApp[]=['Browser','Wi-Fi','Bluetooth','BLE'];
 const title=(app:DesktopApp)=>app==='Browser'?'Chrome-style browser · WebView2':apps[app].title;
 
 function Icon({app}:{app:DesktopApp}){
@@ -58,6 +60,8 @@ export function VirtualDesktop({state,air,theme,close,children,subtitle,phone,ba
   const {tab,openApp,running}=state;
   const current=tab==='Desktop'||tab==='Start'?undefined:tab;
   const area=useRef<HTMLDivElement>(null);
+  const stage=useRef<HTMLDivElement>(null);
+  const frame=useRef<HTMLDivElement>(null);
   const [date,tick]=useState(()=>new Date());
   const [size,resize]=useState({w:0,h:0});
   const [positions,place]=useState<Record<string,Rect>>({});
@@ -72,6 +76,20 @@ export function VirtualDesktop({state,air,theme,close,children,subtitle,phone,ba
     const timer=window.setInterval(()=>tick(new Date()),10000);
     return ()=>clearInterval(timer);
   },[]);
+  useLayoutEffect(()=>{
+    if(!phone)return;
+    // Keep the logical screen fixed even when a short workspace needs a smaller view.
+    const host=stage.current!,device=frame.current!;
+    function fitPhone(){
+      if(!host.clientWidth||!host.clientHeight)return;
+      const scale=Math.min(1,(host.clientWidth-32)/device.offsetWidth,(host.clientHeight-28)/device.offsetHeight);
+      device.style.setProperty('--phone-scale',String(Math.max(.01,scale)));
+    }
+    fitPhone();
+    const observer=new ResizeObserver(fitPhone);
+    observer.observe(host);
+    return ()=>observer.disconnect();
+  },[phone]);
   useLayoutEffect(()=>{
     const host=area.current!;
     const measure=()=>{if(host.clientWidth&&host.clientHeight)resize({w:host.clientWidth,h:host.clientHeight})};
@@ -93,26 +111,37 @@ export function VirtualDesktop({state,air,theme,close,children,subtitle,phone,ba
     place(prev=>({...prev,[tab]:fit(r,size.w,size.h)}));
   }
   const time=date.toLocaleTimeString([],{hour:'2-digit',minute:'2-digit'});
+  const phoneTime=date.toLocaleTimeString([],{hour:'numeric',minute:'2-digit',hourCycle:'h23'});
+  const phoneIcon=(app:DesktopApp)=><button key={app} onClick={()=>openApp(app)}>
+    <Icon app={app}/>{app==='Browser'?'Browser':apps[app].title}
+  </button>;
   const goBack=()=>{
     if(tab==='Start')openApp('Start');
     else if(tab==='Wi-Fi'||tab==='Devices')openApp('Settings');
     else if(tab==='Browser'&&subtitle!=='New tab')back();
     else openApp('Desktop');
   };
-  return <div className={'virtual-desktop'+(phone?' mobile':'')}>
+  return <div className="device-stage" ref={stage}>
+    <div className="device-frame" ref={frame}>
+    {phone&&<div className="phone-keys" aria-hidden="true"><i/><i/><i/><i/></div>}
+    <div className={'virtual-desktop'+(phone?' mobile':'')} data-home={phone&&!current}>
+    {phone&&<div className={'wallpaper sky-'+theme}/>}
     {phone&&<div className="phone-status">
-      <time>{time}</time>
+      <time>{phoneTime}</time>
+      <span className="phone-notch" aria-hidden="true"><i/></span>
       {air.bluetoothEnabled&&<Bluetooth/>}
       {network?<Wifi/>:<WifiOff/>}<BatteryFull/>
     </div>}
     <div ref={area} className="desk-area">
-      <div className={'wallpaper sky-'+theme}/>
+      {!phone&&<div className={'wallpaper sky-'+theme}/>}
       {phone?tab==='Desktop'&&<>
-        <div className="phone-clock"><time>{time.replace(/\s*[AP]M$/i,'')}</time>
-          {date.toLocaleDateString([],{weekday:'long',month:'long',day:'numeric'})}</div>
-        <div className="home-dock">
-          {pinned.map(app=><button key={app} onClick={()=>openApp(app)}>
-            <Icon app={app}/>{app==='Browser'?'Browser':apps[app].title}</button>)}
+        <div className="phone-clock">
+          {date.toLocaleDateString([],{weekday:'long',month:'long',day:'numeric'})}
+          <time>{phoneTime}</time>
+        </div>
+        <div className="phone-launcher">
+          <div>{phoneApps.map(phoneIcon)}</div>
+          <div className="home-dock">{phoneDock.map(phoneIcon)}</div>
         </div>
       </>:<div className="desk-shortcuts" inert={tab==='Start'||full}>
         {pinned.map(app=><button key={app} title={title(app)} onClick={()=>openApp(app)}>
@@ -136,13 +165,17 @@ export function VirtualDesktop({state,air,theme,close,children,subtitle,phone,ba
           <button title={full?'Restore window':'Maximize window'} onClick={toggle}>{full?<Copy/>:<Square/>}</button>
           <button title="Close window" onClick={close}><X/></button>
         </div>
+        {phone&&current&&current!=='Browser'&&<header className="phone-app-title">
+          <Icon app={current}/>{apps[current].title}
+          <button title="Close app" onClick={close}><X/></button>
+        </header>}
         {children}
         {!full&&<div className="window-grip" title="Resize window" onPointerDown={e=>begin(e,true)}/>}
       </section>
     </div>
     {phone?<nav className="phone-nav" aria-label="Phone navigation">
-      <button title="Back" aria-label="Go back" onClick={goBack}><ArrowLeft/></button>
-      <button title="Home" onClick={()=>openApp('Desktop')}><House/></button>
+      <button title="Back" aria-label="Go back" onClick={goBack}><ChevronLeft/></button>
+      <button title="Home" aria-label="Home" onClick={()=>openApp('Desktop')}><span/></button>
       <button title="Recent apps" onClick={()=>openApp('Start')}><Layers/></button>
     </nav>:<nav className="desk-taskbar" aria-label="Taskbar">
       <button title="Start" aria-pressed={tab==='Start'} onClick={()=>openApp('Start')}><Grid2X2/></button>
@@ -158,6 +191,8 @@ export function VirtualDesktop({state,air,theme,close,children,subtitle,phone,ba
         <button title="Show desktop" className="show-desktop" onClick={()=>openApp('Desktop')}/>
       </div>
     </nav>}
+    </div>
+    </div>
   </div>;
 }
 
@@ -190,7 +225,7 @@ export function DesktopSettings({air,open,theme,setTheme,changed}:{
       {['Lagoon','Dusk','Alpine'].map((name,n)=><button key={name} aria-label={name} title={name} aria-pressed={theme===n}
         onClick={()=>setTheme(n)}><span className={'wallpaper sky-'+n}>{theme===n&&<Check/>}</span>{name}</button>)}
     </div>
-    <p className="desk-hint"><Settings2/>Virtual connections are shared across desktop apps.</p>
+    <p className="desk-hint"><Settings2/>Phone and Desktop share Wi-Fi and Bluetooth.</p>
   </div>;
 }
 

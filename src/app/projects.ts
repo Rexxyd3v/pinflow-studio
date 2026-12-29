@@ -2,7 +2,7 @@ import * as Blockly from 'blockly';
 import {boardFor} from '../editor/sketchTabs.ts';
 import { blockTypes } from '../editor/blocks.ts';
 import { parseBench, type Layout } from '../circuit/bench.ts';
-import { boards,isAvr,supportedBoards } from '../boards/boards.ts';
+import { boards,isUnoFamily,supportedBoards } from '../boards/boards.ts';
 import type { BoardId } from '../boards/boards.ts';
 import type { Generation } from '../editor/generator.ts';
 
@@ -48,10 +48,11 @@ export function createProject(
 
 // All Save, Save As and browser exports must include the actual design.
 export function serializeProject(project:Project & Required<Pick<Project,'circuit'|'view'>>) {
-  const contents=JSON.stringify(project,null,2)+'\n';
-  if(new TextEncoder().encode(contents).length>maxProjectBytes) throw new Error('Project files are limited to 2 MB.');
-  // Validate the on-disk representation before replacing an existing file.
-  parseBench(JSON.parse(contents).circuit);
+  // Indented Blockly chains can be much larger than their compact form.
+  let contents=JSON.stringify(project,null,2)+'\n';
+  if(new TextEncoder().encode(contents).length>maxProjectBytes) contents=JSON.stringify(project);
+  // No Save or Save As may overwrite a file with a project that cannot reopen.
+  parseProject(contents);
   return contents;
 }
 
@@ -100,7 +101,8 @@ function checkWorkspace(state: Record<string, unknown>) {
       if (!record(value.inputs)) return invalid();
       for (const input of Object.values(value.inputs)) connection(input, depth + 1);
     }
-    if (value.next !== undefined) connection(value.next, depth + 1);
+    // Sequential statements are siblings. Only nested inputs consume depth.
+    if (value.next !== undefined) connection(value.next, depth);
   }
 
   if (state.blocks !== undefined) {
@@ -120,7 +122,7 @@ export function parseProject(source: string): Project {
   if (!record(data) || !Object.hasOwn(data, 'formatVersion')) throw new Error('This file is missing the PinFlow project version.');
   if (data.formatVersion !== 1) throw new Error(`Unsupported PinFlow project version: ${String(data.formatVersion)}. This prototype reads version 1.`);
   if (typeof data.name !== 'string' || !data.name.trim() || data.name.length > 120 ||
-      (data.board !== 'mega' && data.board !== 'uno' && data.board !== 'esp32' && data.board !== 'esp32cam' && data.board !== 'nodemcu' && data.board !== 'wroom32u' && data.board !== 'nano' && data.board !== 'esp8266') || !record(data.workspace) ||
+      !isBoardId(data.board) || !record(data.workspace) ||
       !record(data.boardConfiguration) || data.boardConfiguration.fqbn !== boards[data.board].fqbn ||
       !record(data.pinConfiguration) || !Array.isArray(data.requiredLibraries) ||
       !data.requiredLibraries.every((library) => typeof library === 'string') ||
@@ -130,10 +132,10 @@ export function parseProject(source: string): Project {
   if(data.hybrid!==undefined){
     const h=data.hybrid;
     if(!record(h)||(h.key!==undefined&&(typeof h.key!=='string'||boardFor(h.key)!==h.board||h.key===data.activePart))||typeof h.code!=='string'||typeof h.enabled!=='boolean'||
-       !supportedBoards.some(id=>id===h.board && (!h.enabled||isAvr(id)!==isAvr(data.board as BoardId))))
+       !supportedBoards.some(id=>id===h.board && (!h.enabled||isUnoFamily(id)!==isUnoFamily(data.board as BoardId))))
       throw new Error('Invalid hybrid board or sketch.');
   }
-  if(data.circuit!==undefined) parseBench(data.circuit);
+  if(data.circuit!==undefined) data.circuit=parseBench(data.circuit);
   if(data.code!==undefined && typeof data.code!=='string') throw new Error('The project contains invalid Arduino code.');
   if(data.view!==undefined && !['circuit','code','blocks'].some(view=>view===data.view))
     throw new Error('The project contains an invalid workspace view.');
@@ -168,6 +170,10 @@ export function parseProject(source: string): Project {
     staged.dispose();
   }
   return data as unknown as Project;
+}
+
+function isBoardId(value:unknown):value is BoardId {
+  return supportedBoards.some(id=>id===value);
 }
 
 function checkBlockConnections(state: WorkspaceState, workspace: Blockly.Workspace) {

@@ -1,10 +1,11 @@
+import {Pca9685,St7735} from './controllerChips.ts';
 import {MotionChip} from './sensorSignals.ts';
 import type {ImuLink} from './digital.ts';
 import {Ssd1306,type OledImage,type OledSpi} from './ssd1306.ts';
 // PCF8574 address straps open (0x27). P0 RS, P1 R/W, P2 E,
 // P3 backlight, P4..P7 HD44780 D4..D7.
-export type LcdBus=Record<string,'power'|'ready'|63|60|61|OledSpi>;
-export type LcdFrame={oled?:OledImage;cursor?:number;blink?:boolean;underline?:boolean;rows:string[];glyphs:number[][];backlight:boolean;initialized:boolean;writes:number};
+export type LcdBus=Record<string,'power'|'ready'|number|OledSpi>;
+export type LcdFrame={pca?:{widths:number[];period:number};tft?:{pixels:Uint16Array;inverse:boolean};oled?:OledImage;cursor?:number;blink?:boolean;underline?:boolean;rows:string[];glyphs:number[][];backlight:boolean;initialized:boolean;writes:number};
 export type LcdFrames=Record<string,LcdFrame>;
 
 export class Lcd1602 {
@@ -76,7 +77,8 @@ export class Lcd1602 {
   }
 }
 
-type Display=Lcd1602|Ssd1306;
+type SerialPanel=Ssd1306|St7735;
+type Display=Lcd1602|SerialPanel|Pca9685;
 export class LcdNetwork {
   private devices=new Map<string,Display>();
   private motion:MotionChip[]=[];
@@ -90,19 +92,19 @@ export class LcdNetwork {
   }
   private listening:Display[]=[];
   private addressed:Display[]=[];
-  private serial:Ssd1306[]=[];
-  private active:Ssd1306[]=[];
-  private bitState=new Map<Ssd1306,{value:number;bits:number}>();
+  private serial:SerialPanel[]=[];
+  private active:(Ssd1306|Pca9685)[]=[];
+  private bitState=new Map<SerialPanel,{value:number;bits:number}>();
   update(bus:LcdBus) {
     for(const key of this.devices.keys()) if(!bus[key]) this.devices.delete(key);
     this.listening=[];
     this.serial=[];
     for(const [key,state] of Object.entries(bus)) {
       const oled=key.startsWith('oled');
-      const device=this.devices.get(key)??(oled?new Ssd1306():new Lcd1602());
+      const device=this.devices.get(key)??(key.startsWith('pcaPwm')?new Pca9685():key.startsWith('tft')?new St7735():oled?new Ssd1306():new Lcd1602());
       this.devices.set(key,device);
       device.busAddress=typeof state==='number'?state:0x27;
-      if(typeof state==='object'&&device instanceof Ssd1306){
+      if(typeof state==='object'&&(device instanceof Ssd1306||device instanceof St7735)){
         // Re-solving the circuit in the middle of a software SPI byte must
         // preserve pending bits unless the physical route actually changed.
         const p=device.spi;
@@ -118,7 +120,7 @@ export class LcdNetwork {
   // Individual ESP mailbox chunks need not coincide with an I²C START.
   i2cChunk(address:number,start:boolean,bytes:number[]){
     if(start){
-      this.active=this.listening.filter((d):d is Ssd1306=>d instanceof Ssd1306&&d.busAddress===address);
+      this.active=this.listening.filter((d):d is Ssd1306|Pca9685=>(d instanceof Ssd1306||d instanceof Pca9685)&&d.busAddress===address);
       for(const d of this.active)d.start();
     }
     for(const d of this.active)if(d.busAddress===address)for(const b of bytes)d.write(b);
@@ -154,18 +156,18 @@ export class LcdNetwork {
   connect(address:number,write=true) {
     this.selectedMotion=this.motion.filter(d=>d.link.address===address);
     for(const chip of this.selectedMotion)chip.connect(write);
-    this.addressed=this.listening.filter(device=>device.busAddress===address&&(write||!(device instanceof Ssd1306)));
-    for(const d of this.addressed)if(d instanceof Ssd1306)d.start();
+    this.addressed=this.listening.filter(device=>!(device instanceof St7735)&&device.busAddress===address&&(write||!(device instanceof Ssd1306)));
+    for(const d of this.addressed)if(d instanceof Ssd1306||d instanceof Pca9685&&write)d.start();
     if(this.selectedMotion.length)return true;
     return !!this.addressed.length;
   }
   write(value:number) {
-    for(const device of this.addressed) device.write(value);
+    for(const device of this.addressed) if(!(device instanceof St7735))device.write(value);
     for(const chip of this.selectedMotion)chip.write(value);
     if(this.selectedMotion.length)return true;
     return !!this.addressed.length;
   }
-  read() {return this.selectedMotion.reduce((v,d)=>v&d.read(),this.addressed.reduce((v,d)=>v&d.latch,255));}
+  read() {return this.selectedMotion.reduce((v,d)=>v&d.read(),this.addressed.reduce((v,d)=>v&(d instanceof St7735?255:d.latch),255));}
   stop() {this.addressed=[];this.selectedMotion=[];}
   frames():LcdFrames {return Object.fromEntries([...this.devices].map(([k,d])=>[k,d.frame()]));}
 }

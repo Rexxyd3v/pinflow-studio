@@ -3,6 +3,7 @@
 export function motionBudget(full:number,software:boolean) {
   let count=0,total=0,slow=0,level=0,hitches=0;
   const ratios=software?[.55,.5,.45]:[1.25,.93,.76];
+  const busyRatios=software?ratios:[1.1,.84,.68];
   return (moving:boolean,ms:number,heavy=false)=>{
     if(!moving){
       count=total=slow=level=hitches=0;
@@ -22,6 +23,6 @@ export function motionBudget(full:number,software:boolean) {
         count=total=0;
       }
     }
-    return Math.min(full,ratios[level]);
+    return Math.min(full,(heavy?busyRatios:ratios)[level]);
   };
 }

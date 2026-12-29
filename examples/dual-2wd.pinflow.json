@@ -1,0 +1,629 @@
+{
+  "formatVersion": 1,
+  "name": "Two 2WD cars",
+  "board": "uno",
+  "boardConfiguration": {
+    "fqbn": "arduino:avr:uno"
+  },
+  "workspace": {
+    "blocks": {
+      "languageVersion": 0,
+      "blocks": [
+        {
+          "type": "pf_cpp_sketch",
+          "x": 30,
+          "y": 25,
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "pf_cpp_raw",
+                "fields": {
+                  "CODE": "// PinFlow 2WD | Uno with L9110S motor drivers and a separate motor supply\nconst byte inputPins[][2] = { {3, 4}, {5, 7} };\nconst byte motors = sizeof(inputPins) / sizeof(inputPins[0]);\n\nvoid drive(int left, int right, int durationMs) {\n  for (byte i = 0; i < motors; ++i) {\n    int direction = (i % 2 == 0) ? left : right;\n    digitalWrite(inputPins[i][0], direction > 0 ? HIGH : LOW);\n    digitalWrite(inputPins[i][1], direction < 0 ? HIGH : LOW);\n  }\n  delay(durationMs);\n}\n\n"
+                },
+                "next": {
+                  "block": {
+                    "type": "pf_cpp_function",
+                    "fields": {
+                      "NAME": "setup",
+                      "HEAD": "void setup() {"
+                    },
+                    "inputs": {
+                      "DO": {
+                        "block": {
+                          "type": "pf_cpp_raw",
+                          "fields": {
+                            "CODE": "\n  for (byte i = 0; i < motors; ++i) {\n    pinMode(inputPins[i][0], OUTPUT);\n    pinMode(inputPins[i][1], OUTPUT);\n  }\n"
+                          }
+                        }
+                      }
+                    },
+                    "next": {
+                      "block": {
+                        "type": "pf_cpp_raw",
+                        "fields": {
+                          "CODE": "\n\n"
+                        },
+                        "next": {
+                          "block": {
+                            "type": "pf_cpp_function",
+                            "fields": {
+                              "NAME": "loop",
+                              "HEAD": "void loop() {"
+                            },
+                            "inputs": {
+                              "DO": {
+                                "block": {
+                                  "type": "pf_cpp_call",
+                                  "fields": {
+                                    "BEFORE": "\n  ",
+                                    "NAME": "drive",
+                                    "SPACE": "",
+                                    "ARGS": "1, 1, 620",
+                                    "AFTER": ";"
+                                  },
+                                  "next": {
+                                    "block": {
+                                      "type": "pf_cpp_call",
+                                      "fields": {
+                                        "BEFORE": "\n  ",
+                                        "NAME": "drive",
+                                        "SPACE": "",
+                                        "ARGS": "0, 0, 400",
+                                        "AFTER": ";"
+                                      },
+                                      "next": {
+                                        "block": {
+                                          "type": "pf_cpp_call",
+                                          "fields": {
+                                            "BEFORE": "\n  ",
+                                            "NAME": "drive",
+                                            "SPACE": "",
+                                            "ARGS": "-1, -1, 620",
+                                            "AFTER": ";"
+                                          },
+                                          "next": {
+                                            "block": {
+                                              "type": "pf_cpp_call",
+                                              "fields": {
+                                                "BEFORE": "\n  ",
+                                                "NAME": "drive",
+                                                "SPACE": "",
+                                                "ARGS": "0, 0, 500",
+                                                "AFTER": ";\n"
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            "next": {
+                              "block": {
+                                "type": "pf_cpp_raw",
+                                "fields": {
+                                  "CODE": "\n"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "pinConfiguration": {},
+  "requiredLibraries": [],
+  "metadata": {
+    "createdAt": "2026-12-29T05:15:12.880Z",
+    "updatedAt": "2026-12-29T05:15:12.881Z"
+  },
+  "circuit": {
+    "parts": {
+      "uno": {
+        "deck": "chassisTwo",
+        "x": 94,
+        "z": -141,
+        "turn": 0
+      },
+      "breadboard": {
+        "deck": "chassisTwo",
+        "x": 109,
+        "z": -80,
+        "turn": 0
+      },
+      "resistor": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "led": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "chassisTwo": {
+        "x": 130,
+        "z": -115,
+        "turn": 0
+      },
+      "ttMotor": {
+        "deck": "chassisTwo",
+        "x": 97,
+        "z": -169,
+        "turn": 0,
+        "rearWheel": "wheel"
+      },
+      "wheel": {
+        "deck": "chassisTwo",
+        "x": 75,
+        "z": -193.5,
+        "turn": 2
+      },
+      "encoderDisc": {
+        "deck": "chassisTwo",
+        "x": 75,
+        "z": -153.8,
+        "turn": 0
+      },
+      "motorBracket": {
+        "deck": "chassisTwo",
+        "x": 97,
+        "z": -179.55,
+        "turn": 2
+      },
+      "motorBracket2": {
+        "deck": "chassisTwo",
+        "x": 97,
+        "z": -158.45,
+        "turn": 0
+      },
+      "ttMotor2": {
+        "deck": "chassisTwo",
+        "x": 97,
+        "z": -61,
+        "turn": 0,
+        "wheel": "wheel2"
+      },
+      "wheel2": {
+        "deck": "chassisTwo",
+        "x": 75,
+        "z": -36.5,
+        "turn": 0
+      },
+      "encoderDisc2": {
+        "deck": "chassisTwo",
+        "x": 75,
+        "z": -76.2,
+        "turn": 0
+      },
+      "motorBracket3": {
+        "deck": "chassisTwo",
+        "x": 97,
+        "z": -71.55,
+        "turn": 2
+      },
+      "motorBracket4": {
+        "deck": "chassisTwo",
+        "x": 97,
+        "z": -50.45,
+        "turn": 0
+      },
+      "caster": {
+        "deck": "chassisTwo",
+        "x": 210,
+        "z": -115,
+        "turn": 0
+      },
+      "batteryPair": {
+        "deck": "chassisTwo",
+        "x": 197,
+        "z": -115,
+        "turn": 0
+      },
+      "buck": {
+        "deck": "chassisTwo",
+        "x": 155,
+        "z": -107,
+        "turn": 1,
+        "setpoint": 5
+      },
+      "driver": {
+        "deck": "chassisTwo",
+        "x": 60,
+        "z": -82,
+        "turn": 0
+      },
+      "chassisTwo2": {
+        "x": -130,
+        "z": 115,
+        "turn": 0
+      },
+      "uno2": {
+        "deck": "chassisTwo2",
+        "x": -166,
+        "z": 89,
+        "turn": 0
+      },
+      "breadboard2": {
+        "deck": "chassisTwo2",
+        "x": -151,
+        "z": 150,
+        "turn": 0
+      },
+      "ttMotor3": {
+        "deck": "chassisTwo2",
+        "x": -163,
+        "z": 61,
+        "turn": 0,
+        "rearWheel": "wheel3"
+      },
+      "wheel3": {
+        "deck": "chassisTwo2",
+        "x": -185,
+        "z": 36.5,
+        "turn": 2
+      },
+      "encoderDisc3": {
+        "deck": "chassisTwo2",
+        "x": -185,
+        "z": 76.19999999999999,
+        "turn": 0
+      },
+      "motorBracket5": {
+        "deck": "chassisTwo2",
+        "x": -163,
+        "z": 50.45,
+        "turn": 2
+      },
+      "motorBracket6": {
+        "deck": "chassisTwo2",
+        "x": -163,
+        "z": 71.55,
+        "turn": 0
+      },
+      "ttMotor4": {
+        "deck": "chassisTwo2",
+        "x": -163,
+        "z": 169,
+        "turn": 0,
+        "wheel": "wheel4"
+      },
+      "wheel4": {
+        "deck": "chassisTwo2",
+        "x": -185,
+        "z": 193.5,
+        "turn": 0
+      },
+      "encoderDisc4": {
+        "deck": "chassisTwo2",
+        "x": -185,
+        "z": 153.8,
+        "turn": 0
+      },
+      "motorBracket7": {
+        "deck": "chassisTwo2",
+        "x": -163,
+        "z": 158.45,
+        "turn": 2
+      },
+      "motorBracket8": {
+        "deck": "chassisTwo2",
+        "x": -163,
+        "z": 179.55,
+        "turn": 0
+      },
+      "caster2": {
+        "deck": "chassisTwo2",
+        "x": -50,
+        "z": 115,
+        "turn": 0
+      },
+      "batteryPair2": {
+        "deck": "chassisTwo2",
+        "x": -63,
+        "z": 115,
+        "turn": 0
+      },
+      "buck2": {
+        "deck": "chassisTwo2",
+        "x": -105,
+        "z": 123,
+        "turn": 1,
+        "setpoint": 5
+      },
+      "driver2": {
+        "deck": "chassisTwo2",
+        "x": -200,
+        "z": 148,
+        "turn": 0
+      }
+    },
+    "wires": [
+      {
+        "a": "PAIR +",
+        "b": "BUCK IN+",
+        "color": "#e43738"
+      },
+      {
+        "a": "PAIR −",
+        "b": "BUCK IN−",
+        "color": "#303239"
+      },
+      {
+        "a": "BUCK OUT+",
+        "b": "BB A12",
+        "color": "#e43738"
+      },
+      {
+        "a": "BUCK OUT−",
+        "b": "BB A7",
+        "color": "#303239"
+      },
+      {
+        "a": "GND 1",
+        "b": "BB E7",
+        "color": "#303239"
+      },
+      {
+        "a": "DRV VCC",
+        "b": "BB B12",
+        "color": "#e43738"
+      },
+      {
+        "a": "DRV GND",
+        "b": "BB B7",
+        "color": "#303239"
+      },
+      {
+        "a": "D3",
+        "b": "DRV A-IA",
+        "color": "#eaa615"
+      },
+      {
+        "a": "D4",
+        "b": "DRV A-IB",
+        "color": "#f97416"
+      },
+      {
+        "a": "DRV A1",
+        "b": "TT +",
+        "color": "#e43738"
+      },
+      {
+        "a": "DRV A2",
+        "b": "TT −",
+        "color": "#303239"
+      },
+      {
+        "a": "D5",
+        "b": "DRV B-IA",
+        "color": "#159569"
+      },
+      {
+        "a": "D7",
+        "b": "DRV B-IB",
+        "color": "#2475dd"
+      },
+      {
+        "a": "DRV B1",
+        "b": "TT2 +",
+        "color": "#e43738"
+      },
+      {
+        "a": "DRV B2",
+        "b": "TT2 −",
+        "color": "#303239"
+      },
+      {
+        "a": "PAIR2 +",
+        "b": "BUCK2 IN+",
+        "color": "#e43738"
+      },
+      {
+        "a": "PAIR2 −",
+        "b": "BUCK2 IN−",
+        "color": "#303239"
+      },
+      {
+        "a": "BUCK2 OUT+",
+        "b": "BB2 A12",
+        "color": "#e43738"
+      },
+      {
+        "a": "BUCK2 OUT−",
+        "b": "BB2 A7",
+        "color": "#303239"
+      },
+      {
+        "a": "U2 GND 1",
+        "b": "BB2 E7",
+        "color": "#303239"
+      },
+      {
+        "a": "DRV2 VCC",
+        "b": "BB2 B12",
+        "color": "#e43738"
+      },
+      {
+        "a": "DRV2 GND",
+        "b": "BB2 B7",
+        "color": "#303239"
+      },
+      {
+        "a": "U2 D3",
+        "b": "DRV2 A-IA",
+        "color": "#eaa615"
+      },
+      {
+        "a": "U2 D4",
+        "b": "DRV2 A-IB",
+        "color": "#f97416"
+      },
+      {
+        "a": "DRV2 A1",
+        "b": "TT3 +",
+        "color": "#e43738"
+      },
+      {
+        "a": "DRV2 A2",
+        "b": "TT3 −",
+        "color": "#303239"
+      },
+      {
+        "a": "U2 D5",
+        "b": "DRV2 B-IA",
+        "color": "#159569"
+      },
+      {
+        "a": "U2 D7",
+        "b": "DRV2 B-IB",
+        "color": "#2475dd"
+      },
+      {
+        "a": "DRV2 B1",
+        "b": "TT4 +",
+        "color": "#e43738"
+      },
+      {
+        "a": "DRV2 B2",
+        "b": "TT4 −",
+        "color": "#303239"
+      }
+    ],
+    "matSize": "180x120"
+  },
+  "code": "// PinFlow 2WD | Uno with L9110S motor drivers and a separate motor supply\nconst byte inputPins[][2] = { {3, 4}, {5, 7} };\nconst byte motors = sizeof(inputPins) / sizeof(inputPins[0]);\n\nvoid drive(int left, int right, int durationMs) {\n  for (byte i = 0; i < motors; ++i) {\n    int direction = (i % 2 == 0) ? left : right;\n    digitalWrite(inputPins[i][0], direction > 0 ? HIGH : LOW);\n    digitalWrite(inputPins[i][1], direction < 0 ? HIGH : LOW);\n  }\n  delay(durationMs);\n}\n\nvoid setup() {\n  for (byte i = 0; i < motors; ++i) {\n    pinMode(inputPins[i][0], OUTPUT);\n    pinMode(inputPins[i][1], OUTPUT);\n  }\n}\n\nvoid loop() {\n  drive(1, 1, 620);\n  drive(0, 0, 400);\n  drive(-1, -1, 620);\n  drive(0, 0, 500);\n}\n",
+  "view": "circuit",
+  "activePart": "uno",
+  "sketches": {
+    "uno2": {
+      "code": "// PinFlow 2WD | Uno with L9110S motor drivers and a separate motor supply\nconst byte inputPins[][2] = { {3, 4}, {5, 7} };\nconst byte motors = sizeof(inputPins) / sizeof(inputPins[0]);\n\nvoid drive(int left, int right, int durationMs) {\n  for (byte i = 0; i < motors; ++i) {\n    int direction = (i % 2 == 0) ? left : right;\n    digitalWrite(inputPins[i][0], direction > 0 ? HIGH : LOW);\n    digitalWrite(inputPins[i][1], direction < 0 ? HIGH : LOW);\n  }\n  delay(durationMs);\n}\n\nvoid setup() {\n  for (byte i = 0; i < motors; ++i) {\n    pinMode(inputPins[i][0], OUTPUT);\n    pinMode(inputPins[i][1], OUTPUT);\n  }\n}\n\nvoid loop() {\n  drive(-1, -1, 620);\n  drive(0, 0, 400);\n  drive(1, 1, 620);\n  drive(0, 0, 500);\n}\n",
+      "workspace": {
+        "blocks": {
+          "languageVersion": 0,
+          "blocks": [
+            {
+              "type": "pf_cpp_sketch",
+              "x": 30,
+              "y": 25,
+              "inputs": {
+                "DO": {
+                  "block": {
+                    "type": "pf_cpp_raw",
+                    "fields": {
+                      "CODE": "// PinFlow 2WD | Uno with L9110S motor drivers and a separate motor supply\nconst byte inputPins[][2] = { {3, 4}, {5, 7} };\nconst byte motors = sizeof(inputPins) / sizeof(inputPins[0]);\n\nvoid drive(int left, int right, int durationMs) {\n  for (byte i = 0; i < motors; ++i) {\n    int direction = (i % 2 == 0) ? left : right;\n    digitalWrite(inputPins[i][0], direction > 0 ? HIGH : LOW);\n    digitalWrite(inputPins[i][1], direction < 0 ? HIGH : LOW);\n  }\n  delay(durationMs);\n}\n\n"
+                    },
+                    "next": {
+                      "block": {
+                        "type": "pf_cpp_function",
+                        "fields": {
+                          "NAME": "setup",
+                          "HEAD": "void setup() {"
+                        },
+                        "inputs": {
+                          "DO": {
+                            "block": {
+                              "type": "pf_cpp_raw",
+                              "fields": {
+                                "CODE": "\n  for (byte i = 0; i < motors; ++i) {\n    pinMode(inputPins[i][0], OUTPUT);\n    pinMode(inputPins[i][1], OUTPUT);\n  }\n"
+                              }
+                            }
+                          }
+                        },
+                        "next": {
+                          "block": {
+                            "type": "pf_cpp_raw",
+                            "fields": {
+                              "CODE": "\n\n"
+                            },
+                            "next": {
+                              "block": {
+                                "type": "pf_cpp_function",
+                                "fields": {
+                                  "NAME": "loop",
+                                  "HEAD": "void loop() {"
+                                },
+                                "inputs": {
+                                  "DO": {
+                                    "block": {
+                                      "type": "pf_cpp_call",
+                                      "fields": {
+                                        "BEFORE": "\n  ",
+                                        "NAME": "drive",
+                                        "SPACE": "",
+                                        "ARGS": "-1, -1, 620",
+                                        "AFTER": ";"
+                                      },
+                                      "next": {
+                                        "block": {
+                                          "type": "pf_cpp_call",
+                                          "fields": {
+                                            "BEFORE": "\n  ",
+                                            "NAME": "drive",
+                                            "SPACE": "",
+                                            "ARGS": "0, 0, 400",
+                                            "AFTER": ";"
+                                          },
+                                          "next": {
+                                            "block": {
+                                              "type": "pf_cpp_call",
+                                              "fields": {
+                                                "BEFORE": "\n  ",
+                                                "NAME": "drive",
+                                                "SPACE": "",
+                                                "ARGS": "1, 1, 620",
+                                                "AFTER": ";"
+                                              },
+                                              "next": {
+                                                "block": {
+                                                  "type": "pf_cpp_call",
+                                                  "fields": {
+                                                    "BEFORE": "\n  ",
+                                                    "NAME": "drive",
+                                                    "SPACE": "",
+                                                    "ARGS": "0, 0, 500",
+                                                    "AFTER": ";\n"
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                },
+                                "next": {
+                                  "block": {
+                                    "type": "pf_cpp_raw",
+                                    "fields": {
+                                      "CODE": "\n"
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    }
+  }
+}

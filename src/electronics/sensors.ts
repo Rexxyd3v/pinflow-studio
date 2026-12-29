@@ -8,13 +8,26 @@ const humidity=dial('Humidity',52);
 const angle=(name:string)=>dial(name,0,-180,180,'°');
 const axis=(name:string)=>dial(name,0,-100);
 const rate=(name:string)=>dial(name+' rate',0,-250,250,' °/s');
+export const scaleRatings=[1,5,10,20];
+export const hxHeader=(i:number)=>({x:i<6?-10.16:10.16,z:(i-(i<6?2.5:7.5))*2.54});
+export const cellLead=(i:number)=>({x:(i-1.5)*3.81,y:2.25,z:25.5});
+export const cellAxis=-16.6;
+// TCRT5000 module, mm. +Z points along the right-angle header.
+export const tcrtSpec={width:14,pcb:31,reach:6.7,top:8.5,height:13.8,eyeZ:-14.95,holeZ:5.25,gap:2.5};
 function moduleSpec(name:string,id:string,pins:string,width:number,length:number,height:number,min:number,ma:number,
   fields:Dial[],keywords:string){
   return {name,id,pins:pins.split(' '),width,length,height,min,ma,fields,keywords};
 }
 export const sensors={
+  hxAmp:moduleSpec('HX711 · Amplifier','HX711','E+ E- A- A+ B- B+ GND DT SCK VCC',24.6,16.2,11.6,2.6,1.5,
+    [],'weighing scale load cell 24 bit ADC bridge data dout clock pd_sck'),
+  loadCell:moduleSpec('Load cell · Bar','CELL','E+ E- S- S+',80,51,13.3,1,0,
+    [dial('Weight',0,0,24000,' g'),dial('Capacity',5,1,20,' kg')],'weight strain gauge Wheatstone HX711 scale 1kg 5kg 10kg 20kg'),
   obstacle:moduleSpec('IR obstacle · FC-51','FC51','OUT GND VCC',15,46,12,3.2,18,
     [dial('Object distance',20,0,60,' cm'),dial('Detection range',12,2,30,' cm')],'infrared proximity avoidance'),
+  tcrt:moduleSpec('TCRT5000 · Reflective sensor','TCRT5000','AO DO GND VCC',tcrtSpec.width,tcrtSpec.pcb+tcrtSpec.reach,tcrtSpec.height,3.3,18,
+    [dial('Surface reflectance',20,0,100,'%'),dial('Trip point',50,0,100,'%',1)],
+    'infrared reflective line tracking sensor tcrt5000 obstacle follower analog digital comparator'),
   infrared:moduleSpec('IR receiver · VS1838B','VS1838B','OUT GND VCC',7,5.4,11,2.7,.5,
     [dial('NEC address',0,0,255,''),dial('Command',69,0,255,'')],'remote control 38 khz infrared NEC'),
   dhtBlue:moduleSpec('DHT11 · Module','DHT11','DOUT GND VCC',36.7,18.5,9,3.3,1,[dial('Temperature',23,0,50,' °C'),dial('Humidity',52,20,90)],'temperature humidity blue'),
@@ -45,6 +58,7 @@ export type BareSensor=typeof bareSensors[number];
 export const isBareSensor=(k:string):k is BareSensor=>bareSensors.some(v=>v===k);
 // On the wired probe kits the control PCB sits to the right of the probe.
 export function sideHeader(k:SensorKind){
+  if(k==='tcrt')return {x:0,z:sensors.tcrt.length/2,y:tcrtSpec.top+1.27,reach:tcrtSpec.reach};
   if(k!=='soilProbe'&&k!=='rainPlate'&&k!=='joystick')return;
   return {x:k==='joystick'?0:sensors[k].width/2-7.5,z:sensors[k].length/2,y:3.79,reach:6.7};
 }
@@ -79,6 +93,7 @@ export function validSensor(kind:string,p:SensorOptions){
   if(p.remotePress!==undefined&&(kind!=='infrared'||!Number.isSafeInteger(p.remotePress)||p.remotePress<0))return false;
   if(p.sense===undefined)return true;
   if(!isSensor(kind)||!Array.isArray(p.sense))return false;
+  if(kind==='loadCell'&&(!scaleRatings.includes(p.sense[1])||p.sense[0]>1200*p.sense[1]))return false;
   const fields=sensors[kind].fields;
   return p.sense.length===fields.length&&fields.every(({min,max,step},i)=>{
     const v=p.sense![i],steps=(v-min)/step;
@@ -100,6 +115,7 @@ export function sensorOutput(k:SensorKind,p:SensorOptions,supply:number,held=fal
       detected=!!b;break;
     case 'hallSwitch':detected=!!a;signals.S=detected?0:supply;break;
     case 'obstacle':detected=a<=b;signals.OUT=detected?0:supply;break;
+    case 'tcrt':detected=a>=b;signals.AO=supply*(100-a)/100;signals.DO=detected?0:supply;break;
     case 'dhtBlue':signals.DOUT=supply;break;
     case 'infrared':signals.OUT=supply;break;
     case 'pir':detected=!!a||held;signals.OUT=detected?3.3:0;break;

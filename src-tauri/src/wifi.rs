@@ -125,7 +125,7 @@ fn local(url: &Url) -> bool {
 }
 
 #[tauri::command]
-pub async fn wifi_view(app: AppHandle, label: String, action: String, bounds: Option<[u32; 4]>, path: Option<String>) -> Result<(), String> {
+pub async fn wifi_view(app: AppHandle, label: String, action: String, bounds: Option<[u32; 4]>, path: Option<String>, zoom: Option<f64>) -> Result<(), String> {
     if !label.starts_with(PREFIX) { return Err("Invalid Wi-Fi view".into()); }
     let [x,y,w,h] = bounds.unwrap_or_default();
     let pos = PhysicalPosition::new(x as i32, y as i32);
@@ -149,8 +149,8 @@ pub async fn wifi_view(app: AppHandle, label: String, action: String, bounds: Op
             })
             .on_download(|_, _| false)
             .on_new_window(|_, _| NewWindowResponse::Deny);
-        window.add_child(builder, pos, size).map_err(|e| e.to_string())?;
-        return Ok(());
+        let view = window.add_child(builder, pos, size).map_err(|e| e.to_string())?;
+        return crate::browser::apply_scale(&view, zoom);
     }
     if action == "close" {
         let state = app.state::<Requests>();
@@ -163,7 +163,10 @@ pub async fn wifi_view(app: AppHandle, label: String, action: String, bounds: Op
     }
     let Some(view) = app.get_webview(&label) else { return Ok(()) };
     match action.as_str() {
-        "bounds" => view.set_bounds(Rect {position: pos.into(),size: size.into()}),
+        "bounds" => {
+            view.set_bounds(Rect {position: pos.into(),size: size.into()}).map_err(|e| e.to_string())?;
+            return crate::browser::apply_scale(&view, zoom);
+        }
         "show" => view.show(),
         "hide" => view.hide(),
         "reload" => view.reload(),

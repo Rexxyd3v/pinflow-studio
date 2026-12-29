@@ -74,7 +74,7 @@ try{
       }
       throw Error('Lost HTTP request');
     };
-  `},define:{'process.env.NODE_ENV':'"production"'},jsx:'automatic',bundle:true,write:false,loader:{'.css':'empty'}});
+  `},define:{'process.env.NODE_ENV':'"production"'},jsx:'automatic',bundle:true,write:false,loader:{'.css':'empty','.html':'text'}});
   await page.addScriptTag({content:js.outputFiles[0].text});
   await page.addStyleTag({content:'.wifi-live>div{width:360px;height:220px}'});
   const click=selector=>page.locator(selector).first().evaluate(el=>el.click());

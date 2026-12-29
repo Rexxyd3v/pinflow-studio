@@ -1,6 +1,6 @@
 import {Wifi,LockKeyhole,Eye,EyeOff} from 'lucide-react';
 import {wifiPage,hasPageScript,type WifiPage} from './wifiPage';
-import {createElement,useMemo,useRef,useState,type ReactNode} from 'react';
+import {createElement,useEffect,useMemo,useRef,useState,type ReactNode} from 'react';
 import type {RadioNetwork,RadioDevice,ResponseData} from './radio';
 import './radio.css';
 
@@ -57,6 +57,7 @@ export function NetworkRow({air,network,changed}:{air:RadioNetwork;network:Radio
         <div>{network.connected?'Connected · '+network.clientIP:network.secured?'Secured':'Open network'}</div>
       </div>
       {network.secured&&<LockKeyhole aria-label="Password required"/>}
+      {network.wps&&!network.connected&&<button onClick={()=>{if(air.joinWps(network.name)){reset();changed();}}}>Join via WPS</button>}
       {network.connected?<button onClick={()=>{air.disconnectWifi();reset();changed()}}>Disconnect</button>:
         <button onClick={()=>{
           if(open)reset();
@@ -125,6 +126,12 @@ export function WifiPanel({air,open}:{air:RadioNetwork;open:(url:string,page?:Wi
   const page=useMemo(()=>response&&/^text\/html\b/i.test(response.type)?
     controls(response.body,response.url,go):null,[response,air]);
   const urls=air.urls(),networks=air.wifiNetworks;
+  const pairing=networks.some(n=>n.wps);
+  useEffect(()=>{
+    if(!pairing)return;
+    const t=window.setInterval(()=>refresh(n=>n+1),1000);
+    return ()=>window.clearInterval(t);
+  },[pairing]);
   const joined=networks.some(n=>n.connected);
   function changed(){
     ++sequence.current;setBusy(false);setResponse(undefined);report('');
@@ -133,12 +140,12 @@ export function WifiPanel({air,open}:{air:RadioNetwork;open:(url:string,page?:Wi
   if(!air.wifiEnabled)return <div className="radio-panel"><button className="enable-radio" onClick={()=>{air.setWifiEnabled(true);changed()}}>Turn on Wi-Fi</button></div>;
   return <div className="radio-panel">
     <strong>Virtual Wi-Fi</strong>
-    <p>{networks.length?'Use the network credentials from your sketch.':'Waiting for WiFi.softAP() or WiFi.begin("PinFlow").'}</p>
+    <p>{networks.length?'Use the credentials on the router or in the access point sketch.':air.hasRouter?'Check router power and Wi-Fi.':'Waiting for WiFi.softAP() or WiFi.begin("PinFlow").'}</p>
     {networks.map(n=><NetworkRow key={n.name+n.gateway} air={air} network={n} changed={changed}/>)}
     {[...air.devices.values()].map(d=><div key={d.key} className="radio-node">
       <b>{d.label}</b>
       {d.ap&&<div>AP · {d.ap.name} · {d.ap.prefix}1</div>}
-      {d.join&&<div>{d.join.name} · {d.ip||'Waiting for network or matching password'}</div>}
+      {d.join&&<div>{d.join.name} · {air.stationHint(d)}</div>}
       {!d.ap&&!d.join&&<div>Offline</div>}
     </div>)}
     {urls.map(s=><div className="radio-row" key={s.url}>

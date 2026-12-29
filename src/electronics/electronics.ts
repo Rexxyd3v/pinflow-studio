@@ -15,7 +15,7 @@ export function motorThermal(old:number,amps:number,ohms:number,dt:number){
   // Representative small brushed motor. Not a manufacturer's thermal rating.
   return ambient+(old-ambient)*Math.exp(-dt/35)+amps*amps*ohms*24*(-Math.expm1(-dt/35));
 }
-export function outputRating(kind:string){return kind==='uno'||kind==='mega'||kind==='nano'?20:kind==='nodeWifi'?12:40;}
+export function outputRating(kind:string){return kind==='unoWifi'?8:kind==='uno'||kind==='mega'||kind==='nano'?20:40;}
 export function pinLoads(currents:number[],kind:string){
   const source=currents.filter(i=>i>0).reduce((s,i)=>s+i,0);
   const sink=-currents.filter(i=>i<0).reduce((s,i)=>s+i,0);

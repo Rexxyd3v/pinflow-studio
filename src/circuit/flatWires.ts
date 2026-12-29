@@ -1,5 +1,6 @@
+import {isStrip} from './pinStrip.ts';
 import {isBareSensor,isSensor,isProbeKit,sensors} from '../electronics/sensors.ts';
-import {contactBoxes} from './bench.ts';
+import {placedBounds,topOf,contactBoxes,dhtMount} from './bench.ts';
 import {isTransistor} from '../electronics/transistors.ts';
 import {isLogic} from '../electronics/logicIC.ts';
 import {resistorPackage} from '../electronics/componentValues.ts';
@@ -23,10 +24,34 @@ function terrain(layout:Layout) {
     const kind=kindOf(key);
     const [w,d]=boundsOf(key,p.turn);
     const add=(w:number,d:number,top:number,cost:number)=>surfaces.push({x:p.x,z:p.z,w,d,top:top+(p.deck||p.rise?lift(key,p):0),cost});
-    if(kind==='parcel')add(w,d,54,45);
+    if(kind==='lBridge'||kind==='tbBridge'||kind==='pcaPwm'||kind==='tft'||kind==='boost'){
+      const center=kind==='tft'&&p.holes?worldPoint(p,{x:0,z:26}):p;
+      surfaces.push({x:center.x,z:center.z,w,d,top:topOf(key,p),cost:18});
+    }
+    else if(isStrip(kind)){
+      const [width,depth]=placedBounds(key,p);
+      add(width,depth,topOf(key,p)-lift(key,p),14);
+    }
+    else if(kind==='router'){
+      add(w,d,39,60);
+      const back=worldPoint(p,{x:0,z:-60});
+      surfaces.push({...back,w:(p.turn??0)%2?9:w,d:(p.turn??0)%2?d:9,top:194+lift(key,p),cost:90});
+    }
+    else if(kind==='irRemote')add(w,d,7.5,50);
+    else if(kind==='keypad')contactBoxes(key,p).forEach((box,i)=>
+      surfaces.push({...box,top:(i?3.3:1.4)+lift(key,p),cost:i?8:50}));
+    else if(kind==='scalePan'||kind==='scaleBase')add(w,d,topOf(key,p)-lift(key,p),30);
+    else if(kind==='parcel')add(w,d,54,45);
     else if(isChassis(key))add(w,d,deckTop,0);
+    // The axle sits under the deck, but the tread sweeps above it.
+    // Reserve the full rotating envelope, including the jumper insulation.
+    else if(kind==='wheel')add(w+.65,d+.65,66,55);
     else if(p.deck&&lift(key,p)<deckTop)continue;
     else if(isBoard(key)) add(w,d,8.15,0);
+    else if(kind==='dhtBlue'&&p.holes){
+      const [box]=contactBoxes(key,p);
+      surfaces.push({...box,top:dhtMount.top+lift(key,p),cost:30});
+    }
     else if(kind==='sdModule'&&p.holes){
       const center=worldPoint(p,{x:0,z:-.84});
       const side=(p.turn??0)%2;
@@ -44,7 +69,7 @@ function terrain(layout:Layout) {
     else if(kind==='stepStick'||kind==='dfPlayer') add(w,d,p.holes?14.2:23.2,16);
     else if(kind==='nano') add(w,d,p.holes?21:p.flipped?24:31,16);
     else if(isCarrier(kind)) add(w,d,p.holes||p.flipped?16:26,16);
-    else if(kind==='uno'||kind==='mega') {
+    else if(kind==='uno'||kind==='unoWifi'||kind==='mega') {
       add(w,d,12.5,2.5);
       add(w-4,d-6,16,5);
     } else if(kind==='servo') {
@@ -54,7 +79,6 @@ function terrain(layout:Layout) {
     else if(isHolder(kind)) add(w,d,20.5,16);
     else if(kind==='driver')add(w,d,12,16);
     else if(kind==='ttMotor')add(w,d,(p.wheel||p.rearWheel)?45:24,28);
-    else if(kind==='wheel')add(w,d,66,55);
     else if(kind==='buck'||kind==='relay') add(w,d,kind==='buck'?13:18,16);
     else if(!p.holes&&hasLeads(kind)){
       const shape=leadShape(kind,p,true);
@@ -125,11 +149,11 @@ export function wireEnd(layout:Layout,wire:Wire,id:string){
   const dir=seat.direction;
   // A bare conductor can enter a socket, drilled pad or screw terminal.
   // Exposed male headers still need a female adapter.
-  const bare=socket.leg!==undefined||!!wire.solid&&!seat.female;
+  const bare=socket.leg!==undefined||kindOf(socket.part)==='loadCell'||!!wire.solid&&!seat.female;
   let space=Infinity;
   // A single row of downward headers exits towards the short PCB edge.
   // Splitting the row laterally puts the middle wire inside its neighbours.
-  const singleRow=isOled(kindOf(socket.part))||kindOf(socket.part)==='pir';
+  const singleRow=kindOf(socket.part)==='tft'||isOled(kindOf(socket.part))||kindOf(socket.part)==='pir';
   const outward=dir.y<0?worldPoint({...base,x:0,z:0},singleRow?{x:0,z:-1}:isLogic(kindOf(socket.part))?{x:0,z:Math.sign(socket.z)}:{x:Math.sign(socket.x),z:0}):dir;
   const exitY=dir.y<0?lift(socket.part,base)+1.35:seat.y;
   if(dir.y<=0)for(const [key,p] of Object.entries(layout.parts)){
@@ -142,13 +166,14 @@ export function wireEnd(layout:Layout,wire:Wire,id:string){
     const near=x*outward.x+z*outward.z-(outward.x?w:d);
     if(near>=0)space=Math.min(space,near);
   }
-  const length=bare?(dir.y ? .58 : 1.35):13.4;
+  const compact=kindOf(socket.part)==='hxAmp'&&base.support&&kindOf(base.support)==='scaleBase';
+  const length=bare?(dir.y ? .58 : 1.35):compact?8.6:13.4;
   // The shell is rigid. Only the bend radius can change near a PCB.
   const missing=dir.y===0?Math.max(0,length+1.55-space):0;
   const underReach=Math.min(singleRow?6.6:4.4,Math.max(.5,space-1.5));
   const elbow=Math.min(bare?2:4.8,Math.max(.1,space-length-1.45));
   const tip=new Vector3(seat.x+dir.x*length,seat.y+dir.y*length,seat.z+dir.z*length);
-  return {seat,tip,length,elbow,bare,underReach,outward,missing};
+  return {seat,tip,length,elbow,bare,underReach,outward,missing,compact,extension:Math.max(0,space-length-elbow-1.45)};
 }
 
 // Keep older designs editable. A constrained end can be moved away from an
@@ -184,20 +209,95 @@ function nearby<T extends XY>(items:T[],pad:number,size?:(item:T)=>[number,numbe
   return (x:number,z:number)=>cells.get(index(x))?.get(index(z))??empty;
 }
 
+// Sample only nearby cable spans. At a crossing, displace a short section
+// along the common normal instead of pushing each vertex to a different
+// side of the obstacle. Preserve both connector tips and user bends.
+function cableLanes(){
+  type Sample={p:Vector3;axis:Vector3};
+  const cells=new Map<number,Sample[]>();
+  const cellId=(x:number,z:number)=>Math.floor(x/4)*1048576+Math.floor(z/4);
+  const sample=(points:Vector3[])=>{
+    const curve=jumperCurve(points);
+    return curve.getSpacedPoints(Math.min(8192,Math.max(8,Math.ceil(curve.getLength()/.75))));
+  };
+  function reserve(points:Vector3[]){
+    const path=sample(points);
+    path.forEach((p,i)=>{
+      const axis=new Vector3().subVectors(path[Math.min(i+1,path.length-1)],path[Math.max(0,i-1)]).normalize();
+      const key=cellId(p.x,p.z);
+      let bucket=cells.get(key);
+      if(!bucket)cells.set(key,bucket=[]);
+      bucket.push({p,axis});
+    });
+  }
+  function separate(points:Vector3[]){
+    if(!cells.size)return;
+    const path=sample(points);
+    let changed=false;
+    const delta=new Vector3(),normal=new Vector3();
+    for(let pass=0;pass<10;pass++){
+      let clear=true;
+      for(let i=1;i<path.length-1;i++){
+        const p=path[i];
+        let hit:Sample|undefined,best=1.82**2;
+        for(let x=-4;x<=4;x+=4)for(let z=-4;z<=4;z+=4){
+          const bucket=cells.get(cellId(p.x+x,p.z+z));
+          if(bucket)for(const s of bucket){
+            const d=s.p.distanceToSquared(p);
+            if(d<best){best=d;hit=s;}
+          }
+        }
+        if(!hit)continue;
+        clear=false;
+        changed=true;
+        delta.subVectors(p,hit.p);
+        normal.subVectors(path[i+1],path[i-1]).normalize().cross(hit.axis);
+        if(normal.lengthSq()<.04)normal.copy(delta).addScaledVector(hit.axis,-delta.dot(hit.axis));
+        if(normal.lengthSq()<1e-8)normal.set(1,0,0);
+        normal.normalize();
+        if(normal.dot(delta)<0)normal.negate();
+        const push=1.94-normal.dot(delta);
+        for(let j=Math.max(1,i-7);j<=Math.min(path.length-2,i+7);j++){
+          const weight=(1+Math.cos((j-i)*Math.PI/8))*.5;
+          path[j].addScaledVector(normal,weight*push);
+        }
+      }
+      if(clear)break;
+    }
+    if(changed)points.splice(0,points.length,...path);
+  }
+  return {reserve,separate};
+}
+
 export function flatRouter(layout:Layout) {
+  const lanes=cableLanes();
   const blocks=terrain(layout);
+  const columns=new Map<string,{id:string;y:number;limit:number}[]>();
   const pins=layout.wires.flatMap(w=>[w.a,w.b].flatMap(id=>{
     const s=byId.get(id);
     if(!s) return [];
     const base=layout.parts[s.part];
     if(!base)return [];
-    const {seat,length:reach}=wireEnd(layout,w,id)!;
+    const {seat,length:reach,elbow,extension}=wireEnd(layout,w,id)!;
     const d=seat.direction;
+    if(!d.y){
+      const column=s.part+' '+cell(seat.x,seat.z);
+      const row=columns.get(column)??[];
+      row.push({id,y:seat.y,limit:extension});
+      columns.set(column,row);
+    }
     // The full plug housing occupies a segment, not a point at the socket.
-    const length=d.y===0?Math.ceil(reach):0;
+    const length=d.y===0?Math.ceil(reach+elbow):0;
     return Array.from({length:length+1},(_,n)=>({id,x:seat.x+d.x*n,z:seat.z+d.z*n,
-      y:seat.y+Math.max(0,d.y)*reach}));
+      y:seat.y+Math.max(0,d.y)*reach+(n>reach?elbow:0)}));
   }));
+  // On vertical headers, lower sockets need longer exits so their
+  // elbows rise behind, rather than through, the next socket's cable.
+  const reachByPin=new Map<string,number>();
+  for(const row of columns.values())if(row.length>1){
+    row.sort((a,b)=>b.y-a.y);
+    row.forEach(({id,limit},i)=>reachByPin.set(id,Math.min(limit,i*2.65)));
+  }
   const surfaces=nearby(blocks,2,s=>[s.w,s.d]);
   const contacts=nearby(pins,3.5);
   const occupied=new Map<string,number>();
@@ -211,7 +311,8 @@ export function flatRouter(layout:Layout) {
       const dir=seat.direction;
       if(dir.y)return {anchor:tip,lead:[] as Vector3[]};
       const scale=elbow/4.8;
-      const at=(r:number,y:number)=>new Vector3(tip.x+dir.x*r*scale,tip.y+y*scale,tip.z+dir.z*r*scale);
+      const ext=reachByPin.get(id)??0;
+      const at=(r:number,y:number)=>new Vector3(tip.x+dir.x*(r*scale+ext),tip.y+y*scale,tip.z+dir.z*(r*scale+ext));
       const lead=[tip.clone(),at(2,0),at(3.1,.22),at(4,.88),at(4.6,1.85),at(4.8,3)];
       return {lead,anchor:at(4.8,4.2)};
     }
@@ -233,7 +334,11 @@ export function flatRouter(layout:Layout) {
           const x=a.x+(b.x-a.x)*j/steps,z=a.z+(b.z-a.z)*j/steps;
           if(cost>=best)return cost;
           for(const s of surfaces(x,z)) if(s.cost && Math.abs(x-s.x)<s.w+1.4 && Math.abs(z-s.z)<s.d+1.4) cost+=s.cost;
-          for(const p of contacts(x,z)) if(p.id!==wire.a&&p.id!==wire.b&&(p.x-x)**2+(p.z-z)**2<5) cost+=12;
+          for(const p of contacts(x,z)) if(p.id!==wire.a&&p.id!==wire.b){
+            const gap=(p.x-x)**2+(p.z-z)**2;
+            // A neighbour's wire must leave its housing before it can bend.
+            if(gap<5)cost+=gap<3.6?160:12;
+          }
           if(occupied.has(cell(x,z))) cost+=8;
         }
       }
@@ -263,7 +368,7 @@ export function flatRouter(layout:Layout) {
       let y=raised?Math.min(peak,low+2+near*Math.max(1.6,2*(peak-low)/Math.max(span,8))):.85;
       for(const s of surfaces(x,z)) if(Math.abs(x-s.x)<s.w+1.3 && Math.abs(z-s.z)<s.d+1.3)
         y=Math.max(y,s.top+.95);
-      for(const p of contacts(x,z)) if(p.id!==wire.a&&p.id!==wire.b&&(p.x-x)**2+(p.z-z)**2<5) y=Math.max(y,p.y+2.25);
+      for(const p of contacts(x,z)) if(p.id!==wire.a&&p.id!==wire.b&&(p.x-x)**2+(p.z-z)**2<5) y=Math.max(y,p.y+4.2);
       y=Math.max(y,(occupied.get(cell(x,z))??-2)+1.8);
       points.push(new Vector3(x,y,z));
     };
@@ -326,10 +431,16 @@ export function flatRouter(layout:Layout) {
     points.unshift(...head.lead);
     points.push(...tail.lead.reverse());
     for(let i=0;i<knots.length;i++)knots[i]+=head.lead.length;
+    if(!manual)lanes.separate(points);
     reserve(points);
     return {points,knots};
   }
+  // A floating jumper is always last. Its moving tail should never claim
+  // lanes on the next pointer event.
+  let transient=false;
   function reserve(points:readonly Vector3[]) {
+    if(transient)return;
+    if(points.length>=2)lanes.reserve(points.slice());
     const mark=(px:number,py:number,pz:number)=>{
       for(let x=-1;x<=1;x++) for(let z=-1;z<=1;z++) {
         const key=cell(px+x,pz+z);
@@ -349,7 +460,7 @@ export function flatRouter(layout:Layout) {
       }
     }
   }
-  return Object.assign(route,{reserve});
+  return Object.assign(route,{reserve,separate:lanes.separate,preview(){transient=true;}});
 }
 
 // Both the renderer and the loss model follow the same 3D centreline,
@@ -362,6 +473,15 @@ export function jumperPath(next:Layout,wire:Wire,route:ReturnType<typeof flatRou
     const dir=d?new Vector3(d.x,d.y,d.z):new Vector3(0,1,0);
     const point=preview??new Vector3();
     const tip=profile?.tip??point.clone();
+    if(socket&&profile?.compact){
+      const amp=next.parts[socket.part];
+      const side=worldPoint({...amp,x:0,z:0},{x:Math.sign(socket.x),z:0});
+      const at=(r:number,h:number)=>new Vector3(tip.x+side.x*r,tip.y+h,tip.z+side.z*r);
+      // Low-profile sockets and a right-angle turn under the clear pan.
+      const elbow=[tip,at(.25,1.4),at(1.35,2.63),at(3.2,3.1)];
+      if(socket.x>0)elbow.push(at(15,3),at(26,2.5));
+      return {tip:at(socket.x>0?32:5,2.47),dir:new Vector3(side.x,0,side.z),elbow};
+    }
     if(socket && dir.y<0) {
       // Bend the flexible tail under the board, then route outside the row.
       const p=next.parts[socket.part];
@@ -380,6 +500,50 @@ export function jumperPath(next:Layout,wire:Wire,route:ReturnType<typeof flatRou
   // Soldered TT leads pass through the long bumper slot to the
   // underside. Keep loose motors and manually bent jumpers editable.
   const source=byId.get(wire.a),dest=byId.get(wire.b);
+  const mountedAmp=[source,dest].find(s=>s&&kindOf(s.part)==='hxAmp'&&
+    kindOf(next.parts[s.part].support??'')==='scaleBase');
+  if(mountedAmp&&source&&dest&&!wire.bends?.length&&
+    kindOf((mountedAmp===source?dest:source).part)!=='loadCell'){
+    const root=next.parts[next.parts[mountedAmp.part].support!];
+    const amp=mountedAmp===source?left:right,other=mountedAmp===source?right:left;
+    const local=(x:number,y:number,z:number)=>{
+      const p=worldPoint(root,{x,z});
+      return new Vector3(p.x,lift(next.parts[mountedAmp.part].support!,root)+y,p.z);
+    };
+    const index=mountedAmp.id.split(' ').at(-1)??'';
+    const lane=['VCC','GND','DT','SCK'].indexOf(index);
+    const x=-27+Math.max(0,lane)*2;
+    const edge=local(x,15.4,65);
+    const points=[amp.tip,...amp.elbow.slice(1),local(x,15.4,43),local(x,15.4,56),edge,
+      other.tip,...other.elbow.slice().reverse()];
+    if(mountedAmp!==source)points.reverse();
+    const lanes=jumperCurve(points).getSpacedPoints(100);
+    route.reserve(lanes);
+    return {points,lanes,knots:[] as number[],motorLead:false};
+  }
+  if(source&&dest&&!wire.bends?.length){
+    const reverse=kindOf(source.part)==='hxAmp';
+    const [cell,amp]=reverse?[dest,source]:[source,dest];
+    const beam=next.parts[cell.part],module=next.parts[amp.part];
+    if(kindOf(cell.part)==='loadCell'&&kindOf(amp.part)==='hxAmp'&&amp.x<0&&beam.support&&
+      beam.support===module.support&&kindOf(beam.support)==='scaleBase'){
+      const root=next.parts[beam.support];
+      const at=(x:number,y:number,z:number)=>{
+        const p=worldPoint(root,{x,z});
+        return new Vector3(p.x,lift(cell.part,beam)+y,p.z);
+      };
+      const lead=reverse?finish:start,plug=reverse?left:right;
+      const lane=cell.x/3.81;
+      const points=[lead,at(cell.x,2.25,44),at(cell.x-1,3.7,46+lane),
+        at(-6+lane*2.55,7.1,45+lane),at(-8+lane*1.65,10.7,39+lane),
+        at(-7+lane*1.35,13.1,30-amp.z),
+        plug.tip,...plug.elbow.slice().reverse()];
+      if(reverse)points.reverse();
+      const lanes=jumperCurve(points).getSpacedPoints(70);
+      route.reserve(lanes);
+      return {points,lanes,knots:[] as number[],motorLead:false};
+    }
+  }
   const motor=dest&&next.parts[dest.part],driver=source&&next.parts[source.part];
   if(source&&dest&&kindOf(source.part)==='driver'&&source.entry==='clamp'&&kindOf(dest.part)==='ttMotor'
     &&motor?.deck&&driver?.deck===motor.deck&&!wire.bends?.length){
@@ -392,19 +556,20 @@ export function jumperPath(next:Layout,wire:Wire,route:ReturnType<typeof flatRou
     };
     const spec=chassisSpec(kindOf(motor.deck));
     const slot=sign*spec.slot;
-    const lane=sign<0?22+side:18-side;
+    const lane=sign<0?24+side:21-side;
     const dir=right.dir;
     const contact=socketPoint(next.parts[dest.part],dest,true);
     const anchor=new Vector3(contact.x,contact.y,contact.z);
     const row=side<0?-1:1;
     const offset=dest.id.endsWith('+')?1.2:-1.2;
-    const low=29+offset;
+    const low=29+offset+(sign>0?row*2.8:0);
     // Run inside the encoder discs until the wires turn out to the motor cans.
     const channel=(spec.motorZ-22)*row+offset;
     const points=[start,start.clone().addScaledVector(left.dir,4),local(slot*.98,53,lane),
       local(slot,48,lane),local(slot,43,lane),local(slot*.94,low,lane),
       local(slot*.75,low,channel),local(slot*.3,low,channel),
-      anchor.clone().addScaledVector(dir,7).setY(low),anchor.clone().addScaledVector(dir,3),anchor];
+      anchor.clone().addScaledVector(dir,5).setY(29+offset*2.25),anchor.clone().addScaledVector(dir,2.5),anchor];
+    route.separate(points);
     const samples=jumperCurve(points).getSpacedPoints(120);
     route.reserve(samples);
     return {points,lanes:samples,knots:[] as number[],motorLead:true};

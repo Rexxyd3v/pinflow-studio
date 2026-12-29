@@ -1,0 +1,408 @@
+{
+  "formatVersion": 1,
+  "name": "Uno TFT ST7735 Demo",
+  "board": "uno",
+  "boardConfiguration": {
+    "fqbn": "arduino:avr:uno"
+  },
+  "workspace": {
+    "blocks": {
+      "languageVersion": 0,
+      "blocks": [
+        {
+          "type": "pf_cpp_sketch",
+          "x": 30,
+          "y": 25,
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "pf_cpp_raw",
+                "fields": {
+                  "CODE": "#include <SPI.h>\n#include <Adafruit_GFX.h>\n#include <Adafruit_ST7735.h>\n\n// Uno R3: SDA (MOSI) D11, SCK D13, CS D10, DC D9, RES D8.\n// Use a 5 V compatible breakout or level shifters on physical hardware.\nAdafruit_ST7735 tft(10, 9, 8);\n\n"
+                },
+                "next": {
+                  "block": {
+                    "type": "pf_cpp_function",
+                    "fields": {
+                      "NAME": "setup",
+                      "HEAD": "void setup() {"
+                    },
+                    "inputs": {
+                      "DO": {
+                        "block": {
+                          "type": "pf_cpp_call",
+                          "fields": {
+                            "BEFORE": "\n  ",
+                            "NAME": "tft.initR",
+                            "SPACE": "",
+                            "ARGS": "INITR_BLACKTAB",
+                            "AFTER": ";"
+                          },
+                          "next": {
+                            "block": {
+                              "type": "pf_cpp_call",
+                              "fields": {
+                                "BEFORE": "\n  ",
+                                "NAME": "tft.setRotation",
+                                "SPACE": "",
+                                "ARGS": "1",
+                                "AFTER": ";"
+                              },
+                              "next": {
+                                "block": {
+                                  "type": "pf_cpp_call",
+                                  "fields": {
+                                    "BEFORE": "\n  ",
+                                    "NAME": "tft.fillScreen",
+                                    "SPACE": "",
+                                    "ARGS": "ST77XX_BLACK",
+                                    "AFTER": ";"
+                                  },
+                                  "next": {
+                                    "block": {
+                                      "type": "pf_cpp_call",
+                                      "fields": {
+                                        "BEFORE": "\n  ",
+                                        "NAME": "tft.setTextWrap",
+                                        "SPACE": "",
+                                        "ARGS": "false",
+                                        "AFTER": ";"
+                                      },
+                                      "next": {
+                                        "block": {
+                                          "type": "pf_cpp_call",
+                                          "fields": {
+                                            "BEFORE": "\n  ",
+                                            "NAME": "tft.setTextSize",
+                                            "SPACE": "",
+                                            "ARGS": "2",
+                                            "AFTER": ";"
+                                          },
+                                          "next": {
+                                            "block": {
+                                              "type": "pf_cpp_call",
+                                              "fields": {
+                                                "BEFORE": "\n  ",
+                                                "NAME": "tft.setTextColor",
+                                                "SPACE": "",
+                                                "ARGS": "ST77XX_CYAN",
+                                                "AFTER": ";"
+                                              },
+                                              "next": {
+                                                "block": {
+                                                  "type": "pf_cpp_call",
+                                                  "fields": {
+                                                    "BEFORE": "\n  ",
+                                                    "NAME": "tft.setCursor",
+                                                    "SPACE": "",
+                                                    "ARGS": "8, 10",
+                                                    "AFTER": ";"
+                                                  },
+                                                  "next": {
+                                                    "block": {
+                                                      "type": "pf_cpp_call",
+                                                      "fields": {
+                                                        "BEFORE": "\n  ",
+                                                        "NAME": "tft.print",
+                                                        "SPACE": "",
+                                                        "ARGS": "F(\"PinFlow TFT\")",
+                                                        "AFTER": ";"
+                                                      },
+                                                      "next": {
+                                                        "block": {
+                                                          "type": "pf_cpp_call",
+                                                          "fields": {
+                                                            "BEFORE": "\n  ",
+                                                            "NAME": "tft.drawFastHLine",
+                                                            "SPACE": "",
+                                                            "ARGS": "8, 32, 144, ST77XX_WHITE",
+                                                            "AFTER": ";\n"
+                                                          }
+                                                        }
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "next": {
+                      "block": {
+                        "type": "pf_cpp_raw",
+                        "fields": {
+                          "CODE": "\n\n"
+                        },
+                        "next": {
+                          "block": {
+                            "type": "pf_cpp_function",
+                            "fields": {
+                              "NAME": "loop",
+                              "HEAD": "void loop() {"
+                            },
+                            "inputs": {
+                              "DO": {
+                                "block": {
+                                  "type": "pf_cpp_raw",
+                                  "fields": {
+                                    "CODE": "\n  static unsigned long previous = 0;"
+                                  },
+                                  "next": {
+                                    "block": {
+                                      "type": "pf_cpp_raw",
+                                      "fields": {
+                                        "CODE": "\n  static int value = 0;"
+                                      },
+                                      "next": {
+                                        "block": {
+                                          "type": "pf_cpp_raw",
+                                          "fields": {
+                                            "CODE": "\n  static int step = 5;"
+                                          },
+                                          "next": {
+                                            "block": {
+                                              "type": "pf_cpp_raw",
+                                              "fields": {
+                                                "CODE": "\n  if (millis() - previous < 100) return;"
+                                              },
+                                              "next": {
+                                                "block": {
+                                                  "type": "pf_cpp_call",
+                                                  "fields": {
+                                                    "BEFORE": "\n  previous = ",
+                                                    "NAME": "millis",
+                                                    "SPACE": "",
+                                                    "ARGS": "",
+                                                    "AFTER": ";"
+                                                  },
+                                                  "next": {
+                                                    "block": {
+                                                      "type": "pf_cpp_call",
+                                                      "fields": {
+                                                        "BEFORE": "\n  ",
+                                                        "NAME": "tft.fillRect",
+                                                        "SPACE": "",
+                                                        "ARGS": "8, 43, 144, 20, ST77XX_BLACK",
+                                                        "AFTER": ";"
+                                                      },
+                                                      "next": {
+                                                        "block": {
+                                                          "type": "pf_cpp_call",
+                                                          "fields": {
+                                                            "BEFORE": "\n  ",
+                                                            "NAME": "tft.setCursor",
+                                                            "SPACE": "",
+                                                            "ARGS": "8, 43",
+                                                            "AFTER": ";"
+                                                          },
+                                                          "next": {
+                                                            "block": {
+                                                              "type": "pf_cpp_call",
+                                                              "fields": {
+                                                                "BEFORE": "\n  ",
+                                                                "NAME": "tft.setTextColor",
+                                                                "SPACE": "",
+                                                                "ARGS": "ST77XX_YELLOW",
+                                                                "AFTER": ";"
+                                                              },
+                                                              "next": {
+                                                                "block": {
+                                                                  "type": "pf_cpp_call",
+                                                                  "fields": {
+                                                                    "BEFORE": "\n  ",
+                                                                    "NAME": "tft.print",
+                                                                    "SPACE": "",
+                                                                    "ARGS": "value",
+                                                                    "AFTER": ";"
+                                                                  },
+                                                                  "next": {
+                                                                    "block": {
+                                                                      "type": "pf_cpp_call",
+                                                                      "fields": {
+                                                                        "BEFORE": "\n  ",
+                                                                        "NAME": "tft.drawRect",
+                                                                        "SPACE": "",
+                                                                        "ARGS": "8, 76, 144, 20, ST77XX_WHITE",
+                                                                        "AFTER": ";"
+                                                                      },
+                                                                      "next": {
+                                                                        "block": {
+                                                                          "type": "pf_cpp_call",
+                                                                          "fields": {
+                                                                            "BEFORE": "\n  ",
+                                                                            "NAME": "tft.fillRect",
+                                                                            "SPACE": "",
+                                                                            "ARGS": "10, 78, 140, 16, ST77XX_BLACK",
+                                                                            "AFTER": ";"
+                                                                          },
+                                                                          "next": {
+                                                                            "block": {
+                                                                              "type": "pf_cpp_map",
+                                                                              "fields": {
+                                                                                "BEFORE": "\n  int width = ",
+                                                                                "NAME": "map",
+                                                                                "SPACE": "",
+                                                                                "ARGS": "value, 0, 100, 0, 140",
+                                                                                "AFTER": ";"
+                                                                              },
+                                                                              "next": {
+                                                                                "block": {
+                                                                                  "type": "pf_cpp_raw",
+                                                                                  "fields": {
+                                                                                    "CODE": "\n  if (width > 0) tft.fillRect(10, 78, width, 16, ST77XX_GREEN);"
+                                                                                  },
+                                                                                  "next": {
+                                                                                    "block": {
+                                                                                      "type": "pf_cpp_raw",
+                                                                                      "fields": {
+                                                                                        "CODE": "\n  value += step;"
+                                                                                      },
+                                                                                      "next": {
+                                                                                        "block": {
+                                                                                          "type": "pf_cpp_raw",
+                                                                                          "fields": {
+                                                                                            "CODE": "\n  if (value >= 100 || value <= 0) step = -step;\n"
+                                                                                          }
+                                                                                        }
+                                                                                      }
+                                                                                    }
+                                                                                  }
+                                                                                }
+                                                                              }
+                                                                            }
+                                                                          }
+                                                                        }
+                                                                      }
+                                                                    }
+                                                                  }
+                                                                }
+                                                              }
+                                                            }
+                                                          }
+                                                        }
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            "next": {
+                              "block": {
+                                "type": "pf_cpp_raw",
+                                "fields": {
+                                  "CODE": "\n"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "pinConfiguration": {},
+  "requiredLibraries": [
+    "Adafruit GFX Library",
+    "Adafruit ST7735 and ST7789 Library"
+  ],
+  "metadata": {
+    "createdAt": "2026-12-28T14:30:08.803Z",
+    "updatedAt": "2026-12-28T14:30:08.803Z"
+  },
+  "code": "#include <SPI.h>\n#include <Adafruit_GFX.h>\n#include <Adafruit_ST7735.h>\n\n// Uno R3: SDA (MOSI) D11, SCK D13, CS D10, DC D9, RES D8.\n// Use a 5 V compatible breakout or level shifters on physical hardware.\nAdafruit_ST7735 tft(10, 9, 8);\n\nvoid setup() {\n  tft.initR(INITR_BLACKTAB);\n  tft.setRotation(1);\n  tft.fillScreen(ST77XX_BLACK);\n  tft.setTextWrap(false);\n  tft.setTextSize(2);\n  tft.setTextColor(ST77XX_CYAN);\n  tft.setCursor(8, 10);\n  tft.print(F(\"PinFlow TFT\"));\n  tft.drawFastHLine(8, 32, 144, ST77XX_WHITE);\n}\n\nvoid loop() {\n  static unsigned long previous = 0;\n  static int value = 0;\n  static int step = 5;\n  if (millis() - previous < 100) return;\n  previous = millis();\n  tft.fillRect(8, 43, 144, 20, ST77XX_BLACK);\n  tft.setCursor(8, 43);\n  tft.setTextColor(ST77XX_YELLOW);\n  tft.print(value);\n  tft.drawRect(8, 76, 144, 20, ST77XX_WHITE);\n  tft.fillRect(10, 78, 140, 16, ST77XX_BLACK);\n  int width = map(value, 0, 100, 0, 140);\n  if (width > 0) tft.fillRect(10, 78, width, 16, ST77XX_GREEN);\n  value += step;\n  if (value >= 100 || value <= 0) step = -step;\n}\n",
+  "circuit": {
+    "parts": {
+      "uno": {
+        "x": -62,
+        "z": 17
+      },
+      "breadboard": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "resistor": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "led": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "tft": {
+        "x": 51,
+        "z": -16
+      }
+    },
+    "wires": [
+      {
+        "a": "GND 1",
+        "b": "TFT GND",
+        "color": "#303239"
+      },
+      {
+        "a": "5V",
+        "b": "TFT VCC",
+        "color": "#e43738"
+      },
+      {
+        "a": "D13",
+        "b": "TFT SCK",
+        "color": "#eaa615"
+      },
+      {
+        "a": "D11",
+        "b": "TFT SDA",
+        "color": "#159569"
+      },
+      {
+        "a": "D8",
+        "b": "TFT RES",
+        "color": "#8b5cf6"
+      },
+      {
+        "a": "D9",
+        "b": "TFT DC",
+        "color": "#2684e8"
+      },
+      {
+        "a": "D10",
+        "b": "TFT CS",
+        "color": "#e87924"
+      },
+      {
+        "a": "3V3",
+        "b": "TFT BL",
+        "color": "#e458a1"
+      }
+    ]
+  },
+  "view": "circuit"
+}

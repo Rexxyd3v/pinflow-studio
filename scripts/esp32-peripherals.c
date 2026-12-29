@@ -100,6 +100,27 @@ int __wrap_digitalRead(uint8_t p) {
   if(p>=40)return 0;
   uint32_t level=IO[48+p];
   if(!(MODE(p)&2)) {
+    // A closed matrix contact follows its peer's instantaneous drive state.
+    // The two low bits are the host level, upper bits skip GPIO 6 through 11.
+    uint32_t peers=level>>2;
+    if(peers){
+      bool high=false, pulledUp=false;
+      while(peers){
+        unsigned bit=__builtin_ctz(peers);
+        unsigned pin=bit<6?bit:bit+6;
+        peers&=peers-1;
+        if(pin>=34)continue;
+        unsigned mode=MODE(pin);
+        if(mode&2){
+          if(!writtenHigh[pin])return 0;
+          if(!(mode&16))high=true; // Released open-drain pins do not drive HIGH.
+        }
+        if(mode&4)pulledUp=true;
+      }
+      if(high||pulledUp||(p<34&&(MODE(p)&4)))return 1;
+      if(p<34&&(MODE(p)&8))return 0;
+      level&=3;
+    }
     if(level) return level==2;
     if(p<34 && (MODE(p)&12)) return !!(MODE(p)&4);
   }
@@ -186,9 +207,37 @@ int __wrap_i2cInit(uint8_t n,int8_t sda,int8_t scl,uint32_t hz){
 int __wrap_i2cDeinit(uint8_t n){clockHz=0;IO[5]=0;return ESP_OK;}
 int __wrap_i2cSetClock(uint8_t n,uint32_t hz){clockHz=hz;return ESP_OK;}
 int __wrap_i2cGetClock(uint8_t n,uint32_t *hz){*hz=clockHz;return ESP_OK;}
+// A repeated START can read back registers before the host drains its
+// event queue. Mirror just the register state for firmware-side reads.
+typedef struct {
+  uint8_t address, pointer, reg[256];
+} PwmChip;
+static PwmChip pwmChips[4];
+static PwmChip *pwmChip(uint16_t address){
+  if(address<64||address>127||!IO[1])return NULL;
+  uint32_t routes=(IO[1]-1)>>4;
+  for(int i=0;i<4;i++,routes>>=7){
+    PwmChip *chip=&pwmChips[i];
+    if((routes&127)!=address)continue;
+    if(chip->address!=address){
+      *chip=(PwmChip){.address=address,.reg={[0]=1,[1]=4,[5]=0xe0,[254]=30}};
+    }
+    return chip;
+  }
+  return NULL;
+}
+static void pwmRegister(PwmChip *chip,uint8_t byte){
+  uint8_t pos=chip->pointer,*r=chip->reg;
+  if(pos>=250&&pos<=253){
+    for(int i=0;i<16;i++)r[6+4*i+pos-250]=byte;
+  }
+  if(pos!=254||(r[0]&16))r[pos]=pos==254&&byte<3?3:byte;
+  if(r[0]&32)chip->pointer++;
+}
 static bool addressed(uint8_t n,uint16_t address){
-  if(n||(address!=0x27&&address!=0x3f&&address!=60&&address!=61)||!clockHz)return false;
+  if(n||(address!=0x27&&address!=0x3f&&address!=60&&address!=61&&(address<64||address>127))||!clockHz)return false;
   for(int i=0;i<200&&IO[4]!=IO[5];i++)vTaskDelay(1);
+  if(address>=64)return IO[4]==IO[5]&&pwmChip(address)!=NULL;
   return IO[4]==IO[5] && IO[1] && ((IO[1]-1)&(address==0x27?1:address==0x3f?2:address==60?4:8));
 }
 // The two mailboxes support up to 128 bytes in each direction. Writes
@@ -273,15 +322,19 @@ size_t __wrap_i2cSlaveWrite(uint8_t n,const uint8_t *buf,uint32_t len,uint32_t t
 }
 int __wrap_i2cWrite(uint8_t n,uint16_t address,const uint8_t *buf,size_t count,uint32_t timeout){
   if(!addressed(n,address))return transfer(n,address,buf,count,NULL,0,NULL);
+  PwmChip *chip=pwmChip(address);
   for(size_t i=0;i<count;i++){
     uint32_t head=IO[2];
     for(unsigned ms=0;head-IO[3]>=1024;ms++){
       if(ms>=timeout)return ESP_ERR_TIMEOUT;
       vTaskDelay(1);
     }
-    bool oled=address==60||address==61;
-    if(!oled)latch[address==0x3f]=buf[i];
-    IO[256+(head&1023)]=buf[i]|(address<<8)|((oled&&!i)?0x10000:0);
+    bool framed=address==60||address==61||chip;
+    if(chip){
+      if(i==0)chip->pointer=buf[i];
+      else pwmRegister(chip,buf[i]);
+    }else if(!framed)latch[address==0x3f]=buf[i];
+    IO[256+(head&1023)]=buf[i]|(address<<8)|((framed&&!i)?0x10000:0);
     IO[2]=head+1;
   }
   return ESP_OK;
@@ -289,7 +342,11 @@ int __wrap_i2cWrite(uint8_t n,uint16_t address,const uint8_t *buf,size_t count,u
 int __wrap_i2cRead(uint8_t n,uint16_t address,uint8_t *buf,size_t count,uint32_t timeout,size_t *read){
   if(!addressed(n,address))return transfer(n,address,NULL,0,buf,count,read);
   if(address==60||address==61){*read=0;return ESP_FAIL;}
-  for(size_t i=0;i<count;i++)buf[i]=latch[address==0x3f];
+  PwmChip *chip=pwmChip(address);
+  for(size_t i=0;i<count;i++){
+    buf[i]=chip?chip->reg[chip->pointer]:latch[address==0x3f];
+    if(chip&&(chip->reg[0]&32))chip->pointer++;
+  }
   *read=count;
   return ESP_OK;
 }

@@ -14,7 +14,7 @@ export function buzzerStates(result:Circuit,running:boolean,tones:Tones,phase:(p
     let ma=running?device.ma:0;
     let issue='',hz=0,level=0;
     if(!running) issue='Off';
-    else if(result.fault) issue='Supply fault';
+    else if(result.solverFault) issue='Supply fault';
     else if(device.rms)issue=''; // Audio comes from the decoded media.
     else if(bypassed) issue='Both leads on the same net';
     else if(changing.length>1) issue='Multiple changing signals';
@@ -23,7 +23,7 @@ export function buzzerStates(result:Circuit,running:boolean,tones:Tones,phase:(p
       const a=hi.buzzers[index],b=lo.buzzers[index];
       volts=Math.abs(a.volts-b.volts);
       ma=Math.max(a.ma,b.ma);
-      if(hi.fault || lo.fault) issue='Supply fault';
+      if(hi.solverFault || lo.solverFault) issue='Supply fault';
       else if(volts<.01) issue='No signal across leads';
       else if(active) issue='Use steady DC';
       else if(speaker){

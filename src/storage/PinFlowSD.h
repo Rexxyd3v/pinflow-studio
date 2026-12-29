@@ -21,6 +21,7 @@ public:
 static PFCardTransport pfCard;
 class File : public Stream {
   String pathName;
+  bool directory=false;
   unsigned generation=pfCard.generation;
   char access='r';
   unsigned long total=0,cursor=0;
@@ -29,16 +30,20 @@ class File : public Stream {
 public:
   File(){}
   File(String name,char mode='r'):pathName(name),access(mode){
-    if(name=="/"){if(mode!='r')close();return;}
+    if(name=="/"){if(mode!='r')close();else directory=true;return;}
+    if(name.length() && name[0]!='/')pathName="/"+name;
     char op=mode=='w'?'C':mode=='a'?'A':'S';
-    if(pfCard.request(op,0,name)!=4){close();return;}
+    int response=pfCard.request(op,0,pathName);
+    if(mode=='r' && response==5 && pfCard.data[4]==1){directory=true;return;}
+    if(response!=4){close();return;}
     memcpy(&total,pfCard.data,4);
     if(mode=='a')cursor=total;
   }
   operator bool() const{return pfCard.mounted&&generation==pfCard.generation&&pathName.length();}
-  const char* name() const{return pathName.c_str();}
-  bool isDirectory() const{return pathName=="/";}
-  void close(){pathName="";total=cursor=0;used=at=0;}
+  const char* name() const{return pathName.length()>1?pathName.c_str()+pathName.lastIndexOf('/')+1:pathName.c_str();}
+  const char* path() const{return pathName.c_str();}
+  bool isDirectory() const{return *this && directory;}
+  void close(){pathName="";directory=false;total=cursor=0;used=at=0;}
   unsigned long size() const{return total;}
   unsigned long position() const{return cursor;}
   bool seek(unsigned long n){if(n>total)return false;cursor=n;used=at=0;return true;}
@@ -85,7 +90,7 @@ public:
   void rewindDirectory(){cursor=0;}
   File openNextFile(){
     if(!isDirectory())return File();
-    int n=pfCard.request('L',cursor++,"");
+    int n=pfCard.request('L',cursor++,pathName);
     if(n<=0)return File();
     pfCard.data[n]=0;
     return File(String((char*)pfCard.data));
@@ -102,9 +107,15 @@ public:
   void end(){pfCard.mounted=false;}
   File open(String name,const char *mode=FILE_READ){
     if(!pfCard.mounted||!mode||!mode[0]||mode[1]||!strchr("rwa",mode[0]))return File();
-    if(name.length()>1&&name[0]=='/')name.remove(0,1);
+    while(name.length()>1&&name.endsWith("/"))name.remove(name.length()-1);
     return File(name,mode[0]);
   }
   bool exists(String path){return bool(open(path));}
+  bool mkdir(const String &path){return pfCard.mounted && pfCard.request('M',0,path)>=0;}
+  bool remove(const String &path){return pfCard.mounted && pfCard.request('D',0,path)>=0;}
+  bool rmdir(const String &path){return pfCard.mounted && pfCard.request('X',0,path)>=0;}
+  bool rename(const String &from,const String &to){
+    return pfCard.mounted && pfCard.request('N',0,from+"|"+to)>=0;
+  }
 };
 static PFStorage SD;

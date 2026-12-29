@@ -5,7 +5,7 @@ import {tabLabel} from '../editor/sketchTabs.ts';
 import type {Simulation} from '../simulation/useSimulation';
 
 type Props={url:string;sim:Simulation;board:string;hidden?:boolean};
-type Grant={key:string;rate:number;out:number[];channel:NonNullable<ReturnType<Simulation['claim']>>};
+type Grant={key:string;id:number;rate:number;out:number[];channel?:NonNullable<ReturnType<Simulation['claim']>>};
 type Reply={id:string;seq:number;request:boolean;ports:{token:string;open:boolean;baud:number;bytes:number[]}[]};
 let sequence=0;
 
@@ -29,8 +29,14 @@ export function VirtualUsb({url,sim,board,hidden=false}:Props){
     let id='',disposed=false,busy=0,deadline=0,backgroundWait=false;
     const grants=new Map<string,Grant>();
     function release(token:string){
-      grants.get(token)?.channel.close();
+      grants.get(token)?.channel?.close();
       grants.delete(token);
+    }
+    function attach(token:string,g:Grant){
+      return live.current.claim(g.key,g.id,bytes=>{
+        if(g.out.length+bytes.length>16384){release(token);show(tabLabel(g.key)+' buffer full');return;}
+        g.out.push(...bytes);
+      });
     }
     function reset(){
       for(const token of grants.keys())release(token);
@@ -51,11 +57,18 @@ export function VirtualUsb({url,sim,board,hidden=false}:Props){
       const seen=new Set<string>();
       for(const p of r.ports){
         const g=grants.get(p?.token);
-        if(!g||seen.has(p.token)||!g.channel.active())continue;
+        if(!g||seen.has(p.token))continue;
         if(!Array.isArray(p.bytes)||p.bytes.length>4096||!p.bytes.every(n=>Number.isInteger(n)&&n>=0&&n<=255))continue;
+        if(p.open===true){
+          if(!Number.isInteger(p.baud)||p.baud<=0||Math.abs(g.rate-p.baud)>p.baud*.04)continue;
+          g.channel??=attach(p.token,g);
+          if(!g.channel?.active()||(p.bytes.length&&!g.channel.send(Uint8Array.from(p.bytes))))continue;
+        }else{
+          g.channel?.close();
+          g.channel=undefined;
+          g.out.length=0;
+        }
         seen.add(p.token);
-        if(p.open===true&&Number.isInteger(p.baud)&&p.baud>0&&Math.abs(g.rate-p.baud)<=p.baud*.04&&p.bytes.length)
-          g.channel.send(Uint8Array.from(p.bytes));
       }
       for(const token of grants.keys())if(!seen.has(token))release(token);
     });
@@ -79,19 +92,17 @@ export function VirtualUsb({url,sim,board,hidden=false}:Props){
         const {key}=choice;
         const info=live.current.portFor(key);
         if(info.mounted&&info.baud&&info.id===choice.id){
-          const token=crypto.randomUUID();
-          const out:number[]=[];
-          const channel=live.current.claim(key,info.id!,bytes=>{
-            if(out.length+bytes.length>16384){release(token);show(tabLabel(key)+' buffer full');return;}
-            out.push(...bytes);
-          });
-          if(channel){grants.set(token,{key,rate:info.baud,out,channel});action=token;show('');}
+          const prior=[...grants].find(([,g])=>g.key===key&&g.id===info.id);
+          const token=prior?.[0]??crypto.randomUUID();
+          if(!prior)grants.set(token,{key,id:info.id!,rate:info.baud,out:[]});
+          action=token;
+          show('');
         }
       }
       const ports=[];
       for(const [token,g] of grants){
         const info=live.current.portFor(g.key);
-        if(!g.channel.active()||info.baud!==g.rate||!info.mounted){release(token);continue;}
+        if((g.channel&&!g.channel.active())||info.id!==g.id||info.baud!==g.rate||!info.mounted){release(token);continue;}
         ports.push({token,rate:g.rate,bytes:g.out.splice(0,4096),capacity:Math.max(0,4096-info.queued)});
       }
       void invoke('usb_exchange',{packet:{origin,id,seq,physical,answer:action,ports}})

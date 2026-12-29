@@ -1,7 +1,7 @@
 import {compileEsp,type Task,type Value} from './espLanguage.ts';
 import {EspLcd} from '../../electronics/lcd.ts';
 import {solveDC} from '../../electronics/dc.ts';
-import {wifiPins,espPins} from './espPins.ts';
+import {espPins} from './espPins.ts';
 import {echoDuration} from '../../electronics/digital.ts';
 import {kindOf,type Layout} from '../../circuit/bench.ts';
 import type {EspDrive} from './espDrive.ts';
@@ -23,20 +23,19 @@ function format(value:Value='',base?:number){
 
 export function espSketch(source:string,key:string){
   const kind=kindOf(key);
-  if(kind!=='espDev'&&kind!=='nodeMcu'&&kind!=='wroomU'&&kind!=='nodeWifi')fail('Expected an ESP board.');
-  const wifi=kind==='nodeWifi';
+  if(kind!=='espDev'&&kind!=='nodeMcu'&&kind!=='wroomU')fail('Expected an ESP board.');
   const pins=espPins(kind);
-  const defaults={key,sda:wifi?4:21,scl:wifi?5:22};
-  const constants:Record<string,number>=wifi?{...common,...wifiPins,ESP8266:1,ARDUINO_ARCH_ESP8266:1}:{...common,ESP32:1,ARDUINO_ARCH_ESP32:1,SDA:21,SCL:22,ADC_0db:0,ADC_2_5db:1,ADC_6db:2,ADC_11db:3,ADC_12db:3,INPUT_PULLDOWN:8,TX:1,RX:3,A0:36};
-  if(!wifi)['C','Cs','D','Eb','E','F','Fs','G','Gs','A','Bb','B'].forEach((note,i)=>constants['NOTE_'+note]=i);
-  if(!wifi)for(const p of pins)if(p.gpio!==undefined)constants['GPIO_NUM_'+p.gpio]=p.gpio;
+  const defaults={key,sda:21,scl:22};
+  const constants:Record<string,number>={...common,ESP32:1,ARDUINO_ARCH_ESP32:1,SDA:21,SCL:22,ADC_0db:0,ADC_2_5db:1,ADC_6db:2,ADC_11db:3,ADC_12db:3,INPUT_PULLDOWN:8,TX:1,RX:3,A0:36};
+  ['C','Cs','D','Eb','E','F','Fs','G','Gs','A','Bb','B'].forEach((note,i)=>constants['NOTE_'+note]=i);
+  for(const p of pins)if(p.gpio!==undefined)constants['GPIO_NUM_'+p.gpio]=p.gpio;
   source=source.replaceAll('\r\n','\n');
   const compile=compileEsp(source,constants,call);
   const channels=new Map<number,{hz:number;bits:number;duty:number}>();
   const inverted=new Set<number>();
   const fades=new Map<number,{from:number;to:number;start:number;duration:number;done?:string}>();
   const routes=new Map<number,number>();
-  let adcBits=wifi?10:12;
+  let adcBits=12;
   const rx:number[]=[],tx:number[]=[];
   const encoder=new TextEncoder(),decoder=new TextDecoder();
   let baud=0,timeout=1000,now=0,epoch=0,wait=0,frame=false,loader=false,started=false;
@@ -66,7 +65,7 @@ export function espSketch(source:string,key:string){
     gpio={};bus={...defaults};pwm={};tones={};servoPulseUs={};lcd=new EspLcd();
     echoes.clear();manual.clear();previousRise.clear();outputs.clear();openDrain.clear();ends.clear();rise.clear();triggers.clear();servos.clear();
     frequencies.clear();ranges.clear();attenuations.clear();adcMax=3.3;
-    inverted.clear();fades.clear();channels.clear();routes.clear();adcBits=wifi?10:12;
+    inverted.clear();fades.clear();channels.clear();routes.clear();adcBits=12;
     screens.clear();wireAddress=-1;wireData=[];wireRead=[];wireEnabled=true;wireClock=100000;wireTimeout=50;
     baud=wait=us=rx.length=0;decoder.decode();timeout=frequency=1000;range=255;
     started=loader=atLoopEnd=false;seed=1;interrupts.clear();enabled=true;program=compile.run();result=undefined;
@@ -83,7 +82,6 @@ export function espSketch(source:string,key:string){
   function pin(n:number,input=false){
     const p=pins.find(p=>p.gpio===n);
     if(!p)fail('GPIO'+n+' is unavailable or reserved for flash.');
-    if(wifi&&n===17)fail('A0 is analog input only.');
     if(p.inputOnly&&!input)fail('GPIO'+n+' is input only.');
     return n;
   }
@@ -186,7 +184,7 @@ export function espSketch(source:string,key:string){
       if(method==='attach'||method==='detach'){
         if(old){clearWave(old.pin);delete gpio[old.pin];servos.delete(obj);}
         if(method==='detach')return 0;
-        const n=pin(a),lo=b||(wifi?1000:544),hi=c||(wifi?2000:2400);
+        const n=pin(a),lo=b||544,hi=c||2400;
         if(lo<400||hi>2600||lo>=hi)fail('Invalid servo endpoints.');
         clearWave(n);outputs.delete(n);gpio[n]='low';servos.set(obj,{pin:n,lo,hi});
         servoPulseUs[n]=clamp(d||1500,lo,hi);
@@ -233,7 +231,7 @@ export function espSketch(source:string,key:string){
       screen.light=lcd.light;
       return 0;
     }
-    if(!wifi&&name.startsWith('ledc')){
+    if(name.startsWith('ledc')){
       const legacy=name.endsWith('Pin')||name==='ledcSetup';
       const byChannel=name==='ledcWriteChannel'||name==='ledcSetup'||!routes.has(a)&&channels.has(a)&&![ 'ledcAttach','ledcAttachChannel'].includes(name);
       const channel=name==='ledcAttachPin'?b:byChannel?a:routes.get(a);
@@ -294,7 +292,8 @@ export function espSketch(source:string,key:string){
       case 'noInterrupts':enabled=false;return 0;
       case 'detachInterrupt':interrupts.delete(pin(a,true));return 0;
       case 'attachInterrupt':{
-        if((pin(a,true)===16&&wifi)||typeof args[1]!=='string'||![1,2,3].includes(c))fail('Invalid interrupt pin, function or edge.');
+        pin(a,true);
+        if(typeof args[1]!=='string'||![1,2,3].includes(c))fail('Invalid interrupt pin, function or edge.');
         const high=board().contacts.find(p=>p.gpio===a)?.logic==='HIGH';
         interrupts.set(a,{mode:c,fn:args[1],high});return 0;
       }
@@ -302,14 +301,14 @@ export function espSketch(source:string,key:string){
         pin(a,b===0);manual.delete(a);rise.delete(a);clearWave(a);outputs.delete(a);openDrain.delete(a);
         if(b===0)delete gpio[a];
         else if(b===1||b===3){outputs.add(a);gpio[a]='low';if(b===3)openDrain.add(a);}
-        else if(b===2&&(!wifi||a!==16))gpio[a]='up';
-        else if((wifi&&b===4&&a===16)||(!wifi&&b===8))gpio[a]='down';
+        else if(b===2)gpio[a]='up';
+        else if(b===8)gpio[a]='down';
         else fail('Unsupported pull mode on GPIO'+a);
         return 0;
       case 'digitalWrite':write(a,!!b);return 0;
       case 'analogSetAttenuation':case 'analogSetPinAttenuation':{
         const local=name==='analogSetPinAttenuation',max=adcRanges[local?b:a];
-        if(wifi||!max)fail('Invalid ESP32 ADC attenuation.');
+        if(!max)fail('Invalid ESP32 ADC attenuation.');
         if(local){
           if(!pins.some(p=>p.gpio===a&&p.adc))fail('GPIO'+a+' has no ADC.');
           attenuations.set(a,max);
@@ -318,10 +317,10 @@ export function espSketch(source:string,key:string){
       }
       case 'analogSetWidth':
       case 'analogReadResolution':
-        if(wifi||a<1||a>16)fail('Unsupported ADC resolution.');
+        if(a<1||a>16)fail('Unsupported ADC resolution.');
         adcBits=a;return 0;
       case 'analogReadMilliVolts':case 'analogRead':case 'digitalRead':{
-        if(name!=='digitalRead'&&!pins.some(p=>p.gpio===a&&p.adc))fail(wifi?'Use A0 for analogRead.':'GPIO'+a+' has no ADC.');
+        if(name!=='digitalRead'&&!pins.some(p=>p.gpio===a&&p.adc))fail('GPIO'+a+' has no ADC.');
         if(name==='digitalRead'){
           pin(a,true);
           if(circuit().digital.sonar.some(s=>s.echo===a))return Number(!!echoes.get(a)?.raised);
@@ -329,7 +328,7 @@ export function espSketch(source:string,key:string){
         const contact=board().contacts.find(p=>p.gpio===a)!;
         if(contact.issue)fail(contact.issue);
         if(contact.v===undefined)fail(contact.name+' is floating. Check the wiring and common ground.');
-        const fullScale=wifi?3.2:attenuations.get(a)??adcMax;
+        const fullScale=attenuations.get(a)??adcMax;
         const mv=Math.round(clamp(contact.v,0,fullScale)*1000);
         if(name==='analogReadMilliVolts')return mv;
         if(name==='analogRead')return Math.round(mv/(1000*fullScale)*(2**adcBits-1));
@@ -530,7 +529,6 @@ export function espSketch(source:string,key:string){
         if(started)reset();
       }else{
         if(!started){
-          if(carrier.strapFault)fail('Boot straps require D4 HIGH and D8 LOW.');
           started=true;loader=carrier.bootLow;epoch=ms;
         }
         us=Math.max(us,(now-epoch)*1000);

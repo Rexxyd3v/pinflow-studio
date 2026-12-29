@@ -1,3 +1,4 @@
+import {routerList,type RouterList} from './router.ts';
 import {RadioSockets,type SocketBridge} from './radioSockets.ts';
 
 /** The regular compile/upload path always receives the original sketch. */
@@ -20,7 +21,7 @@ function fields(text:string,count:number){
   }
   return [...parts,text];
 }
-type Network={name:string;password:string;prefix:string};
+type Network={name:string;password:string;prefix:string;router?:string;uplink?:boolean;wpsUntil?:number};
 type Characteristic={uuid:string;service:string;flags:number;subscribed:boolean;value:string;bytes?:Uint8Array};
 export class RadioDevice {
   key:string;label:string;
@@ -65,17 +66,94 @@ const phone='@phone';
 export class RadioNetwork {
   devices=new Map<string,RadioDevice>();
   private sockets:RadioSockets;
-  private lan:Network={name:'PinFlow',password:'',prefix:'192.168.20.'};
+  private builtin:Network={name:'PinFlow',password:'',prefix:'192.168.20.',router:'',uplink:true};
+  private lans:Network[]=[this.builtin];
+  private routerConfig='';
+  private routerListeners=new Set<()=>void>();
+  onRouterChange(listener:()=>void){
+    this.routerListeners.add(listener);
+    return ()=>{this.routerListeners.delete(listener);};
+  }
+  private routerChanged(){for(const refresh of this.routerListeners)refresh();}
+  private online=true;
+  private desktop:boolean;
+  /** A circuit with no routers keeps the original open PinFlow network. */
+  configureRouters(parts:RouterList,online=true,newProject=false){
+    const settings=routerList(parts);
+    const config=JSON.stringify(settings);
+    if(!newProject&&this.routerConfig===config&&this.online===online)return;
+    this.online=online;
+    this.routerConfig=config;
+    if(newProject){this.disconnectWifi();this.manual=false;}
+    const previous=newProject?[]:this.lans;
+    const used=new Set([...this.devices.values()].map(d=>d.ap?.prefix));
+    const names=new Set([...this.devices.values()].map(d=>d.ap?.name));
+    const active=settings.filter(s=>{
+      if(!s.power||!s.wifi||names.has(s.ssid))return false;
+      names.add(s.ssid);
+      return true;
+    });
+    for(const n of previous)if(active.some(s=>s.key===n.router))used.add(n.prefix);
+    this.lans=settings.length?[]:[this.builtin];
+    for(const s of active){
+      const old=previous.find(n=>n.router===s.key);
+      let subnet=20;
+      while(used.has('192.168.'+subnet+'.'))subnet++;
+      if(!old&&subnet>254)break;
+      const prefix=old?.prefix??'192.168.'+subnet+'.';
+      used.add(prefix);
+      const net=old&&old.name===s.ssid&&old.password===s.password?old:
+        {router:s.key,name:s.ssid,password:s.password,prefix};
+      net.uplink=s.uplink;
+      this.lans.push(net);
+    }
+    this.associate();
+    this.routerChanged();
+  }
+  get hasRouter(){return !this.lans.includes(this.builtin);}
+  routerStatus(key:string){
+    const n=this.lans.find(net=>net.router===key);
+    return {
+      gateway:n?n.prefix+'1':'',
+      uplink:!!(n?.uplink&&this.desktop&&this.online),
+      wps:!!n&&(n.wpsUntil??0)>Date.now(),
+      preview:!!n&&this.client===n,
+      devices:n?[...this.devices.values()].filter(d=>d.network===n&&!!d.ip).map(d=>({label:d.label,ip:d.ip})):[],
+    };
+  }
+  startWps(key:string){
+    const net=this.lans.find(n=>n.router===key);
+    if(!net?.password)return false;
+    net.wpsUntil=Date.now()+120000;
+    this.routerChanged();
+    return true;
+  }
+  joinWps(name:string){
+    const net=this.lans.find(n=>n.name===name);
+    if(!net||(net.wpsUntil??0)<=Date.now()||!this.connectWifi(name,net.password))return false;
+    net.wpsUntil=0;
+    this.routerChanged();
+    return true;
+  }
+  stationHint(d:RadioDevice){
+    if(!d.join)return '';
+    const net=this.available().find(n=>n.name===d.join!.name);
+    if(!net)return this.hasRouter?'Network not found. Check router power, Wi-Fi and SSID.':'Network not found. Add a Wi-Fi router or use PinFlow with a blank password.';
+    if(net.password!==d.join.password)return 'Incorrect Wi-Fi password';
+    return d.ip||'Check the static IP and subnet';
+  }
   private client?:Network;
   private manual=false;
   wifiEnabled=true;
   bluetoothEnabled=true;
   private outbound?:OutboundHttp;
   constructor(outbound?:OutboundHttp,bridge?:SocketBridge){
+    this.desktop=!!(outbound||bridge);
     this.outbound=outbound;this.sockets=new RadioSockets(()=>this.devices.values(),bridge,d=>this.internet(d as RadioDevice));
   }
   private internet(d:RadioDevice,seen=new Set<RadioDevice>()):boolean{
-    if(d.network===this.lan)return true;
+    if(!d.ip)return false;
+    if(d.network?.router!==undefined)return this.online&&!!d.network.uplink;
     if(!d.network||seen.has(d))return false;
     seen.add(d);
     return [...this.devices.values()].some(router=>router.ap===d.network&&this.internet(router,seen));
@@ -93,9 +171,11 @@ export class RadioNetwork {
     }
     this.bluetoothEnabled=enabled;
   }
+  private available(){
+    return [...this.lans,...[...this.devices.values()].flatMap(d=>d.ap?[d.ap]:[])];
+  }
   private networks(){
-    const boards=[...this.devices.values()];
-    return [...(boards.some(d=>d.network===this.lan)?[this.lan]:[]),...boards.flatMap(d=>d.ap?[d.ap]:[])];
+    return this.available().filter(n=>n!==this.builtin||[...this.devices.values()].some(d=>d.network===n));
   }
   private networkAt(host:string){
     for(const d of this.devices.values()){
@@ -106,7 +186,8 @@ export class RadioNetwork {
   get wifiNetworks(){
     return (this.wifiEnabled?this.networks():[]).map(net=>({
       name:net.name,secured:!!net.password,connected:net===this.client,
-      gateway:net.prefix+'1',clientIP:net===this.client?net.prefix+(net===this.lan?'2':'254'):''
+      ...((net.wpsUntil??0)>Date.now()?{wps:true}:{}),
+      gateway:net.prefix+'1',clientIP:net===this.client?net.prefix+(net.router!==undefined?'2':'254'):''
     }));
   }
   wifiNetworkFor(host:string){
@@ -144,18 +225,20 @@ export class RadioNetwork {
   take(key:string){return this.devices.get(key)?.queue.shift()??'';}
   private associate(force?:RadioDevice){
     const devices=[...this.devices.values()];
-    const nets=[this.lan,...devices.flatMap(d=>d.ap?[d.ap]:[])];
+    const nets=this.available();
     for(const d of devices){
       const net=nets.find(n=>n!==d.ap&&n.name===d.join?.name&&n.password===d.join.password);
       if(d.network===net && force!==d)continue;
       d.network=net;
       d.ip='';
       if(net){
-        let index=net===this.lan?10:2;
+        const router=net.router!==undefined;
+        let index=router?10:2;
         while(devices.some(board=>board.ip===net.prefix+index))index++;
         const desired=d.staticIP||net.prefix+index;
-        if((net===this.lan||+desired.split('.')[3]<254)&&desired.startsWith(net.prefix)&&!devices.some(board=>board!==d&&board.ip===desired))d.ip=desired;
+        if(+desired.split('.')[3]>=(router?3:2)&&+desired.split('.')[3]<(router?255:254)&&desired.startsWith(net.prefix)&&!devices.some(board=>board!==d&&board.ip===desired))d.ip=desired;
       }
+      if(!d.ip)d.network=undefined;
       if(!net&&!d.autoReconnect&&d.ip==='')d.join=undefined;
       d.send('station|'+(d.ip||'0'));
     }
@@ -306,7 +389,7 @@ export class RadioNetwork {
         const validIP=(s:string)=>s.split('.').length===4&&s.split('.').every(n=>/^\d{1,3}$/.test(n)&&+n<=255);
         const prefix=ip.slice(0,ip.lastIndexOf('.')+1);
         const valid=ip==='0.0.0.0'||(validIP(ip)&&validIP(gateway)&&mask==='255.255.255.0'&&gateway.startsWith(prefix)&&
-          +ip.split('.')[3]>=(prefix===this.lan.prefix?3:2)&&+ip.split('.')[3]<(prefix===this.lan.prefix?255:254)&&(!dns||validIP(dns))&&![...this.devices.values()].some(p=>p!==d&&p.ip===ip));
+          +ip.split('.')[3]>=(this.lans.some(n=>n.prefix===prefix)?3:2)&&+ip.split('.')[3]<(this.lans.some(n=>n.prefix===prefix)?255:254)&&(!dns||validIP(dns))&&![...this.devices.values()].some(p=>p!==d&&p.ip===ip));
         if(valid){d.staticIP=ip==='0.0.0.0'?'':ip;d.configDns=dns;if(d.join)this.associate(d);}
         d.send('ipConfig|'+Number(valid));break;
       }
@@ -317,7 +400,7 @@ export class RadioNetwork {
         d.send('hostname|'+d.hostname);break;
       }
       case 'scan':{
-        const nets=[this.lan,...[...this.devices.values()].flatMap(p=>p.ap?[p.ap]:[])];
+        const nets=this.available();
         const encode=(s:string)=>s.replaceAll('%','%25').replaceAll('|','%7C');
         for(const net of nets)d.send('scanItem|'+encode(net.name)+'|'+Number(!!net.password));
         d.send('scanDone');break;
@@ -327,8 +410,8 @@ export class RadioNetwork {
         if(op==='join'){d.join={name,password:b};this.associate(d);break;}
         const used=new Set([...this.devices.values()].map(dev=>dev.ap?.prefix));
         let subnet=4;
-        while(subnet===20||used.has('192.168.'+subnet+'.'))subnet++;
-        if(!name||name==='PinFlow'||encoder.encode(name).length>32||(b&&(encoder.encode(b).length<8||encoder.encode(b).length>63))||[...this.devices.values()].some(p=>p!==d&&p.ap?.name===name)){
+        while(subnet===20||this.lans.some(n=>n.prefix==='192.168.'+subnet+'.')||used.has('192.168.'+subnet+'.'))subnet++;
+        if(!name||name==='PinFlow'||this.lans.some(n=>n.name===name)||encoder.encode(name).length>32||(b&&(encoder.encode(b).length<8||encoder.encode(b).length>63))||[...this.devices.values()].some(p=>p!==d&&p.ap?.name===name)){
           d.send('ap|0');break;
         }
         d.ap={name,password:b,prefix:d.ap?.prefix??'192.168.'+subnet+'.'};

@@ -1,10 +1,10 @@
-"""Classic Nano and Amica NodeMCU v2, authored in mm from component-side
+"""Classic Nano, authored in mm from component-side
 photographs. Run py -3.11 scripts/compact_boards.py with the ESP board tools.
 Pin sources and measurements are in docs/compact-boards.md.
 """
 from esp_boards import (p,bpy,mat,box,cyl,ring,wire,finish,steel,silk,gold,silver,rubber,absblack,
     ceramic,mask,track,shield,edge,tin,resin,etch,ink,dark,amber,blue,z,line,smd,outline,
-    headers,usb,label,boards,spec,json,pi,cos,sin)
+    headers,label,spec,json,pi,cos,sin)
 
 nano=json.loads(spec.split('nanoBoard = ')[1].split(' as const')[0])
 teal=mat('Emerald solder mask','00584D',.08,.56)
@@ -14,12 +14,12 @@ brass=mat('Exposed copper','D9AD71',.48,.4)
 nickel=mat('Folded nickel','BFBBB9',.61,.39)
 ivory=mat('Plunger','F5E9D0',0,.5)
 ceram=mat('Chip carrier','FCF3D8',0,.49)
-leds={k:mat(k+' lamp',c,.01,.3) for k,c in [('Power','AAD46C'),('D13','F1C45B'),('RX','EBC580'),('TX','EBC580'),('D0','377ACA')]}
+leds={k:mat(k+' lamp',c,.01,.3) for k,c in [('Power','AAD46C'),('D13','F1C45B'),('RX','EBC580'),('TX','EBC580')]}
 
-def pcb(s,n):
+def pcb(s):
     w,d=s['width'],s['length']
-    r=.51 if n else 2.18
-    m=teal if n else mask
+    r=.51
+    m=teal
     def rim(h,e=0):
         return [(a*(w/2-r)+(r+e)*cos(t),b*(d/2-r)+(r+e)*sin(t),h)
             for i,(a,b) in enumerate([(1,1),(-1,1),(-1,-1),(1,-1)])
@@ -27,8 +27,8 @@ def pcb(s,n):
     p.rings(m,[rim(9,-.05),rim(9.06),rim(z-.06),rim(z,-.05)],smooth=False)
     p.rings(edge,[rim(9.26,.01),rim(10.36,.01)],caps=False,smooth=False)
     board,lam=p.commit()
-    xy=[(i*(7.62 if n else 10.414),j*(20.32 if n else 21.844)) for i in (-1,1) for j in (-1,1)]
-    rad=.82 if n else 1.46
+    xy=[(i*7.62,j*20.32) for i in (-1,1) for j in (-1,1)]
+    rad=.82
     for x,y in xy:cyl(m,x,y,9.8,rad,4,n=32)
     tool=p.commit()[0]
     bpy.context.view_layer.objects.active=board
@@ -38,20 +38,18 @@ def pcb(s,n):
     bpy.ops.object.modifier_apply(modifier=mod.name)
     bpy.data.objects.remove(tool,do_unlink=True)
     for x,y in xy:
-        for h in [9,z]:ring(brass if n else steel,x,y,h,rad+.19 if n else rad+.08,rad+.002,.052,n=32)
-        if n:ring(brass,x,y,9.8,rad+.008,rad-.045,1.6,n=32)
+        for h in [9,z]:ring(brass,x,y,h,rad+.19,rad+.002,.052,n=32)
+        ring(brass,x,y,9.8,rad+.008,rad-.045,1.6,n=32)
     def legend(side,i,name,x,y):
         t='GND' if name.startswith('GND') else 'RST' if name.startswith('RST') else '3V3' if name.startswith('3V3') else 'RSV' if name.startswith('RSV') else 'REF' if name=='AREF' else name
-        if n and t=='GND':
+        if t=='GND':
             box(silk,x-side*.89,y,z+.021,2.92,2.32,.036)
-        if n and name in ('TX1','RX0'):
+        if name in ('TX1','RX0'):
             line(silk,[(x+1.18,y),(x+2.19,y)],z+.053,.15)
             v=1 if i else -1
             line(silk,[(x+1.68,y-.39),(x+1.68+v*.4,y),(x+1.68,y+.39)],z+.054,.15)
-        label(t,x-side*(2.93 if n and i<2 and side<0 else 1.68),y,z+.069,
-              .78 if len(t)>2 else .88,groove if n and t=='GND' else silk,pi/2 if n or side<0 else -pi/2)
-        if not n:
-            line(track,[(x,y),(x-side*2.1,y),(x-side*3.45,y-.95),(x-side*5,y-.95)],z+.011,.14)
+        label(t,x-side*(2.93 if i<2 and side<0 else 1.68),y,z+.069,
+              .78 if len(t)>2 else .88,groove if t=='GND' else silk,pi/2)
     headers(s,legend)
     return [board,lam]
 
@@ -171,96 +169,13 @@ def classic():
             box(silver,x,y,8.77,.91,2.08,.41,.05)
             box(ceramic if y<0 else dark,x,y,8.63,.9,1.26,.71,.06)
 
-def amica():
-    # ESP-12E, exposed inverted-F antenna, castellated edges and folded can.
-    box(dark,0,11.94,z+.72,16,24.12,1.15,.11)
-    for side in [-1,1]:
-        for j in range(8):
-            y=15.72-j*2
-            x=side*7.95
-            box(silver,x,y,z+.32,1.41,1.12,.58,.07)
-            box(resin,x,y,z+.84,.81,.79,.99,.14)
-            box(brass,x-side*.58,y,z+1.321,1.29,1.12,.066,.035)
-            cyl(etch,x-side*.59,y,z+1.37,.29,.04,n=16)
-            cyl(rubber,x-side*.59,y,z+1.4,.18,.054,n=16)
-    for j in range(6):
-        x=(j-2.5)*2
-        box(resin,x,.07,z+.55,1.04,1.17,.89,.16)
-        box(brass,x,.56,z+1.33,1.09,1.15,.05)
-        cyl(etch,x,.66,z+1.39,.24,.08,n=12)
-    pts=[(-4.77,17.02),(-4.77,23.12),(-3.06,23.12),(-3.06,19.21),(-1.46,19.21),
-         (-1.46,23.12),(.08,23.12),(.08,19.21),(1.69,19.21),(1.69,23.12),(3.32,23.12),(3.32,17.17)]
-    line(brass,pts,z+1.32,.49)
-    line(brass,[(-4.77,18.28),(-2.52,18.28),(-2.52,17.03)],z+1.32,.47)
-    box(tin,5.94,17.67,z+1.46,2.16,1.18,.3,.065)
-    box(blue,5.94,17.67,z+1.73,1.27,1.13,.45,.1)
-    box(steel,0,9.12,z+1.49,12.64,15.58,.42,.16)
-    box(nickel,0,9.12,z+2.47,12.24,15.17,2.23,.29)
-    for side in [-1,1]:
-        box(shield,side*6.021,9.12,z+3.46,.21,14.98,.22,.073)
-        box(shield,0,9.12+side*7.47,z+3.46,11.89,.19,.21,.073)
-        for y in [3.13,9.12,15.13]:box(steel,side*6.139,y,z+2.31,.11,1.69,.82,.052)
-    h=z+3.61
-    def mark(t,x,y,r):label(t,x,y,h,r,etch,-pi/2)
-    for y in [4.68,7.21]:cyl(etch,3.36,y,h,1.64,.038,n=30)
-    box(etch,3.36,5.95,h,3.27,2.56,.04)
-    label('Wi Fi',3.36,5.95,h+.03,1.44,nickel,-pi/2)
-    for j in range(3):
-        line(etch,[(1.37+(1.09+j*.62)*cos(a*.073),13.39+(1.09+j*.62)*sin(a*.073)) for a in range(2,20)],h,.35)
-    ring(etch,3.12,13.24,h,1.98,1.81,.043,n=32)
-    mark('MODEL',.11,13.66,.65)
-    mark('VENDOR',-.81,13.66,.61)
-    mark('ESP8266MOD',-.07,6.18,.94)
-    mark('FCC',-3.27,13.05,1.93)
-    for j,t in enumerate(['ISM  2.4GHz','PA  +25dBm','802.11b/g/n']):mark(t,-2.14-1.25*j,6.1,.94)
-    usb(-22.41)
-    for side,name in [(-1,'Reset'),(1,'Boot')]:
-        plunger(side*6.35,-21.38,name)
-        label('RST' if side<0 else 'FLASH',side*6.42,-18.96,z+.044,.827,silk,pi)
-    # Regulator, reservoir and protection circuit.
-    box(nickel,4.54,-4.94,z+.28,3.57,4.68,.46,.13)
-    box(dark,.67,-4.94,z+1.04,3.82,6.62,1.93,.17)
-    label('AMS1117',1.14,-4.94,z+2.024,.81,ink,-pi/2)
-    label('3.3',.02,-4.94,z+2.024,.73,ink,-pi/2)
-    for y in [-2.64,-4.94,-7.24]:
-        wire(tin,[(-1.07,y,z+.98),(-1.66,y,z+.98),(-2.22,y,z+.42),(-3.17,y,z+.42)],.361,8)
-    outline(-7.59,-4.28,3.25,4.58)
-    box(silver,-7.59,-4.28,z+.4,2.78,4.33,.69,.11)
-    box(amber,-7.59,-4.28,z+1.21,2.76,3.69,2.18,.26)
-    box(etch,-7.59,-5.59,z+2.32,2.32,.38,.035)
-    for i,t in enumerate(['106C','516K']):label(t,-7.06-i*.94,-4.02,z+2.33,.59,etch,-pi/2)
-    for j in range(9):smd(8.05-1.85*j,-9.72,dark if j%3 else ceramic,True)
-    for x in [-4.45,-6.36]:smd(x,-14.72,dark if x>-6 else leds['D0'],True)
-    for y in [-1.9,-4.37,-6.84]:smd(-4.77,y,ceramic if y==-4.37 else dark,True)
-    box(dark,1.45,-14.92,z+.67,5.15,5.15,1.07,.135)
-    for j in range(-3,4):
-        for side in [-1,1]:
-            box(tin,1.45+side*2.68,-14.92+j*.65,z+.24,.83,.3,.39,.06)
-            box(tin,1.45+j*.65,-14.92+side*2.68,z+.24,.3,.83,.39,.06)
-    for j,t in enumerate(['SILABS','CP2102','F01A7','1916']):
-        label(t,2.93-j*.95,-14.92,z+1.22,.68,ink,-pi/2)
-    cyl(ink,3.5,-12.91,z+1.23,.23,.038,n=16)
-    for x in [-6.41,6.74]:
-        for j in [-1,1]:box(tin,x-1.23,-14.5+j*.96,z+.26,1.42,.66,.47,.065)
-        box(tin,x+1.23,-14.5,z+.26,1.42,.66,.47,.065)
-        box(absblack,x,-14.5,z+.69,1.88,2.86,1.25,.12)
-    for side in [-1,1]:
-        for i in range(6):
-            x=side*(8.61-.54*i)
-            line(track,[(x,14),(x,-2.9-i),(x-side*3,-5.9-i),(x-side*3,-16.62),(side*8.64,-20)],8.975,.15)
-        for y in [-20.24,-23.38]:cyl(resin,side*3.37,y,8.9,.57,.185,b=.08,n=16)
-        for y in [-8,-14,-19]:cyl(steel,side*8.91,y,8.97,.24,.05,n=12)
-    for i,t in enumerate(['NodeMCU','DEVKIT V1.0','ESP-12E']):
-        label(t,0,0,0,1.79 if not i else 1.11,silk,wrap=lambda u,v:(-u,5.83-2.51*i+v,8.92))
-
 if __name__=='__main__':
     camera,floor=p.studio(540,10)
-    for s,name,make in [(nano,'arduino-nano',classic),(boards['nodeWifi'],'nodemcu-esp8266-v2',amica)]:
-        p.part='Body'
-        objs=pcb(s,s==nano)
-        make()
-        objs+=p.commit()
-        for m,strength in [(tin,.065),(teal,.19),(mask,.18),(nickel,.28),(steel,.17),(dark,.14),(absblack,.12)]:
-            if any(o.data.materials[0]==m for o in objs):finish(objs,m,strength,5,2 if m==nickel else 1)
-        p.export(name,objs,copyright='Nano V3.3 by Arduino, adapted for PinFlow Studio, CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.0/' if s==nano else '')
-        p.render(objs,camera,floor,(.92 if s==nano else -.92,-.64,1.36),.96,p.out/(name+'.png'))
+    p.part='Body'
+    objs=pcb(nano)
+    classic()
+    objs+=p.commit()
+    for m,strength in [(tin,.065),(teal,.19),(mask,.18),(nickel,.28),(steel,.17),(dark,.14),(absblack,.12)]:
+        if any(o.data.materials[0]==m for o in objs):finish(objs,m,strength,5,2 if m==nickel else 1)
+    p.export('arduino-nano',objs,copyright='Nano V3.3 by Arduino, adapted for PinFlow Studio, CC BY-SA 4.0 https://creativecommons.org/licenses/by-sa/4.0/')
+    p.render(objs,camera,floor,(.92,-.64,1.36),.96,p.out/'arduino-nano.png')

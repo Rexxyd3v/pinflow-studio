@@ -9,6 +9,7 @@ use std::{
 };
 
 pub const FQBN: &str = "esp32:esp32:esp32:FlashMode=dio";
+const R4: &str = include_str!("../../scripts/PinFlowR4.h");
 const RADIO: &str = include_str!("../../scripts/PinFlowRadio.h");
 const ESP_NOW: &str = include_str!("../../scripts/PinFlowESPNow.h");
 const BLE_CLIENT: &str = include_str!("../../scripts/PinFlowBLEClient.h");
@@ -201,13 +202,13 @@ pub fn cached_mailbox(root:&Path,token:&str)->Result<u64,String>{
 
 pub fn adapter_file(file:&Path)->bool{
     let Some(name)=file.file_name().and_then(|n|n.to_str()) else{return false};
-    matches!(name,"Simulation.ino"|"PinFlowPeripherals.c"|"PinFlowRadio.h"|"PinFlowESPNow.h"|"PinFlowBLEClient.h"|"PinFlowOptions.txt")
+    matches!(name,"Simulation.ino"|"PinFlowR4.h"|"PinFlowPeripherals.c"|"PinFlowRadio.h"|"PinFlowESPNow.h"|"PinFlowBLEClient.h"|"PinFlowOptions.txt")
         || name.strip_suffix(".h").is_some_and(|stem|SHIMS.contains(&stem))
 }
 
 // All externally supplied keys become a single bounded path component.
 pub fn board_path(base:&Path,board:&str,key:&str)->Result<PathBuf,String>{
-    let prefix=match board {"esp32"=>"espDev","nodemcu"=>"nodeMcu","wroom32u"=>"wroomU","esp32cam"=>"espCam",_=>return Err("Unknown ESP board".into())};
+    let prefix=match board {"unoWifi"=>"unoWifi","esp32"=>"espDev","nodemcu"=>"nodeMcu","wroom32u"=>"wroomU","esp32cam"=>"espCam",_=>return Err("Unknown ESP board".into())};
     let Some(suffix)=key.strip_prefix(prefix) else{return Err("Board key mismatch".into())};
     if suffix.len()>8||(!suffix.is_empty() && (!suffix.bytes().all(|c|c.is_ascii_digit()) || suffix.starts_with('0') || suffix=="1")){
         return Err("Invalid board index".into());
@@ -242,7 +243,11 @@ pub fn build_args(root:&Path,cli:&Path,jobs:usize,log:impl Fn(&str))->Result<Opt
                 Err(e)=>log(&format!("Using Arduino CLI ({e})…\n")),
                 _=>{}
             }
-            for prop in properties {args.push("--build-property".into());args.push(prop.into());}
+            // Arduino CLI can clear a seeded cache during library discovery.
+            // For R4 fallback builds keep the hooks that recreate its response files.
+            if !ws.sketch.join("PinFlowR4.h").exists() {
+                for prop in properties {args.push("--build-property".into());args.push(prop.into());}
+            }
         } else if !ws.sketch.join("build_opt.h").exists() {
             // No verified SDK. Supply the same debug setting to the cold
             // core build, without replacing Arduino's optimization level
@@ -257,6 +262,7 @@ pub fn build_args(root:&Path,cli:&Path,jobs:usize,log:impl Fn(&str))->Result<Opt
 
 fn fingerprint(build: &Path, cli: &Path, board: &str, source: &str) -> io::Result<String> {
     let mut h = DefaultHasher::new();
+    if board=="unoWifi" {R4.hash(&mut h);}
     ("v7", FQBN, ADAPTER, RADIO, ESP_NOW, BLE_CLIENT, SHIMS, board, source, dependencies(build, cli)?).hash(&mut h);
     (UART, SD, EVENT_HEADER, runtime_flags()).hash(&mut h);
     for name in [FLASH, MAP] {
@@ -298,6 +304,7 @@ pub fn prepare(
     let direct=build.join("pinflow-direct.json");
     if direct.exists(){fs::remove_file(direct).map_err(io_err)?;}
     replace_if_changed(&sketch.join("Simulation.ino"), source.as_bytes()).map_err(io_err)?;
+    if board=="unoWifi"{replace_if_changed(&sketch.join("PinFlowR4.h"),R4.as_bytes()).map_err(io_err)?;}
     let radio=RADIO.replace("#include <NetworkEvents.h>", EVENT_HEADER);
     replace_if_changed(&sketch.join("PinFlowRadio.h"), radio.as_bytes()).map_err(io_err)?;
     replace_if_changed(&sketch.join("PinFlowESPNow.h"), ESP_NOW.as_bytes()).map_err(io_err)?;
@@ -306,7 +313,7 @@ pub fn prepare(
     // adapters let libraries use Client/UDP without loading the real Wi-Fi driver.
     for name in SHIMS {replace_if_changed(&sketch.join(format!("{name}.h")),b"#pragma once\n#include \"PinFlowRadio.h\"\n").map_err(io_err)?;}
     replace_if_changed(&sketch.join("PinFlowPeripherals.c"), format!("{ADAPTER}\n{UART}\n{SD}").as_bytes()).map_err(io_err)?;
-    log("Compiling ESP32 simulation firmware…\n");
+    log(if board=="unoWifi" {"Compiling UNO R4 WiFi compatibility simulation (QEMU)…\n"} else {"Compiling ESP32 simulation firmware…\n"});
     compile(&sketch, &build)?;
     let options:serde_json::Value=serde_json::from_slice(&fs::read(build.join("build.options.json")).map_err(io_err)?)
         .map_err(|e|format!("Invalid CLI build record: {e}"))?;

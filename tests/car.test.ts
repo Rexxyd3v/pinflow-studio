@@ -4,6 +4,34 @@ import {carExample,driveSpeed,fitDrivetrain} from '../src/robotics/car.ts';
 import {readFileSync} from 'node:fs';
 import {boundsOf,emptyBench,place,rotatePart,removePart,parseBench,deckAt,socketPoint,byId,getSockets,kindOf} from '../src/circuit/bench.ts';
 import {solveDC} from '../src/electronics/dc.ts';
+import {lineTrack,surfaceReflection,trackFeedback} from '../src/robotics/lineTrack.ts';
+import {initialPose} from '../src/robotics/robotMotion.ts';
+
+test('Line tracer follows the painted tape with two independent Uno ADC inputs',()=>{
+  const project=JSON.parse(readFileSync(new URL('../examples/2wd-line-tracer.pinflow.json',import.meta.url),'utf8'));
+  const sketch=readFileSync(new URL('../examples/Uno-Line-Tracer/Uno-Line-Tracer.ino',import.meta.url),'utf8');
+  const builtIn=carExample('lineCar',sketch);
+  assert.equal(project.code.replaceAll('\r\n','\n'),builtIn.code.replaceAll('\r\n','\n'));
+  assert.deepEqual(project.circuit,builtIn.circuit);
+  const layout=parseBench(project.circuit);
+  const {path}=lineTrack(layout.matSize);
+  assert.ok(path.some(p=>p.bend<0)&&path.some(p=>p.bend>0));
+  for(const p of path){
+    assert.equal(surfaceReflection(p,layout.matSize),9);
+    assert.equal(surfaceReflection({x:p.x+p.nx*22,z:p.z+p.nz*22},layout.matSize),91);
+  }
+  const pose=initialPose(layout,'chassisTwo');
+  function sample(dz:number){
+    const charge:Record<string,number>={};
+    trackFeedback(layout,'chassisTwo',{...pose,z:pose.z+dz},charge);
+    return solveDC(layout,0,0,undefined,undefined,undefined,{},charge).digital.analog!;
+  }
+  const centered=sample(0),left=sample(-5),right=sample(5),off=sample(30);
+  assert.ok(Math.abs(centered[0]-centered[1])<.05&&centered[0]>2);
+  assert.ok(left[0]>4&&left[1]<1);
+  assert.ok(right[1]>4&&right[0]<1);
+  assert.ok(off[0]<1&&off[1]<1);
+});
 
 for(const name of ['carTwo','carFour'] as const){
   const four=name==='carFour';

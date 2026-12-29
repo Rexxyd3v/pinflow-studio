@@ -167,7 +167,7 @@ export function Instruments({result,sockets,tool,switchTo,close,leads,picking,pi
     </div>}
     {!meter?<span role="status">Waiting for simulation to start…</span>:
     scope?<Scope key={JSON.stringify([leads,running])} workerFor={workerFor} meter={meter} leads={leads}/>:<output aria-label="Meter reading">
-      {result.fault?'—':amps?format(current?.ma??null,'mA'):mode==='V'?format(voltage,'V'):format(r,'Ω')}
+      {result.solverFault?'—':amps?format(current?.ma??null,'mA'):mode==='V'?format(voltage,'V'):format(r,'Ω')}
     </output>}
     {meter&&<small>{hint}</small>}
   </section>;

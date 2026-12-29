@@ -1,3 +1,5 @@
+import {stampBridge,readBridge} from './dualBridge.ts';
+import {boostSpec} from '../circuit/controllerModules.ts';
 import {spread} from './physicalEffects.ts';
 import {cellVoltage,initialCapacity,motorThermal} from './electronics.ts';
 import {diodeProfiles} from './componentValues.ts';
@@ -7,6 +9,7 @@ export type Charge=Readonly<Record<string,number>>;
 export type Controls=Record<string,number>;
 export type Element={key:string;a:string;b:string;kind:'resistor'|'diode'|'capacitor'|'cell'|'load';ohms:number;knee:number};
 export type PowerReading={key:string;kind:PowerPart;volts:number;ma:number;issue:string;
+  inputMa?:number;
   ripple?:number;efficiency?:number;flyback?:number;arc?:number;leak?:number;temperature?:number; torque?:number; stalled?:boolean; soc?:number; openCircuitVolts?:number; sag?:number; indicatorMa?:number; rpm?:number; channels?:number[]; remainingMah?:number;ohms?:number;output?:number;enabled?:boolean;power?:boolean;signal?:number;meter?:number};
 export const stepSeconds=.02;
 // Educational lumped parameters. Charge holds the previous accepted time step.
@@ -30,6 +33,10 @@ export function lightOhms(lux:number) {
 export function stampPart(key:string,kind:PowerPart,layout:Layout,controls:Controls,charge:Charge,dt:number,
   connect:(a:string,b:string)=>void,supply:(a:string,b:string,v:number)=>void,add:(e:Element)=>void) {
   const p=layout.parts[key];
+  if(kind==='lBridge'||kind==='tbBridge'){
+    p.holes?.forEach((hole,i)=>connect(pin(key,terminals[kind][i]),net(hole)));
+    return stampBridge(kind,key,p,controls,connect,supply,add);
+  }
   const [a,b,c,d,common,no]=(p.holes??terminals[kind].map(id=>pin(key,id))).map(net);
   const load=(a:string,b:string,ohms:number,suffix='')=>add({key:key+suffix,a,b,kind:'load',ohms,knee:0});
   if(kind==='ttMotor'){
@@ -75,6 +82,14 @@ export function stampPart(key:string,kind:PowerPart,layout:Layout,controls:Contr
     const uf=(p.uf??1)*(layout.physics?.variation?1+.2*spread(key):1);
     add({key,a,b,kind,ohms:capacitorEsr+dt/(uf*1e-6),knee:charge[key]??0});
     load(a,b,Math.max(10000,1e9/uf),':leakage');
+  } else if(kind==='boost') {
+    connect(b,d);
+    // The inductor and Schottky rectifier still pass current with the
+    // switch off. The feedback divider bleeds an otherwise open output.
+    add({key:key+':bypass',kind:'diode',a,b:c,ohms:.12,knee:.36});
+    load(c,d,47000,':divider');
+    load(a,b,1/(1/3300+(controls[key+':load']??0)));
+    if(controls[key]>0&&!charge[key+':hot'])supply(c,d,controls[key]);
   } else if(kind==='buck') {
     connect(b,d);
     // Reflect load plus conversion losses to the input.
@@ -101,6 +116,7 @@ export function readPart(key:string,kind:PowerPart,layout:Layout,fault:string,
   const v=diff(a,b);
   const ma=current(key);
   const reading:PowerReading={key,kind,volts:v,ma,issue:''};
+  if(kind==='lBridge'||kind==='tbBridge'){readBridge(kind,reading,p,next,diff,logic,current);return reading;}
   if(kind==='ttMotor'){
     reading.issue=Math.abs(v)>6.01?'Above 6 V motor rating':'';
   } else if(kind==='driver'){
@@ -153,6 +169,33 @@ export function readPart(key:string,kind:PowerPart,layout:Layout,fault:string,
   } else if(kind==='capacitor') {
     reading.leak=Math.abs(current(key+':leakage'));
     reading.issue=v<-.05?'Reversed polarity':v>(p.rating??160)?'Over '+(p.rating??160)+' V rating':'';
+  } else if(kind==='boost') {
+    const set=p.setpoint??boostSpec.initial;
+    const output=diff(c,d);
+    const bypass=Math.max(0,current(key+':bypass'));
+    const load=Math.max(0,delivered(c)+bypass);
+    const valid=v>=boostSpec.min-1e-6&&v<=boostSpec.maxInput;
+    // Averaged 33 µH / 400 kHz boost stage. The 4 A switch rating limits
+    // peak inductor current, so allowable output current falls with gain.
+    const duty=Math.max(0,1-v/set);
+    const efficiency=.91-.09*duty;
+    const peakRipple=v*duty/(33e-6*400000);
+    const watts=valid?v*efficiency*(4-peakRipple/2):0;
+    const conductance=output>.001?load/(1000*output):0;
+    const target=conductance?Math.min(set,Math.sqrt(watts/conductance)):set;
+    const shorted=v>.5&&output<.001&&bypass>0;
+    const on=valid&&!shorted&&set>v&&target>v-.36;
+    next[key]=on?Math.round(target*1000)/1000:0;
+    next[key+':load']=on?Math.round(Math.min(watts,conductance*target*target)*1e6/(efficiency*v*v))/1e6:0;
+    reading.enabled=on;
+    reading.output=output;
+    reading.ma=load;
+    reading.inputMa=ma+bypass;
+    if(on)reading.efficiency=efficiency;
+    reading.issue=v<-.1?'Reversed input':v>boostSpec.maxInput?'Input over 32 V':
+      shorted?'Short circuit · output diode conducting':bypass>4000?'Overload · diode bypasses switch limit':
+      !valid?'Needs 5–32 V to boost':set<=v?'Step-up only · output follows input through diode':
+      target<set?'Switch current limit · 4 A peak':'';
   } else if(kind==='buck') {
     const on=v>=4.5 && v<=40;
     const output=diff(c,d);

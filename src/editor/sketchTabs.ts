@@ -1,13 +1,13 @@
 import {kindOf,type Layout} from '../circuit/bench.ts';
 import {boards,type BoardId} from '../boards/boards.ts';
 
-const types={uno:'uno',mega:'mega',nano:'nano',espDev:'esp32',nodeMcu:'nodemcu',wroomU:'wroom32u',espCam:'esp32cam'} as const;
+const types={unoWifi:'unoWifi',uno:'uno',mega:'mega',nano:'nano',espDev:'esp32',nodeMcu:'nodemcu',wroomU:'wroom32u',espCam:'esp32cam'} as const;
 export function boardFor(key:string):BoardId|undefined {
-  if(!/^(uno|mega|nano|espDev|espCam|nodeMcu|wroomU)(?:[2-9]|[1-9]\d+)?$/.test(key))return;
+  if(!/^(unoWifi|uno|mega|nano|espDev|espCam|nodeMcu|wroomU)(?:[2-9]|[1-9]\d+)?$/.test(key))return;
   return types[kindOf(key) as keyof typeof types];
 }
 export function defaultKey(board:BoardId){
-  return {uno:'uno',mega:'mega',nano:'nano',esp32:'espDev',nodemcu:'nodeMcu',wroom32u:'wroomU',esp32cam:'espCam',esp8266:'nodeWifi'}[board];
+  return {unoWifi:'unoWifi',uno:'uno',mega:'mega',nano:'nano',esp32:'espDev',nodemcu:'nodeMcu',wroom32u:'wroomU',esp32cam:'espCam'}[board];
 }
 export function tabLabel(key:string){
   const board=boardFor(key)!;

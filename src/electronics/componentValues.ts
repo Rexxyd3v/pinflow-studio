@@ -1,5 +1,5 @@
 export const ledProfiles = {
-  red:    { label:'Red',    knee:1.90, tint:0xa80918, light:0xff151f, core:0xff9005 },
+  red:    { label:'Red',    knee:1.90, tint:0xa80918, light:0xff1016, core:0xff3a18 },
   green:  { label:'Green',  knee:2.10, tint:0x05843a, light:0x12ff49, core:0xb0ff19 },
   blue:   { label:'Blue',   knee:2.90, tint:0x1638b7, light:0x245bff, core:0x33e1ff },
   yellow: { label:'Yellow', knee:2.00, tint:0xc79007, light:0xffd00b, core:0xfff33d },

@@ -1,5 +1,6 @@
 import * as Blockly from 'blockly';
 import 'blockly/blocks';
+import {boards,isUnoFamily,pinError,type BoardId,type PinUse} from '../boards/boards.ts';
 import {importedBlockTypes} from './cppImport.ts';
 
 class CppTextField extends Blockly.FieldTextInput {
@@ -91,8 +92,56 @@ for(const [type,title] of [['pf_cpp_call','Call'],['pf_cpp_map','Map range'],['p
 type Menu = [string, string][];
 const menu = (options: string[]): Menu => options.map((item) => [item, item]);
 const pinValues = [...Array.from({ length: 54 }, (_, i) => String(i)), ...Array.from({length:16},(_,i)=>'A'+i), ...Array.from({length:9},(_,i)=>'D'+i)];
+const targets=new WeakMap<Blockly.Workspace,BoardId>();
+export function setPinTarget(ws:Blockly.Workspace,target:BoardId){
+  targets.set(ws,target);
+}
+function pinMenu(block:Blockly.Block,name:string,initial:string){
+  const ws=block.workspace;
+  const target=targets.get((ws as Blockly.WorkspaceSvg).targetWorkspace??ws);
+  if(!target)return; // Validation workspaces must accept saved pins from any board.
+  const board=boards[target];
+  const use:PinUse=block.type==='pf_pwm'?'pwm':block.type==='pf_analog'?'analog':
+    name==='ECHO'||block.type==='pf_digital'||(block.type==='pf_mode'&&block.getFieldValue('MODE')==='INPUT')?'digital':'output';
+  if(name==='SDA'||name==='SCL'){
+    const pair=target==='esp32cam'?['13','14']:target==='mega'?['20','21']:isUnoFamily(target)?['A4','A5']:['21','22'];
+    initial=pair[Number(name==='SCL')];
+    if(isUnoFamily(target))return [initial];
+  }
+  const values=(use==='analog'?board.analog:board.digital).filter(id=>!pinError(board,id,use));
+  const preferred=target==='esp32cam'?['13','14','15','4']:['18','19','32','34','13'];
+  const fallback=name==='ECHO'?preferred[1]:use==='analog'?'34':preferred[0];
+  const first=[initial,fallback,...preferred,...values].find(id=>values.includes(id))!;
+  return [first,...values.filter(id=>id!==first)];
+}
+class BoardPin extends Blockly.FieldDropdown {
+  static override fromJson(config:Parameters<typeof Blockly.FieldDropdown.fromJson>[0]&{name?:string}){
+    const field=new BoardPin(config.options!);
+    field.name=config.name??'PIN';
+    return field;
+  }
+  override setSourceBlock(block:Blockly.Block){
+    super.setSourceBlock(block);
+    const options=pinMenu(block,this.name??'PIN',super.getOptions(false)[0][1]);
+    if(options)this.setValue(options[0]);
+  }
+  override getOptions(useCache?:boolean){
+    const all=super.getOptions(useCache);
+    const block=this.getSourceBlock();
+    const values=block&&pinMenu(block,this.name??'PIN',all[0][1]);
+    if(!values)return all;
+    const current=this.getValue();
+    if(current&&!values.includes(current))values.push(current);
+    return menu(values);
+  }
+  protected override doClassValidation_(value?:string){
+    // Keep imported assignments intact so the generator can diagnose them.
+    return value&&pinValues.includes(value)?value:null;
+  }
+}
+Blockly.fieldRegistry.register('field_pinflow_pin',BoardPin);
 const pins = (name = 'PIN', initial = '13') => ({
-  type: 'field_dropdown', name, options: menu([initial, ...pinValues.filter((pin) => pin !== initial)]),
+  type: 'field_pinflow_pin', name, options: menu([initial, ...pinValues.filter((pin) => pin !== initial)]),
 });
 const mode = { type: 'field_dropdown', name: 'MODE', options: menu(['OUTPUT', 'INPUT', 'INPUT_PULLUP']) };
 const baud = { type: 'field_dropdown', name: 'BAUD', options: menu(['9600', '19200', '38400', '57600', '115200']) };
@@ -137,6 +186,7 @@ Blockly.common.defineBlocksWithJsonArray([
     {type:'field_number',name:'COL',value:1,min:1,max:16,precision:1},
     value('VALUE',['String','Number','Boolean'])
   ]),
+  statement('pf_lcd_bus',156,'LCD I²C SDA %1 SCL %2',[pins('SDA','21'),pins('SCL','22')]),
   statement('pf_lcd_clear',156,'clear LCD',[]),
   statement('pf_lcd_light',156,'LCD backlight %1',[{type:'field_dropdown',name:'LIGHT',options:menu(['ON','OFF'])}]),
   statement('pf_serial_begin', 325, 'start serial at %1 baud', [baud]),
@@ -153,7 +203,7 @@ export const categories = [
   { name: 'Logic', colour: '#52729e', types: ['math_number', 'logic_boolean', 'logic_compare', 'logic_operation'] },
   { name: 'Variables', colour: '#a04b75', types: ['variables_set', 'variables_get'] },
   { name: 'Serial', colour: '#a24c79', types: ['pf_serial_begin', 'pf_serial_print', 'text', 'pf_serial_available', 'pf_serial_read'] },
-  { name:'LCD I²C',colour:'#117455',types:['pf_lcd_print','pf_lcd_clear','pf_lcd_light'] },
+  { name:'LCD I²C',colour:'#117455',types:['pf_lcd_print','pf_lcd_clear','pf_lcd_light','pf_lcd_bus'] },
   { name:'C++',colour:'#546680',types:['pf_cpp_raw','pf_cpp_call'] },
 ] as const;
 
@@ -170,7 +220,7 @@ export const toolbox = {
   contents: categories.map(({ name, colour, types }) => {
     if(name==='LCD I²C') return {kind:'category',name,colour,contents:[
       {...flyout('pf_lcd_print'),inputs:{VALUE:{shadow:{type:'text',fields:{TEXT:'Hello, world!'}}}}},
-      flyout('pf_lcd_clear'),flyout('pf_lcd_light')
+      flyout('pf_lcd_clear'),flyout('pf_lcd_light'),flyout('pf_lcd_bus')
     ]};
     if (name === 'Variables') return { kind: 'category', name, colour, custom: 'VARIABLE' };
     if (name === 'Logic') return {

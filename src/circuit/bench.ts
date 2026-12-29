@@ -1,5 +1,10 @@
+import {scaleKit,type ScalePlate} from './scaleKit.ts';
+import {moduleSizes,boostPins,boostSpec,bridgeTerminals,moduleContacts,tbPattern,tftPins,isControllerModule,type ControllerModule} from './controllerModules.ts';
+import {isStrip,stripPin,stripPattern,stripX,stripBase,stripTop,type StripKind} from './pinStrip.ts';
+import {keypadGeometry, keypadLines, keypadSocket} from '../electronics/keypad.ts';
+import {validRouter,type RouterSettings} from '../preview/radio/router.ts';
 import {a4988Id,a4988Rows} from '../electronics/a4988.ts';
-import {isBareSensor,isSensor,isProbeKit,probeParts,sensors,sensorKinds,sideHeader,sensorMap,validSensor,type SensorKind,type SensorOptions} from '../electronics/sensors.ts';
+import {cellLead,hxHeader,tcrtSpec,isBareSensor,isSensor,isProbeKit,probeParts,sensors,sensorKinds,sideHeader,sensorMap,validSensor,type SensorKind,type SensorOptions} from '../electronics/sensors.ts';
 import {isTransistor,transistorKinds,transistorTypes,transistorMap,validTransistorSettings,type TransistorKind,type TransistorSettings} from '../electronics/transistors.ts';
 import {hasLeads,leadShape,leadTypes,type LeadPart} from './freeLeads.ts';
 import {isLogic,logicId,logicKinds,logicChips,logicMap,logicPattern,type LogicKind} from '../electronics/logicIC.ts';
@@ -9,10 +14,10 @@ import {headerBoards,headerPins,espFlipHeight,isCarrier,validSettings,type EspSe
 import {capacitorRatings,diodeProfiles,type Diode,ledProfiles,resistanceBands,type LedColor,
   resistorPackage,resistorPackages,type ResistorWatts} from '../electronics/componentValues.ts';
 
-export type Part = SensorKind | TransistorKind | 'stepStick' | LogicKind | 'oled' | 'oledSpi' | PerfKind | 'parcel' | 'camMb' | 'ovLens' | 'dfPlayer' | 'sdModule' | 'microSd' | 'speaker' | HeaderKind | typeof carParts[number] | 'ttMotor' | 'wheel' | 'driver' | 'capacitor' | 'diode' | 'ldr' | 'battery' | 'batteryPair' | 'batteryTriple' | 'batteryQuad' | 'buck' | 'relay' | 'trimmer' | 'activeBuzzer' | 'passiveBuzzer' | 'button' | 'rgb' | 'sonar' | 'servo' | 'lcd' | 'halfboard' | 'fullboard' | 'breadboard' | 'mega' | 'uno' | 'led' | 'resistor';
-export type Point = SensorOptions & TransistorSettings & EspSettings & { x: number; z: number; solder?:Joint[]; support?:string; rise?:number; upright?:boolean; tilt?:number; host?:string; cardId?:string; pickup?:{board:string;pin:2|3}; usbDrive?:string; usbInserted?:boolean; reader?:string; deck?:string; clips?:string[]; group?:string; hidden?: boolean; ledColor?:LedColor; resistance?:number; resistorWatts?:ResistorWatts; leadBends?:number[]; speakerOhms?:4|8|16; wiper?:number; lcdAddress?:number; loadPercent?:number; wheel?:string; rearWheel?:string; capacityMah?:number; chargePercent?:number; uf?:number; rating?:number; diode?:Diode; coil?:5|12; lux?:number; cells?:number; setpoint?:number; showInput?:boolean; activeLow?:boolean; turn?: number; flipped?:boolean; holes?: string[] };
+export type Part = ScalePlate | ControllerModule | StripKind | SensorKind | TransistorKind | 'stepStick' | LogicKind | 'oled' | 'oledSpi' | PerfKind | 'irRemote' | 'keypad' | 'router' | 'parcel' | 'camMb' | 'ovLens' | 'dfPlayer' | 'sdModule' | 'microSd' | 'speaker' | HeaderKind | typeof carParts[number] | 'ttMotor' | 'wheel' | 'driver' | 'capacitor' | 'diode' | 'ldr' | 'battery' | 'batteryPair' | 'batteryTriple' | 'batteryQuad' | 'buck' | 'relay' | 'trimmer' | 'activeBuzzer' | 'passiveBuzzer' | 'button' | 'rgb' | 'sonar' | 'servo' | 'lcd' | 'halfboard' | 'fullboard' | 'breadboard' | 'mega' | 'unoWifi' | 'uno' | 'led' | 'resistor';
+export type Point = SensorOptions & TransistorSettings & EspSettings & { massGrams?:number; x: number; z: number; pinCount?:number; regulator?:boolean; enableA?:boolean; enableB?:boolean; router?:RouterSettings; solder?:Joint[]; support?:string; rise?:number; upright?:boolean; tilt?:number; host?:string; cardId?:string; pickup?:{board:string;pin:2|3}; usbDrive?:string; usbInserted?:boolean; reader?:string; deck?:string; clips?:string[]; group?:string; hidden?: boolean; ledColor?:LedColor; resistance?:number; resistorWatts?:ResistorWatts; leadBends?:number[]; speakerOhms?:4|8|16; wiper?:number; lcdAddress?:number; loadPercent?:number; wheel?:string; rearWheel?:string; capacityMah?:number; chargePercent?:number; uf?:number; rating?:number; diode?:Diode; coil?:5|12; lux?:number; cells?:number; setpoint?:number; showInput?:boolean; activeLow?:boolean; turn?: number; flipped?:boolean; holes?: string[] };
 export type Wire = { a: string; b: string; color: string; solid?:boolean; bends?: Pick<Point,"x"|"z">[]; flat?:boolean };
-export type Environment={losses?:boolean;variation?:boolean;bounce?:boolean;sonar?:boolean;light?:number;grip?:number;payload?:number;traction?:number};
+export type Environment={losses?:boolean;variation?:boolean;bounce?:boolean;sonar?:boolean;lineTrack?:boolean;light?:number;grip?:number;payload?:number;traction?:number};
 export type Layout = { matSize?:MatSize; physics?:Environment; arm?:boolean; parts: Record<string, Point>; wires: Wire[]; flat?:boolean };
 
 export function setWireHeight(layout:Layout,flat:boolean,index?:number):Layout {
@@ -27,17 +32,18 @@ export const colors = {
   Brown:'#814528', Tan:'#c79968', White:'#ffffff', Silver:'#c6cbd3', Gray:'#78818e', Black:'#303239',
 };
 export const sizes = {
-  ...perfSizes,
+  scaleBase:[scaleKit.radius,scaleKit.radius],scalePan:[scaleKit.radius,scaleKit.radius],
+  ...moduleSizes,...perfSizes,maleHeader:[50.8,1.27],femaleHeader:[50.8,1.27],
   ...sensorMap<[number,number]>(k=>isBareSensor(k)?[11,8]:[sensors[k].width/2,sensors[k].length/2]),
   ...transistorMap<[number,number]>(()=>[10,8]),
   ...logicMap(()=>[9.66,4.05] as [number,number]),
-  oled:[13.5,13.5],oledSpi:[13.5,13.5],parcel:[16,11],
+  oled:[13.5,13.5],oledSpi:[13.5,13.5],parcel:[16,11],irRemote:[20,43],keypad:[keypadGeometry.width/2,keypadGeometry.halfLength],router:[130.1,67.5],
   camMb:[13.5,21.1],ovLens:[6.2,13.4],espCam:[13.5,20.25],dfPlayer:[11,11], speaker:[19.3,30], sdModule:[28,12], microSd:[7.5,5.5],
   chassisTwo:[100,70], chassisFour:[125,75], caster:[19,16], encoderDisc:[11.6,1.6], motorBracket:[10,3], spacer:[3.25,3.25],
-  ttMotor:[39,18.6], wheel:[32.5,12.15], stepStick:[7.62,10.16], driver:[15,11.5], nano:[9,24.5], nodeWifi:[12.7,25.5], espDev:[14.1,27], nodeMcu:[12.7,26], wroomU:[13.97,25.21],
+  ttMotor:[39,18.6], wheel:[32.5,12.15], stepStick:[7.62,10.16], driver:[15,11.5], nano:[9,24.5], espDev:[14.1,27], nodeMcu:[12.7,26], wroomU:[13.97,25.21],
   capacitor:[9,4.5], diode:[13,4], ldr:[8,4], battery:[11,48], batteryPair:[21,48],
   batteryTriple:[31,48], batteryQuad:[41,48], buck:[33,18], relay:[23,10],
-  trimmer:[11,10], activeBuzzer:[11,7], passiveBuzzer:[11,7], button:[6,7], rgb:[11.5,5], sonar:[23,17], servo:[23,20], lcd:[55,19], halfboard:[42,28],fullboard:[83,28],breadboard:[24,19], mega:[55,27], uno: [41,28], resistor: [14,7], led: [11,8] };
+  trimmer:[11,10], activeBuzzer:[11,7], passiveBuzzer:[11,7], button:[6,7], rgb:[11.5,5], sonar:[23,17], servo:[23,20], lcd:[55,19], halfboard:[42,28],fullboard:[83,28],breadboard:[24,19], unoWifi:[36,27], mega:[55,27], uno: [41,28], resistor: [14,7], led: [11,8] };
 export const initial: Layout = {
   parts: {
     uno:{x:-30,z:0}, breadboard:{x:44,z:0},
@@ -52,7 +58,11 @@ export const initial: Layout = {
 };
 
 // Millimetres, Y up. The board origin in the GLB is its lower left corner.
-export const sockets: Socket[] = [];
+export const sockets: Socket[] = [...moduleContacts];
+for(const part of ['maleHeader','femaleHeader'] as const)
+  stripPattern.forEach((_,i)=>sockets.push({part,id:stripPin(part,i),x:stripX(i),z:0,y:stripTop(part),entry:part==='maleHeader'?'header':undefined}));
+keypadLines.forEach((line,i)=>sockets.push({part:'keypad',id:keypadSocket(line),
+  x:(i-3.5)*keypadGeometry.pitch, y:keypadGeometry.socketY, z:keypadGeometry.halfLength}));
 function row(x: number, z: number, names: string[]) {
   names.forEach((id,i)=>{
     if (id) sockets.push({part:'uno',id,x:x+2.54*i-30,y:12.22,z:26.67-z});
@@ -62,6 +72,11 @@ row(18.796,50.8,['SCL','SDA','AREF','GND','D13','D12','D11','D10','D9','D8']);
 row(45.72,50.8,['D7','D6','D5','D4','D3','D2','D1','D0']);
 row(27.94,2.54,['','IOREF','RESET','3V3','5V','GND 1','GND 2','VIN']);
 row(50.8,2.54,['A0','A1','A2','A3','A4','A5']);
+// ABX00087 keeps the shield headers and adds a separate 2x3 SPI header.
+for(const socket of sockets.filter(s=>s.part==='uno'))
+  sockets.push({...socket,part:'unoWifi',id:'R4 '+socket.id});
+['MISO','5V','SCK','MOSI','RESET','GND'].forEach((name,i)=>
+  sockets.push({part:'unoWifi',id:'R4 ICSP '+name,entry:'header',x:63.627+2.54*(i%2)-30,y:12.1,z:26.67-30.48+2.54*Math.floor(i/2)}));
 // Arduino A000067 Rev3e CAD, relative to the board centre. XIO is a 2×18 header.
 function megaPad(x:number,y:number,name:string,header=false){
   sockets.push({part:'mega',id:'MEGA '+name,x:x-50.8,y:header?12.34:12.22,z:26.67-y,...(header?{entry:'header' as const}:{})});
@@ -82,12 +97,17 @@ function freePins(part:LeadPart,ids:readonly string[]) {
   const {height,pins}=leadShape(part,{});
   pins.forEach(({tip},leg)=>sockets.push({part,id:ids[leg],leg,...tip,y:height+tip.y}));
 }
+// Rotate the DHT11 carrier around its posts and seat the shoulder on the board.
+export const dhtMount={axis:4.36,originY:8+11.665,halfWidth:9.25,depth:3.73,top:8+11.665+18.35};
+export const uprightHeader=(kind:string)=>kind==='sdModule'||kind==='dhtBlue';
 freePins('resistor',['R1 A','R1 B']);
 for(const k of sensorKinds){
   const header=sideHeader(k),s=sensors[k],ids=s.pins.map(n=>s.id+' '+n);
   if(isBareSensor(k))freePins(k,ids);
+  else if(k==='hxAmp')ids.forEach((id,i)=>sockets.push({part:k,id,...hxHeader(i),y:11.4,entry:'header'}));
+  else if(k==='loadCell')ids.forEach((id,i)=>sockets.push({part:k,id,...cellLead(i),entry:'lead'}));
   else if(header)ids.forEach((id,i)=>sockets.push({part:k,id,x:header.x+(i-(ids.length-1)/2)*2.54,z:header.z,y:header.y,entry:'header'}));
-  else if(k==='dhtBlue')ids.forEach((id,i)=>sockets.push({part:k,id,x:18.35,z:(i-1)*2.54,y:4.36,entry:'header'}));
+  else if(k==='dhtBlue')ids.forEach((id,i)=>sockets.push({part:k,id,x:18.35,z:(i-1)*2.54,y:dhtMount.axis,entry:'header'}));
   else if(k==='pir')ids.forEach((id,i)=>sockets.push({part:k,id,x:(i-1)*2.54,z:-10.7,y:13.43,entry:'header'}));
   else ids.forEach((id,i)=>sockets.push({part:k,id,x:(i-(ids.length-1)/2)*2.54,z:s.length/2-1.8,y:11.4,entry:'header'}));
 }
@@ -105,6 +125,8 @@ export function installedCells(key:Holder,p:Point) {
 export type Holder=keyof typeof holderSlots;
 export function isHolder(kind:Part):kind is Holder {return Object.hasOwn(holderSlots,kind);}
 export const terminals={
+  ...bridgeTerminals,
+  boost:boostPins,
   ttMotor:['TT +','TT −'],
   driver:['DRV A-IB','DRV A-IA','DRV VCC','DRV GND','DRV B-IA','DRV B-IB','DRV A1','DRV A2','DRV B1','DRV B2'],
   capacitor:['CAP +','CAP −'], diode:['DIO A','DIO K'], ldr:['LDR 1','LDR 2'],
@@ -193,7 +215,7 @@ for(const part of logicKinds){
 export const logicHeight=(base:Point,wired:boolean)=>base.holes?8.04:wired?17:3.3;
 export const lcdPins=['GND','VCC','SDA','SCL'] as const;
 lcdPins.forEach((name,i)=>sockets.push({part:'lcd',id:'LCD '+name,x:-45,y:4.495,z:i*2.54-13.08}));
-for(const part of ['espDev','espCam','nodeMcu','wroomU','nano','nodeWifi'] as const) {
+for(const part of ['espDev','espCam','nodeMcu','wroomU','nano'] as const) {
   for(const {x,z,id} of headerPins(part)) sockets.push({part,x,z,id,y:11.78,entry:'header'});
 }
 export const nanoIcsp=['MISO','5V','SCK','MOSI','RST','GND'] as const;
@@ -215,6 +237,7 @@ export const pirLift=(wired:boolean)=>wired?8.3:0;
 export function socketPoint(base:Point,s:Socket,wired=false) {
   const h=lift(s.part,base);
   const kind=kindOf(s.part);
+  if(isStrip(kind))return {...worldPoint(base,{x:s.x+(40-(base.pinCount??40))*1.27,z:0}),y:h+stripBase(!!base.holes)+s.y};
   if(s.leg!==undefined&&hasLeads(kind)){
     if(base.holes){
       const [x,z]=leadTypes[kind].pins[s.leg];
@@ -224,9 +247,11 @@ export function socketPoint(base:Point,s:Socket,wired=false) {
     return {...worldPoint(base,tip),y:h+shape.height+tip.y};
   }
   if(kind==='pir')return {...worldPoint(base,s),y:h+pirLift(wired)+s.y};
-  if(kindOf(s.part)==='sdModule'&&base.holes)
+  if(uprightHeader(kind)&&base.holes)
     return {...worldPoint(base,{x:-s.z,z:0}),y:h+8};
   if(isLogic(kindOf(s.part)))return {...worldPoint(base,{x:s.x,z:base.holes&&!perfKind(byId.get(base.holes[0])?.part??'')?Math.sign(s.z)*5.08:s.z}),y:h+logicHeight(base,wired)+s.y};
+  if(kind==='tft')return {...worldPoint(base,{x:s.x,z:base.holes?0:s.z}),y:h+dfHeight(base,wired)+s.y};
+  if(kind==='tbBridge')return {...worldPoint(base,s),y:h+dfHeight(base,wired)+s.y};
   if(isOled(kindOf(s.part)))return {...worldPoint(base,{x:s.x,z:base.holes?0:s.z}),y:h+dfHeight(base,wired)+s.y};
   if(kindOf(s.part)==='stepStick'||kindOf(s.part)==='dfPlayer')return {...worldPoint(base,s),y:h+dfHeight(base,wired)+s.y};
   if(kindOf(s.part)==='espCam'&&base.upright)
@@ -236,8 +261,8 @@ export function socketPoint(base:Point,s:Socket,wired=false) {
     return {...worldPoint(base,{x,z:s.z}),y:h+espHeight(base,wired,kindOf(s.part)==='nano')+(base.flipped?(isIcsp(s)?-s.y:0):s.y)};
   }
   if(kindOf(s.part)==='ttMotor')return {...worldPoint(base,s),y:s.y+h};
-  const flipped=base.flipped && kindOf(s.part)==='lcd';
-  return {...worldPoint(base,flipped?{x:-s.x,z:s.z}:s),y:h+(flipped?lcdFlipHeight-s.y:s.y)};
+  const flipped=base.flipped && (kind==='lcd'||kind==='tcrt');
+  return {...worldPoint(base,flipped?{x:-s.x,z:s.z}:s),y:h+(flipped?(kind==='tcrt'?tcrtSpec.height:lcdFlipHeight)-s.y:s.y)};
 }
 
 // Positions in millimetres. Socket coordinates are where the user points.
@@ -252,7 +277,7 @@ export function jumperSeat(base:Point,s:Socket) {
   }
   if(kind==='pir')return {...worldPoint(base,s),direction:{x:0,y:-1,z:0},female:true,y:lift(s.part,base)+pirLift(true)+8.7};
   if(isLogic(kind))return {...worldPoint(base,s),direction:{x:0,y:-1,z:0},female:true,y:lift(s.part,base)+logicHeight(base,true)};
-  if(isOled(kind)||kind==='stepStick'||kind==='dfPlayer')return {...worldPoint(base,s),direction:{x:0,y:-1,z:0},female:true,y:lift(s.part,base)+dfHeight(base,true)};
+  if(kind==='tft'||kind==='tbBridge'||isOled(kind)||kind==='stepStick'||kind==='dfPlayer')return {...worldPoint(base,s),direction:{x:0,y:-1,z:0},female:true,y:lift(s.part,base)+dfHeight(base,true)};
   if(isCarrier(kind)) {
     const tip=socketPoint(base,s,true);
     if(kind==='espCam'&&base.upright){
@@ -262,11 +287,11 @@ export function jumperSeat(base:Point,s:Socket) {
     const y=lift(s.part,base)+espHeight(base,true,kind==='nano')+sign*(isIcsp(s)?13.14:6.46);
     return {direction:{x:0,y:isIcsp(s)?sign:-sign,z:0},female:true,x:tip.x,y,z:tip.z};
   }
-  const outward=isSensor(kind)&&sideHeader(kind)?{x:0,z:1}:kind==='dhtBlue'||kind==='ttMotor'||kind==='sdModule'?{x:1,z:0}:s.entry==='clamp'?{x:Math.sign(s.x),z:0}:s.entry==='lead'?{x:0,z:1}:
+  const outward=kind==='pcaPwm'&&s.entry==='clamp'?{x:0,z:-1}:kind==='pcaPwm'&&s.x<-32?{x:-1,z:0}:kind==='lBridge'&&s.entry==='clamp'&&s.z>20?{x:0,z:1}:kind==='keypad'||(isSensor(kind)&&sideHeader(kind))?{x:0,z:1}:kind==='dhtBlue'||kind==='ttMotor'||kind==='sdModule'?{x:1,z:0}:s.entry==='clamp'?{x:Math.sign(s.x),z:0}:s.entry==='lead'?{x:0,z:1}:
     kind==='lcd'?{x:base.flipped?1:-1,z:0}:kind==='sonar'?{x:0,z:-1}:undefined;
   const direction=outward?{...spin(outward.x,outward.z,base.turn??0),y:0}:{x:0,y:1,z:0};
   const female=s.entry==='header'||s.entry==='lead'||kind==='lcd'||kind==='sonar';
-  const offset=s.entry==='header'?-6.7:s.entry==='lead'?-2:kind==='sonar'?-1.2:kind==='lcd'?-3.1:0;
+  const offset=(kind==='pcaPwm'||kind==='lBridge')&&s.entry==='header'?-6:kind==='maleHeader'?-6:s.entry==='header'?-6.7:s.entry==='lead'?-2:kind==='sonar'?-1.2:kind==='lcd'?-3.1:0;
   const tip=socketPoint(base,s);
   return {direction,female,x:tip.x+offset*direction.x,y:tip.y+offset*direction.y,z:tip.z+offset*direction.z};
 }
@@ -314,13 +339,14 @@ export function nextId(layout:Layout,kind:Part) {
 
 export function pin(key:string,id:string) {
   const kind=kindOf(key);
+  if(kind==='unoWifi')return 'R4'+key.slice(kind.length)+' '+id.replace(/^R4 /,'');
   if(kind==='mega'&&!id.startsWith('MEGA '))id='MEGA '+id;
   if(kind===key) return id;
   const n=key.slice(kind.length);
   if(kind==='uno') return 'U'+n+' '+id;
   if(isTransistor(kind)||isSensor(kind))return id.replace(' ','#'+n+' ');
-  if(perfKind(key)||isLogic(kind)||kind==='stepStick')return id.replace(' ',n+' ');
-  return id.replace(/^(BB[HF]?|MEGA|CAM|NANO|WIFI|ESP|MCU|WROOM|SERVO|SONAR|CAP|DIO|LDR|BAT|PAIR|TRIPLE|QUAD|BUCK|DRV|TT|RELAY|POT|DF|SPK|SD|ABZ|PBZ|RGB|SW|OLED-S|OLED|LCD|LED|R1)/,prefix=>(prefix==='R1'?'R':prefix)+n);
+  if(isControllerModule(kind)||isStrip(kind)||perfKind(key)||isLogic(kind)||kind==='stepStick'||kind==='keypad')return id.replace(' ',n+' ');
+  return id.replace(/^(BB[HF]?|MEGA|CAM|NANO|ESP|MCU|WROOM|SERVO|SONAR|CAP|DIO|LDR|BAT|PAIR|TRIPLE|QUAD|BUCK|DRV|TT|RELAY|POT|DF|SPK|SD|ABZ|PBZ|RGB|SW|OLED-S|OLED|LCD|LED|R1)/,prefix=>(prefix==='R1'?'R':prefix)+n);
 }
 
 const templates=new Map<string,Socket[]>();
@@ -331,7 +357,8 @@ export function getSockets(layout:Layout) {
       templates.set(key,list);
       for(const socket of list) byId.set(socket.id,socket);
     }
-    return templates.get(key)!;
+    const list=templates.get(key)!;
+    return isStrip(kindOf(key))?list.slice(0,layout.parts[key].pinCount??40):list;
   });
 }
 
@@ -381,12 +408,14 @@ export function boundsOf(key:string,turn=0) {
 // occupy their own strip, even after a quarter turn or a board flip.
 type Limits=[number,number,number,number];
 const solids:Partial<Record<Part,Limits[]>>={
+  unoWifi:[[-30,38.58,-26.67,26.67],[-30.86,-30,-15.97,-6.43],[-32.45,-30,13.72,22.86]],
   mega:[[-50.8,50.8,-26.67,26.67],[-57.34,-50.8,-17.72,-5.15],[-53.25,-50.8,13.72,22.86]],
   uno:[[-30,38.58,-26.67,26.67],[-36.54,-30,-17.72,-5.15],[-32.45,-30,13.72,22.86]],
   nano:[[-8.9,8.9,-21.6,23.59]],espDev:[[-14.11,14.11,-25.91,26.91]],
   wroomU:[[-13.98,13.98,-24.14,25.22]],
-  nodeMcu:[[-12.71,12.71,-24.14,26.01]],nodeWifi:[[-12.71,12.71,-24.14,25.38]],
+  nodeMcu:[[-12.71,12.71,-24.14,26.01]],
   lcd:[[-40,40,-18,18],[-47.43,-40,-14.34,-4.2]],
+  keypad:[[-35,35,-81,-4],[-10.16,10.16,-4,81]],
   sdModule:[[-21,21,-12,12],[21,27.76,-7.62,7.62]],
   stepStick:[[-7.62,7.62,-10.16,10.16]],
   dfPlayer:[[-10.15,10.15,-10.25,10.93]],
@@ -429,6 +458,11 @@ export function contactBoxes(key:string,p:Point) {
   const kind=kindOf(key),[w,d]=sizes[kind];
   let boxes:Limits[]=solids[kind]??(perfKind(key)?[[-w,w,-d,d]]:isBoard(key)?[[-w+.5,w-.5,-d+.5,d-.5]]:
     isHolder(kind)?[[-w,w,-38.21,38.21],[-6,6,38.21,48]]:[[-w,w,-d,d]]);
+  if(isStrip(kind)){
+    const half=(p.pinCount??40)*1.27;
+    boxes=[[-half,half,-1.26,1.26]];
+  }
+  if(kind==='dhtBlue'&&p.holes)boxes=[[-dhtMount.halfWidth,dhtMount.halfWidth,-dhtMount.depth,dhtMount.depth]];
   if(isProbeKit(kind))boxes=probeParts(kind,p).boxes;
   if(hasLeads(kind)&&!p.holes){
     const {halfWidth,halfDepth,radius,pins}=leadShape(kind,p);
@@ -452,6 +486,11 @@ export function contactsOverlap(a:ContactBox[],b:ContactBox[]){
 }
 
 export function placedBounds(key:string,p:Point){
+  if(isStrip(kindOf(key))){
+    const half=(p.pinCount??40)*1.27;
+    return (p.turn??0)%2?[1.27,half]:[half,1.27];
+  }
+  if(kindOf(key)==='dhtBlue'&&p.holes)return (p.turn??0)%2?[dhtMount.depth,dhtMount.halfWidth]:[dhtMount.halfWidth,dhtMount.depth];
   if(kindOf(key)==='sdModule'&&p.holes)return (p.turn??0)%2?[3,12]:[12,3];
   return boundsOf(key,p.turn);
 }
@@ -499,9 +538,10 @@ export function fitsMat(layout:Layout,size:MatSize){
   })&&layout.wires.every(w=>!w.bends||w.bends.every(p=>insideMat(size,p)));
 }
 
+export const exposedWhenMounted=(s:Socket)=>isIcsp(s)||isStrip(kindOf(s.part));
 export function available(layout:Layout,s:Socket) {
   const part=layout.parts[s.part];
-  if(!part || part.hidden || (kindOf(s.part)==='espCam'&&!!accessory(layout,s.part,'camMb')) || (part.holes && !isIcsp(s))) return false;
+  if(!part || part.hidden || (kindOf(s.part)==='espCam'&&!!accessory(layout,s.part,'camMb')) || (part.holes && !exposedWhenMounted(s))) return false;
   if(isBoard(s.part)) {
     const hole=worldPoint(part,s);
     const plug:Footprint={...hole,w:1.23,h:1.23};
@@ -541,10 +581,14 @@ function footprints(key:string,p:Point):Footprint[] {
     const {halfWidth,halfDepth}=leadShape(kind,p);
     return [rect(halfWidth,halfDepth),rect(2.82,.26)];
   }
+  if(isStrip(kind))return [rect((p.pinCount??40)*1.27-.01,1.26)];
   if(isLogic(kind))return [rect(9.655,3.96)];
+  if(kind==='tbBridge')return [rect(10.15,10.15)];
+  if(kind==='tft')return [{...rect(17.3,28),...worldPoint(p,{x:0,z:26})}];
   if(isOled(kind))return [{...rect(13.45,13.45),...worldPoint(p,{x:0,z:11.45})}];
   if(kind==='stepStick')return [rect(7.62,10.16)];
   if(kind==='dfPlayer')return [rect(10.15,10.25)];
+  if(kind==='dhtBlue')return [rect(dhtMount.halfWidth,dhtMount.depth)];
   if(kind==='sdModule')return [{...rect(12,2.1),...worldPoint(p,{x:0,z:-.84})}];
   if(isCarrier(kind)) {
     const {width,length}=headerBoards[kind];
@@ -575,16 +619,18 @@ function overlap(a:Footprint,b:Footprint) {
   return false;
 }
 const leadPatterns={
+  tbBridge:tbPattern,tft:tftPins.map((_,i)=>[i,0]),
+  maleHeader:stripPattern,femaleHeader:stripPattern,
   dhtWhite:[[0,0],[1,0],[2,0],[3,0]],
   dallas:[[0,0],[1,0],[2,0]],infrared:[[0,0],[1,0],[2,0]],
   ...transistorMap(()=>[[0,0],[1,0],[2,0]]),
   ...logicMap(kind=>logicPattern(kind,false)),
   oled:oledPins.oled.map((_,i)=>[i,0]),oledSpi:oledPins.oledSpi.map((_,i)=>[i,0]),
+  dhtBlue:sensors.dhtBlue.pins.map((_,i)=>[-i,0]),
   sdModule:sdPins.map((_,i)=>[-i,0]),
   stepStick:a4988Rows.flatMap((row,side)=>row.map((_,i)=>[side*5,i])),
   dfPlayer:dfPins.flatMap((row,side)=>row.map((_,i)=>[side*7,i])),
   nano:headerPins('nano').map(s=>[s.dx,s.dz]),
-  nodeWifi:headerPins('nodeWifi').map(s=>[s.dx,s.dz]),
   espCam:headerPins('espCam').map(s=>[s.dx,s.dz]),
   espDev:headerPins('espDev').map(s=>[s.dx,s.dz]),
   wroomU:headerPins('wroomU').map(s=>[s.dx,s.dz]),
@@ -605,7 +651,7 @@ export function isMountable(key:string):key is keyof typeof leadPatterns {
 export function hasWiredLeads(layout:Layout,key:string) {
   return layout.wires.some(w=>[w.a,w.b].some(id=>{
     const socket=byId.get(id);
-    return socket?.part===key&&!isIcsp(socket);
+    return socket?.part===key&&!exposedWhenMounted(socket);
   }));
 }
 
@@ -615,24 +661,24 @@ function mount(layout:Layout,key:string,point:Point,boardKey:string,turn:number,
   if(!isMountable(kind)||hasWiredLeads(layout,key)) return;
   if(kind==='espCam'&&(layout.parts[key]?.upright||accessory(layout,key,'camMb')))return;
   const perf=!!perfKind(boardKey);
-  const esp=isCarrier(kind)||kind==='dfPlayer'||kind==='stepStick';
-  const sd=kind==='sdModule'||isOled(kind);
+  const esp=kind==='tbBridge'||isCarrier(kind)||kind==='dfPlayer'||kind==='stepStick';
+  const singleRow=kind==='tft'||isStrip(kind)||uprightHeader(kind)||isOled(kind);
   const dip=isLogic(kind);
-  if(sd||dip||isTransistor(kind)||isBareSensor(kind)){
+  if(singleRow||dip||isTransistor(kind)||isBareSensor(kind)){
     if(!perf&&(turn-(board.turn??0))%2!==0)turn=(turn+1)%4;
   }
   // Always straddle the trench. Never discard jumpers to seat a wired module.
   if(esp) {
     if(!perf&&(turn-(board.turn??0))%2===0) turn=(turn+1)%4;
   }
-  const pattern=dip&&perf?logicPattern(kind,true):leadPatterns[kind];
+  const pattern=isStrip(kind)?stripPattern.slice(0,layout.parts[key]?.pinCount??40):dip&&perf?logicPattern(kind,true):leadPatterns[kind];
   const offsets=pattern.map(([x,z])=>spin(x,z,turn-(board.turn??0)));
   const pairs=[];
   const grid=grids.get(kindOf(boardKey))!;
   for(const left of grid.values()) {
     if(dip&&!perf&&Math.abs(left.z+offsets.at(-1)!.z*1.27)>.01)continue;
-    // Six separate strips, never the common power rails.
-    if(!perf&&(sd||isTransistor(kind)||isBareSensor(kind))&&Math.abs(left.z)>15.241)continue;
+    // Separate strips, never the common power rails.
+    if(!perf&&(singleRow||isTransistor(kind)||isBareSensor(kind))&&Math.abs(left.z)>15.241)continue;
     // Reject impossible starting rows before probing all 30/38 positions.
     if(!perf&&esp && Math.abs(left.z+1.27*offsets.at(-1)!.z)>2.541) continue;
     const contacts=offsets.map(({x,z})=>grid.get(coordinate(left,x,z)));
@@ -646,7 +692,7 @@ function mount(layout:Layout,key:string,point:Point,boardKey:string,turn:number,
   for(const [i,{contacts,center,d}] of pairs.sort((a,b)=>a.d-b.d).entries()) {
     if(i && (!assist || d>3.7)) break;
     const pins=contacts.map(contact=>pin(boardKey,contact.id));
-    const shapes=footprints(key,{...center,turn,diode:layout.parts[key]?.diode,resistorWatts:layout.parts[key]?.resistorWatts});
+    const shapes=footprints(key,{...center,turn,pinCount:layout.parts[key]?.pinCount,diode:layout.parts[key]?.diode,resistorWatts:layout.parts[key]?.resistorWatts});
     // No pins through a package already resting on this breadboard.
     if(Object.entries(layout.parts).some(([id,q])=>id!==key&&q.support===boardKey&&
       contactBoxes(id,q).some(b=>shapes.some(shape=>overlap(shape,{x:b.x,z:b.z,w:b.w,h:b.d})))))continue;
@@ -656,13 +702,13 @@ function mount(layout:Layout,key:string,point:Point,boardKey:string,turn:number,
         shapes.some(shape=>overlap(shape,otherShape)))));
     if(overlaps) continue;
     const parts:Layout["parts"]={...layout.parts,[key]:{...componentValues(layout.parts[key]),...center,turn,...(board.deck?{deck:board.deck}:{}),...(board.rise?{rise:board.rise}:{}),holes:pins}};
-    if(sd){
+    if(singleRow){
       const [w,d]=placedBounds(key,parts[key]);
       if(!insideMat(layout.matSize,center,w,d))continue;
     }
     if(kind==='espCam')for(const [id,p] of Object.entries(parts))if(p.host===key)
       parts[id]={...p,...center,turn,deck:board.deck};
-    if(kind==='dfPlayer'||sd||kind==='espCam')for(const [id,p] of Object.entries(parts))if(p.reader===key)
+    if(kind==='dfPlayer'||kind==='sdModule'||kind==='espCam')for(const [id,p] of Object.entries(parts))if(p.reader===key)
       parts[id]={...p,...cardSeat(parts[key],key)};
     const trial={...layout,parts};
     if(layout.wires.some(w=>[w.a,w.b].some(id=>{
@@ -713,6 +759,12 @@ export function resizeResistor(layout:Layout,key:string,resistorWatts:ResistorWa
 
 function componentValues(part:Point|undefined) {
   return {
+    ...(part?.massGrams!==undefined?{massGrams:part.massGrams}:{}),
+    ...(part?.enableA!==undefined?{enableA:part.enableA}:{}),
+    ...(part?.enableB!==undefined?{enableB:part.enableB}:{}),
+    ...(part?.regulator!==undefined?{regulator:part.regulator}:{}),
+    ...(part?.pinCount?{pinCount:part.pinCount}:{}),
+    ...(part?.router?{router:{...part.router}}:{}),
     ...(part?.leadBends?{leadBends:part.leadBends}:{}),
     ...(part?.solder?{solder:part.solder}:{}),
     ...(part?.tilt!==undefined?{tilt:part.tilt}:{}),
@@ -764,6 +816,7 @@ function baseHeight(key:string,p:Point) {
   const kind=kindOf(key);
   if(p.reader)return (p.deck?deckTop:0)+(kindOf(p.reader)==='dfPlayer'?4.48:2.18);
   if(!p.deck)return kind==='ttMotor'&&(p.wheel||p.rearWheel)?21:kind==='spacer'?4.8:0;
+  if(kind==='tcrt'&&!p.support)return tcrtSpec.gap;
   if(kind==='ttMotor'||kind==='motorBracket'||kind==='spacer')return 21;
   if(kind==='encoderDisc')return 20.9;
   if(kind==='wheel'||kind==='caster')return 0;
@@ -774,16 +827,19 @@ export function localPoint(origin:Point,at:Point){
 }
 // Millimetres above the support plane, excluding the electrical pin tails.
 const cases:Partial<Record<Part,number>>={
+  scaleBase:scaleKit.baseHeight,scalePan:scaleKit.panSeat+scaleKit.acrylic,
   ...sensorMap(k=>sensors[k].height),
   ...logicMap(()=>6.95),
-  parcel:54,mega:16,uno:16,nano:20,espDev:15,nodeMcu:15,wroomU:15,espCam:16,camMb:13,dfPlayer:14,stepStick:12.2,
+  irRemote:7.5,keypad:3.3,router:194,parcel:54,mega:16,unoWifi:16,uno:16,nano:20,espDev:15,nodeMcu:15,wroomU:15,espCam:16,camMb:13,dfPlayer:14,stepStick:12.2,
   battery:20.5,batteryPair:20.5,batteryTriple:20.5,batteryQuad:20.5,
-  oled:23,oledSpi:23,relay:18,buck:13,driver:12,lcd:17,ttMotor:23,speaker:16,sdModule:4.2,
+  lBridge:29,pcaPwm:15,tbBridge:22,tft:24,oled:23,oledSpi:23,relay:18,buck:13,boost:14,driver:12,lcd:17,ttMotor:23,speaker:16,sdModule:4.2,
   wheel:65,sonar:32,servo:38,led:22,rgb:22,button:10,trimmer:19,resistor:13,
   capacitor:20,diode:14,ldr:24,activeBuzzer:18,passiveBuzzer:18,microSd:1
 };
 export function topOf(key:string,p:Point){
   const kind=kindOf(key);
+  if(kind==='tft'||kind==='tbBridge')return lift(key,p)+dfHeight(p,true)+6;
+  if(isStrip(kind))return lift(key,p)+stripBase(!!p.holes)+stripTop(kind);
   if(isChassis(key))return deckTop;
   if((isTransistor(kind)||isBareSensor(kind))&&p.holes)return lift(key,p)+leadTypes[kind].seated+leadTypes[kind].top;
   if(!p.holes&&hasLeads(kind))return lift(key,p)+leadShape(kind,p).top;
@@ -792,16 +848,28 @@ export function topOf(key:string,p:Point){
     return lift(key,p)+leadTypes.diode.seated+shape.top-shape.height;
   }
   if(kind==='resistor')return lift(key,p)+(p.holes?11:10)+resistorPackage(p.resistorWatts).diameter/2+.02;
-  const height=isBoard(key)?8:kind==='stepStick'&&p.holes?14:isLogic(kind)&&p.holes?11.7:kind==='sdModule'&&p.holes?53:
+  const height=isBoard(key)?8:kind==='stepStick'&&p.holes?14:isLogic(kind)&&p.holes?11.7:kind==='dhtBlue'&&p.holes?dhtMount.top:kind==='sdModule'&&p.holes?53:
     kind==='espCam'&&p.upright?43:cases[kind]??12;
   return lift(key,p)+height;
 }
 export function supports(key:string,p:Point){
   return !p.hidden&&!p.holes&&!p.host&&!p.reader&&!p.upright&&
-    (isBoard(key)||isHolder(kindOf(key))||['parcel','uno','mega','nano','espDev','nodeMcu','wroomU','lcd','relay','buck','driver','speaker','ttMotor','sdModule'].includes(kindOf(key)));
+    (isBoard(key)||isHolder(kindOf(key))||['scaleBase','scalePan','loadCell','parcel','uno','unoWifi','mega','nano','espDev','nodeMcu','wroomU','lcd','relay','buck','boost','driver','speaker','ttMotor','sdModule'].includes(kindOf(key)));
 }
 // A deliberate drop on a top face is mechanical only. Never invent socket connections.
 export function stackPart(layout:Layout,key:string,base:string,point:Point,turn=layout.parts[key]?.turn??0):Layout|undefined{
+  const item=kindOf(key);
+  // The pan fastens to the free end of the bar, even when dropped on the
+  // visible lower plate or amplifier instead of the narrow bar itself.
+  if(item==='scalePan'||item==='loadCell'||item==='hxAmp'){
+    const root=layout.parts[base]?.support;
+    if(root&&kindOf(root)==='scaleBase')base=root;
+    if(item==='scalePan'&&kindOf(base)==='scaleBase'){
+      const bar=Object.keys(layout.parts).find(id=>kindOf(id)==='loadCell'&&layout.parts[id].support===base);
+      if(!bar)return;
+      base=bar;
+    }
+  }
   const parent=layout.parts[base],old=layout.parts[key];
   if(old?.clips)return;
   // A blocked footprint must never turn into a mechanical-only connection.
@@ -811,8 +879,17 @@ export function stackPart(layout:Layout,key:string,base:string,point:Point,turn=
     layout.arm&&/^servo[234]?$/.test(key))return;
   if(Object.values(layout.parts).some(p=>p.host===key||p.reader===key||p.support===key||
       p.holes&&byId.get(p.holes[0])?.part===key))return;
+  const holder=kindOf(base);
+  if(holder==='scaleBase'||holder==='loadCell'){
+    const seat=holder==='scaleBase'?
+      item==='hxAmp'?scaleKit.amplifier:item==='loadCell'?scaleKit.cell:null:
+      item==='scalePan'?{x:0,z:-scaleKit.cell.z}:null;
+    if(!seat||Object.entries(layout.parts).some(([id,p])=>id!==key&&p.support===base&&kindOf(id)===item))return;
+    point=worldPoint(parent,seat);
+    turn=((parent.turn??0)+(item==='hxAmp'?scaleKit.amplifier.turn:0))%4;
+  }
   const footprint=contactBoxes(base,parent)[0];
-  const [w,d]=boundsOf(key,turn);
+  const [w,d]=isStrip(kindOf(key))?placedBounds(key,{...point,pinCount:old?.pinCount,turn}):boundsOf(key,turn);
   if(!insideMat(layout.matSize,point,w,d)||Math.abs(point.x-footprint.x)>footprint.w||
     Math.abs(point.z-footprint.z)>footprint.d)return;
   const p:Point={...componentValues(old),x:point.x,z:point.z,turn,support:base,rise:topOf(base,parent)-(parent.deck?deckTop:0),
@@ -826,6 +903,10 @@ export function stackPart(layout:Layout,key:string,base:string,point:Point,turn=
   }
   for(const [id,q] of Object.entries(layout.parts)){
     if(id===key||id===base||q.hidden||topOf(id,q)<=lift(key,p)+.001||lift(id,q)>=topOf(key,p)-.001)continue;
+    // The bar's rectangular selection area includes its loose wire loom.
+    // The amplifier clips beside that loom, outside the metal body.
+    if(holder==='scaleBase'&&q.support===base&&
+      (item==='hxAmp'&&kindOf(id)==='loadCell'||item==='loadCell'&&kindOf(id)==='hxAmp'))continue;
     if(contactsOverlap(shape,contactBoxes(id,q)))return;
   }
   return {...layout,parts:{...layout.parts,[key]:p}};
@@ -858,7 +939,7 @@ export function deckAt(layout:Layout,at:Point) {
 export function fitsDeck(layout:Layout,deck:string,key:string,at:Point){
   if(deckAt(layout,at)!==deck)return false;
   // Match single-part placement, including a small connector overhang.
-  const [w,d]=boundsOf(key,at.turn);
+  const [w,d]=isStrip(kindOf(key))?placedBounds(key,at):boundsOf(key,at.turn);
   for(const dx of [-.82,.82])for(const dz of [-.82,.82]){
     if(deckAt(layout,{x:at.x+w*dx,z:at.z+d*dz})!==deck)return false;
   }
@@ -1137,7 +1218,7 @@ export function nudgePart(layout:Layout,key:string,arrow:string,azimuth=0):Layou
 export function rotatePart(layout:Layout,key:string,step=1) {
   const p=layout.parts[key];
   const turn=((p.turn??0)+step+4)%4;
-  if(p.holes && !perfKind(byId.get(p.holes[0])?.part??"") && (isLogic(kindOf(key))||isTransistor(kindOf(key))||isBareSensor(kindOf(key))||isCarrier(kindOf(key))||kindOf(key)==='stepStick'||kindOf(key)==='dfPlayer'||kindOf(key)==='sdModule'||isOled(kindOf(key)))) return snapMount(layout,key,p,((p.turn??0)+2)%4);
+  if(p.holes && !perfKind(byId.get(p.holes[0])?.part??"") && (kindOf(key)==='tft'||kindOf(key)==='tbBridge'||isStrip(kindOf(key))||isLogic(kindOf(key))||isTransistor(kindOf(key))||isBareSensor(kindOf(key))||isCarrier(kindOf(key))||kindOf(key)==='stepStick'||kindOf(key)==='dfPlayer'||uprightHeader(kindOf(key))||isOled(kindOf(key)))) return snapMount(layout,key,p,((p.turn??0)+2)%4);
   if(p.holes) return snapMount(layout,key,p,turn);
   return p.support?stackPart(layout,key,p.support,p,turn):place(layout,key,p,turn);
 }
@@ -1240,27 +1321,36 @@ export function emptyBench():Layout {
 
 export function parseBench(value:unknown):Layout {
   const invalid=()=>{throw new Error('The project contains an invalid circuit layout.');};
-  const saved=value as Layout;
+  let saved=value as Layout;
   try {
     if(!saved || !saved.parts || Array.isArray(saved.parts) || typeof saved.parts!=='object' || !Array.isArray(saved.wires)) return invalid();
+    // Older projects sometimes include unused, hidden controller placeholders.
+    const obsolete=Object.keys(saved.parts).filter(id=>/^nodeWifi\d*$/.test(id)&&saved.parts[id]?.hidden===true);
+    if(obsolete.length){
+      saved={...saved,parts:{...saved.parts}};
+      for(const id of obsolete)delete saved.parts[id];
+    }
     if(saved.matSize!==undefined&&!matOptions.includes(saved.matSize))return invalid();
     if(saved.physics!==undefined){
       const env=saved.physics;
       if(!env||typeof env!=='object'||Array.isArray(env))return invalid();
       for(const [name,value] of Object.entries(env)){
-        if(['losses','variation','bounce','sonar'].includes(name)){if(typeof value!=='boolean')return invalid();}
+        if(['losses','variation','bounce','sonar','lineTrack'].includes(name)){if(typeof value!=='boolean')return invalid();}
         else if(!['light','grip','payload','traction'].includes(name)||typeof value!=='number'||!Number.isFinite(value)||value<0||
           value>(name==='light'?100000:name==='payload'?500:100))return invalid();
       }
     }
     if([saved,...saved.wires].some(item=>item.flat!==undefined && typeof item.flat!=='boolean')) return invalid();
-    if(parts.some(k=>!saved.parts[k]) || Object.keys(saved.parts).some(k=>!((isLogic(kindOf(k))||isTransistor(kindOf(k))||isSensor(kindOf(k)))&&/^(?:[2-9]|[1-9]\d+)?$/.test(k.slice(kindOf(k).length)))&&!/^(perf(?:Green|Brown)[SML]|parcel|stepStick|dfPlayer|speaker|sdModule|microSd|chassisTwo|chassisFour|caster|encoderDisc|motorBracket|spacer|nano|nodeWifi|espDev|espCam|ovLens|camMb|nodeMcu|wroomU|driver|ttMotor|wheel|capacitor|diode|ldr|battery|batteryPair|batteryTriple|batteryQuad|buck|relay|trimmer|activeBuzzer|passiveBuzzer|button|rgb|sonar|servo|oled|oledSpi|lcd|uno|mega|breadboard|halfboard|fullboard|led|resistor)([2-9]|[1-9]\d+)?$/.test(k))) return invalid();
+    if(parts.some(k=>!saved.parts[k]) || Object.keys(saved.parts).some(k=>!((isLogic(kindOf(k))||isTransistor(kindOf(k))||isSensor(kindOf(k)))&&/^(?:[2-9]|[1-9]\d+)?$/.test(k.slice(kindOf(k).length)))&&!/^(perf(?:Green|Brown)[SML]|scaleBase|scalePan|lBridge|tbBridge|tft|pcaPwm|maleHeader|femaleHeader|irRemote|keypad|router|parcel|stepStick|dfPlayer|speaker|sdModule|microSd|chassisTwo|chassisFour|caster|encoderDisc|motorBracket|spacer|nano|espDev|espCam|ovLens|camMb|nodeMcu|wroomU|driver|ttMotor|wheel|capacitor|diode|ldr|battery|batteryPair|batteryTriple|batteryQuad|buck|boost|relay|trimmer|activeBuzzer|passiveBuzzer|button|rgb|sonar|servo|oled|oledSpi|lcd|unoWifi|uno|mega|breadboard|halfboard|fullboard|led|resistor)([2-9]|[1-9]\d+)?$/.test(k))) return invalid();
 
     const attached=new Set<string>();
     const cards=new Set<string>();
     for(const key in saved.parts) {
       const p=saved.parts[key];
       const kind=kindOf(key);
+      if(p.massGrams!==undefined&&(kind!=='parcel'||!Number.isInteger(p.massGrams)||p.massGrams<1||p.massGrams>5000))return invalid();
+      if([p.regulator,p.enableA,p.enableB].some(v=>v!==undefined&&(kind!=='lBridge'||typeof v!=='boolean')))return invalid();
+      if(p.pinCount!==undefined&&(!isStrip(kind)||!Number.isInteger(p.pinCount)||p.pinCount<1||p.pinCount>40))return invalid();
       if(p.solder!==undefined){
         const perf=perfKind(key);
         if(!perf||!validSolder(perfSpecs[perf],p.solder))return invalid();
@@ -1280,7 +1370,7 @@ export function parseBench(value:unknown):Layout {
           p.deck!==parent.deck||Math.hypot(p.x-parent.x,p.z-parent.z)>.01||(p.turn??0)!==(parent.turn??0))return invalid();
         attached.add(slot);
       }
-      if(p.pickup!==undefined&&(kind!=='encoderDisc'||!p.pickup||typeof p.pickup.board!=='string'||!/^(uno|nano|mega)\d*$/.test(p.pickup.board)||!saved.parts[p.pickup.board]||saved.parts[p.pickup.board].hidden||![2,3].includes(p.pickup.pin)))return invalid();
+      if(p.pickup!==undefined&&(kind!=='encoderDisc'||!p.pickup||typeof p.pickup.board!=='string'||!/^(unoWifi|uno|nano|mega)\d*$/.test(p.pickup.board)||!saved.parts[p.pickup.board]||saved.parts[p.pickup.board].hidden||![2,3].includes(p.pickup.pin)))return invalid();
       if(p.usbDrive!==undefined||p.usbInserted!==undefined){
         if(kind!=='dfPlayer'||typeof p.usbInserted!=='boolean'||typeof p.usbDrive!=='string'||
           !/^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/.test(p.usbDrive)||cards.has(p.usbDrive))return invalid();
@@ -1310,7 +1400,7 @@ export function parseBench(value:unknown):Layout {
       }
       if(p.deck!==undefined&&(typeof p.deck!=='string'||!isChassis(p.deck)||isChassis(key)||
         !saved.parts[p.deck]||saved.parts[p.deck].hidden||p.hidden))return invalid();
-      if(isCarrier(kind)?!validSettings(kind,p):p.gpio!==undefined||(p.usb!==undefined&&(kind!=='uno'&&kind!=='mega'||typeof p.usb!=='boolean'))) return invalid();
+      if(isCarrier(kind)?!validSettings(kind,p):p.gpio!==undefined||(p.usb!==undefined&&(kind!=='unoWifi'&&kind!=='uno'&&kind!=='mega'||typeof p.usb!=='boolean'))) return invalid();
       for(const slot of slots){
         const id=p[slot];
         if(id===undefined)continue;
@@ -1321,16 +1411,18 @@ export function parseBench(value:unknown):Layout {
       }
       if(p.uf!==undefined && (kind!=='capacitor'||!Number.isFinite(p.uf)||p.uf<.1||p.uf>100000)) return invalid();
       if(p.rating!==undefined && (kind!=='capacitor'||!capacitorRatings.includes(p.rating))) return invalid();
+      if(p.router!==undefined&&(kind!=='router'||!validRouter(p.router)))return invalid();
       if(!validSensor(kind,p)||!validTransistorSettings(kind,p))return invalid();
       if(p.diode!==undefined && (kind!=='diode'||typeof p.diode!=='string'||!Object.hasOwn(diodeProfiles,p.diode))) return invalid();
-      if(p.lcdAddress!==undefined && (kind==='oled'?![60,61].includes(p.lcdAddress):kind!=='lcd'||![0x27,0x3f].includes(p.lcdAddress)))return invalid();
+      if(p.lcdAddress!==undefined && (kind==='pcaPwm'?(!Number.isInteger(p.lcdAddress)||p.lcdAddress<64||p.lcdAddress>127):kind==='oled'?![60,61].includes(p.lcdAddress):kind!=='lcd'||![0x27,0x3f].includes(p.lcdAddress)))return invalid();
       if(p.speakerOhms!==undefined&&(kind!=='speaker'||![4,8,16].includes(p.speakerOhms)))return invalid();
       if(p.loadPercent!==undefined && ((kind!=='servo'&&kind!=='ttMotor')||!Number.isInteger(p.loadPercent)||p.loadPercent<0||p.loadPercent>100))return invalid();
       if(p.capacityMah!==undefined && (!isHolder(kind)||!Number.isInteger(p.capacityMah)||p.capacityMah<100||p.capacityMah>5000))return invalid();
       if(p.coil!==undefined && (kind!=='relay'||![5,12].includes(p.coil))) return invalid();
       if(p.lux!==undefined && (kind!=='ldr'||!Number.isFinite(p.lux)||p.lux<0||p.lux>100000)) return invalid();
       if(p.cells!==undefined && (!isHolder(kind)||!Number.isInteger(p.cells)||p.cells<0||p.cells>holderSlots[kind])) return invalid();
-      if(p.setpoint!==undefined && (kind!=='buck'||!Number.isFinite(p.setpoint)||p.setpoint<1.2||p.setpoint>37)) return invalid();
+      if(p.setpoint!==undefined && (!Number.isFinite(p.setpoint)||(kind==='boost'?
+        p.setpoint<boostSpec.min||p.setpoint>boostSpec.max:kind!=='buck'||p.setpoint<1.2||p.setpoint>37))) return invalid();
       if(p.showInput!==undefined && (kind!=='buck'||typeof p.showInput!=='boolean')) return invalid();
       if(p.activeLow!==undefined && (kind!=='relay'||typeof p.activeLow!=='boolean')) return invalid();
       if(p.wiper!==undefined && (!['trimmer','stepStick'].includes(kind)||!Number.isFinite(p.wiper)||p.wiper<0||p.wiper>100)) return invalid();
@@ -1339,9 +1431,9 @@ export function parseBench(value:unknown):Layout {
       if(p.resistorWatts!==undefined && (kind!=='resistor'||!resistorPackages.some(r=>r.watts===p.resistorWatts)))return invalid();
       if(p.leadBends!==undefined&&(!hasLeads(kind)||!Array.isArray(p.leadBends)||
         p.leadBends.length!==leadTypes[kind].pins.length||p.leadBends.some(a=>!Number.isFinite(a)||a<0||a>90)))return invalid();
-      if(p.flipped!==undefined && (typeof p.flipped!=='boolean' || (kind!=='lcd' && (!isCarrier(kind)||p.holes)))) return invalid();
+      if(p.flipped!==undefined && (typeof p.flipped!=='boolean' || (kind!=='lcd' && kind!=='tcrt' && (!isCarrier(kind)||p.holes)))) return invalid();
       if(p.turn!==undefined && ![0,1,2,3].includes(p.turn)) return invalid();
-      if(!Number.isFinite(p.x)||!Number.isFinite(p.z)||(p.holes!==undefined && (!Array.isArray(p.holes) || !isMountable(kindOf(key)) || p.holes.length!==leadPatterns[kindOf(key) as keyof typeof leadPatterns].length || new Set(p.holes).size!==p.holes.length))) return invalid();
+      if(!Number.isFinite(p.x)||!Number.isFinite(p.z)||(p.holes!==undefined && (!Array.isArray(p.holes) || !isMountable(kindOf(key)) || p.holes.length!==(p.pinCount??leadPatterns[kindOf(key) as keyof typeof leadPatterns].length) || new Set(p.holes).size!==p.holes.length))) return invalid();
     }
     const valid=new Set(getSockets(saved).map(s=>s.id));
     const occupiedPads=new Set<string>();
@@ -1357,9 +1449,10 @@ export function parseBench(value:unknown):Layout {
       if(kind==='stepStick'&&!perfKind(board)){
         if(((p.turn??0)-(base.turn??0))%2===0||p.holes.some(id=>Math.abs(byId.get(id)!.z)>7.621))return invalid();
       }
-      if((isLogic(kind)||isTransistor(kind)||isBareSensor(kind))&&!perfKind(board)&&((p.turn??0)-(base.turn??0))%2!==0)return invalid();
+      if(kind==='tbBridge'&&!perfKind(board)&&(((p.turn??0)-(base.turn??0))%2===0||p.holes.some(id=>Math.abs(byId.get(id)!.z)>10.161)))return invalid();
+      if((kind==='tft'||isStrip(kind)||isLogic(kind)||isTransistor(kind)||isBareSensor(kind)||uprightHeader(kind)||isOled(kind))&&!perfKind(board)&&((p.turn??0)-(base.turn??0))%2!==0)return invalid();
       if(isLogic(kind)&&!perfKind(board)&&p.holes.some(id=>Math.abs(byId.get(id)!.z)!==5.08))return invalid();
-      const pattern=isLogic(kind)&&perfKind(board)?logicPattern(kind,true):leadPatterns[kind],last=pattern.at(-1)!;
+      const pattern=isStrip(kind)?stripPattern.slice(0,p.pinCount??40):isLogic(kind)&&perfKind(board)?logicPattern(kind,true):leadPatterns[kind],last=pattern.at(-1)!;
       for(const [i,id] of p.holes.entries()){
         if(occupiedPads.has(id))return invalid();
         occupiedPads.add(id);
@@ -1368,7 +1461,7 @@ export function parseBench(value:unknown):Layout {
         const lead=worldPoint(p,{x:(dx-last[0]/2)*2.54,z:(dz-last[1]/2)*2.54});
         const actual=worldPoint(base,hole);
         if(Math.hypot(lead.x-actual.x,lead.z-actual.z)>.01)return invalid();
-        if(!perfKind(board)&&(isTransistor(kind)||isBareSensor(kind)||isOled(kind)||kind==='sdModule'||kind==='dfPlayer'||isCarrier(kind))&&Math.abs(hole.z)>15.241)return invalid();
+        if(!perfKind(board)&&(kind==='tft'||isStrip(kind)||isTransistor(kind)||isBareSensor(kind)||isOled(kind)||uprightHeader(kind)||kind==='dfPlayer'||isCarrier(kind))&&Math.abs(hole.z)>15.241)return invalid();
       }
     }
     const ends=saved.wires.flatMap(w=>[w.a,w.b]);
@@ -1388,20 +1481,10 @@ export function partCount(layout:Layout) {
   return Object.values(layout.parts).filter(p=>!p.hidden).length;
 }
 
-// Older saves can include hidden placeholders even when no ESP8266 is installed.
-export function hasLegacyEsp(layout?:Layout){
-  return !!layout && Object.entries(layout.parts).some(([id,p])=>kindOf(id)==='nodeWifi'&&!p.hidden);
-}
-
 function storedBench(key:string) {
   try {
     const json=localStorage.getItem(key);
-    const layout=json?parseBench(JSON.parse(json)):undefined;
-    if(hasLegacyEsp(layout)){
-      if(json&&!localStorage.getItem(key+'.esp8266'))localStorage.setItem(key+'.esp8266',json);
-      return undefined;
-    }
-    return layout;
+    return json?parseBench(JSON.parse(json)):undefined;
   } catch { return undefined; }
 }
 
@@ -1420,7 +1503,7 @@ export function recoveryBench() {
 export function rememberBench(layout:Layout) {
   try {
     const json=JSON.stringify(layout);
-    if(hasLegacyEsp(parseBench(JSON.parse(json))))return;
+    parseBench(JSON.parse(json));
     if(!partCount(layout)) {
       const previous=storedBench(benchKey);
       if(previous && partCount(previous)) localStorage.setItem(backupKey,JSON.stringify(previous));
@@ -1447,6 +1530,32 @@ export function powerExample():Layout {
   return ready;
 }
 
+export function scaleExample():Layout {
+  let layout=emptyBench();
+  layout.parts.uno={x:-88,z:21};
+  const base=layout.parts.scaleBase={x:25,z:0};
+  layout=stackPart(layout,'loadCell','scaleBase',base)!;
+  layout=stackPart(layout,'hxAmp','scaleBase',base)!;
+  layout=stackPart(layout,'scalePan','scaleBase',base)!;
+  layout.parts.loadCell.sense=[1250,5];
+  layout.wires=[
+    ['CELL E+','HX711 E+',colors.Red],['CELL E-','HX711 E-',colors.Black],
+    ['CELL S-','HX711 A-',colors.White],['CELL S+','HX711 A+',colors.Green],
+    ['5V','HX711 VCC',colors.Red],['GND 1','HX711 GND',colors.Black],
+    ['D2','HX711 DT',colors.Blue],['D3','HX711 SCK',colors.Yellow],
+  ].map(([a,b,color])=>({a,b,color}));
+  return layout;
+}
+
+export function keypadExample():Layout {
+  const layout=emptyBench();
+  layout.parts.keypad={x:0,z:-34};
+  layout.parts.uno={x:-18.75,z:107};
+  const palette=[colors.Red,colors.Orange,colors.Yellow,colors.Green,colors.Teal,colors.Blue,colors.Indigo,colors.Violet];
+  layout.wires=keypadLines.map((line,i)=>({a:keypadSocket(line),b:'D'+(9-i),color:palette[i]}));
+  return layout;
+}
+
 export function oledExample(spi=false){
   const layout=emptyBench();
   layout.parts.uno={x:-31,z:0};
@@ -1464,12 +1573,12 @@ export function lcdExample(kind?:HeaderKind):Layout {
     const layout=emptyBench();
     layout.parts[kind]={x:-54,z:0};
     layout.parts.lcd={x:39,z:0};
-    const dev=kind==='espDev', wifi=kind==='nodeWifi', nano=kind==='nano';
+    const dev=kind==='espDev', nano=kind==='nano';
     layout.wires=[
-      {a:nano?'NANO GND1':wifi?'WIFI GND2':dev?'ESP GND2':kind==='wroomU'?'WROOM GND2':'MCU GND2',b:'LCD GND',color:colors.Black},
-      {a:nano?'NANO 5V':wifi?'WIFI VIN':dev?'ESP VIN':kind==='wroomU'?'WROOM 5V':'MCU 5V',b:'LCD VCC',color:colors.Red},
-      {a:nano?'NANO A4':wifi?'WIFI D2':dev?'ESP D21':kind==='wroomU'?'WROOM IO21':'MCU P21',b:'LCD SDA',color:colors.Green},
-      {a:nano?'NANO A5':wifi?'WIFI D1':dev?'ESP D22':kind==='wroomU'?'WROOM IO22':'MCU P22',b:'LCD SCL',color:colors.Yellow},
+      {a:nano?'NANO GND1':dev?'ESP GND2':kind==='wroomU'?'WROOM GND2':'MCU GND2',b:'LCD GND',color:colors.Black},
+      {a:nano?'NANO 5V':dev?'ESP VIN':kind==='wroomU'?'WROOM 5V':'MCU 5V',b:'LCD VCC',color:colors.Red},
+      {a:nano?'NANO A4':dev?'ESP D21':kind==='wroomU'?'WROOM IO21':'MCU P21',b:'LCD SDA',color:colors.Green},
+      {a:nano?'NANO A5':dev?'ESP D22':kind==='wroomU'?'WROOM IO22':'MCU P22',b:'LCD SCL',color:colors.Yellow},
     ];
     if(kind==='wroomU'){
       // Run 5 V around the USB end, away from the antenna and module markings.

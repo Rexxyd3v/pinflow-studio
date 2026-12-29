@@ -2,9 +2,35 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import { Vector3 } from 'three';
-import { getSockets,initial,place,rotatePart,setWireHeight,type Layout } from '../src/circuit/bench.ts';
-import { flatRouter } from '../src/circuit/flatWires.ts';
+import { getSockets,initial,place,rotatePart,setWireHeight,kindOf,localPoint,type Layout } from '../src/circuit/bench.ts';
+import { flatRouter,jumperPath,jumperCurve } from '../src/circuit/flatWires.ts';
+import {wireClearance} from '../src/circuit/scene/wireClearance.ts';
+import {carExample} from '../src/robotics/car.ts';
 import { solveDC } from '../src/electronics/dc.ts';
+
+test('Car leads clear rotating tyres, including flat routes alongside the Uno',()=>{
+  for(const name of ['carTwo','carFour','lineCar','cameraCar'] as const){
+    const layout=carExample(name,'void setup(){} void loop(){}').circuit;
+    const wheels=Object.entries(layout.parts).filter(([id,p])=>!p.hidden&&kindOf(id)==='wheel');
+    assert.equal(wheels.length,name==='carFour'?4:2);
+    for(const flat of [true,false]){
+      const l={...layout,flat},route=flatRouter(l);
+      const previous:{points:Vector3[];radius:number}[]=[];
+      for(const wire of l.wires){
+        const {points,motorLead}=jumperPath(l,wire,route);
+        const curve=jumperCurve(points);
+        const tube={points:curve.getSpacedPoints(Math.max(48,Math.ceil(curve.getLength()/.58))),radius:motorLead?.78:.735};
+        for(const [,wheel] of wheels)for(const p of tube.points){
+          const {x,z}=localPoint(wheel,p);
+          const gap=Math.max(Math.abs(z)-12.15,Math.hypot(x,p.y-32.5)-32.5);
+          assert.ok(gap>tube.radius,name+' '+wire.a+' intersects tyre');
+        }
+        assert.equal(wireClearance(tube,previous).overlaps,0,`${name} flat=${flat} ${wire.a} → ${wire.b}`);
+        previous.push(tube);
+      }
+    }
+  }
+});
 
 test('a sparse raised lead has clearance along the span between its endpoints',()=>{
   const route=flatRouter({parts:{},wires:[]});

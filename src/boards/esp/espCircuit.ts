@@ -13,11 +13,11 @@ export function stampEsp(key:string,kind:HeaderKind,p:Point,pressed:ReadonlySet<
     return {...s,id,hole:p.holes?.[i]};
   });
   const id=(name:string)=>pins.find(s=>s.name===name)!.id;
-  const nano=kind==='nano',wifi=kind==='nodeWifi';
+  const nano=kind==='nano';
   const cam=kind==='espCam';
   const ground=id('GND1'),rail=id(nano?'5V':'3V3'),vin=id(kind==='nodeMcu'||kind==='wroomU'||cam?'5V':'VIN');
-  const enable=cam?key+':EN':id(nano?'RST1':'EN'),reset=wifi?id('RST'):enable;
-  const boot=cam?id('D0'):wifi?id('D3'):kind==='wroomU'?id('IO0'):kind==='nodeMcu'?id('P0'):key+':IO0';
+  const enable=cam?key+':EN':id(nano?'RST1':'EN'),reset=enable;
+  const boot=cam?id('D0'):kind==='wroomU'?id('IO0'):kind==='nodeMcu'?id('P0'):key+':IO0';
   const drive=(a:string,b:string,ohms:number,suffix:string,kind:Element['kind']='resistor')=>
     add({key:key+':'+suffix,a,b,kind,ohms,knee:0});
   for(const s of pins) if(s.name.startsWith('GND') && s.id!==ground) connect(s.id,ground);
@@ -38,22 +38,13 @@ export function stampEsp(key:string,kind:HeaderKind,p:Point,pressed:ReadonlySet<
     if(kind==='espDev'||kind==='wroomU') drive(io2,ground,10000,'strap2');
     // DevKitC V4 has a red indicator on the 5 V input, independent of GPIO2 and EN.
     if(kind==='wroomU') add({key:key+':aux',a:vin,b:ground,kind:'diode',ohms:1000,knee:1.9});
-    if(wifi) {
-      connect(rail,id('3V3B'));connect(rail,id('3V3C'));
-      drive(reset,rail,10000,'rst');
-      drive(io2,rail,10000,'strap2');
-      drive(id('D8'),ground,10000,'strap15');
-      // A0 input resistance seen through the 220k/100k divider.
-      drive(id('A0'),ground,320000,'divider');
-      add({key:key+':aux',a:rail,b:id('D0'),kind:'diode',ohms:1000,knee:2.6});
-    }
     if(cam){
       // The onboard red LED is active-low on internal GPIO33, not a header pin.
       if(controls[key]&&p.gpio?.[33]==='low')
         add({key:key+':aux',a:rail,b:ground,kind:'diode',ohms:1000,knee:1.9});
       drive(id('D4'),ground,10000,'flashGate');
       if(controls[key+':light'])drive(vin,ground,55,'flashLoad','load');
-    }else if(kind!=='wroomU') add({key:key+':blue',a:wifi?rail:io2,b:wifi?io2:ground,kind:'diode',ohms:1000,knee:2.6});
+    }else if(kind!=='wroomU') add({key:key+':blue',a:io2,b:ground,kind:'diode',ohms:1000,knee:2.6});
   }
   drive(vin,ground,1/(.0001+(controls[key+':vinLoad']??0)),'input','load');
   drive(rail,ground,nano?250:cam?35:100,'cpu','load');
@@ -75,7 +66,7 @@ export function stampEsp(key:string,kind:HeaderKind,p:Point,pressed:ReadonlySet<
 export function readEsp(board:ReturnType<typeof stampEsp>,fault:string,next:Controls,
   potential:(id:string)=>number,current:(key:string)=>number,referenced:(a:string,b:string)=>boolean,delivered:(id:string)=>number=()=>0) {
   const {key,kind,pins,rail,ground,enable,reset,boot,vin}=board;
-  const nano=kind==='nano',wifi=kind==='nodeWifi';
+  const nano=kind==='nano';
   const voltage=(id:string)=>fault?0:potential(id)-potential(ground);
   const volts=voltage(rail),input=voltage(vin);
   const maxInput=nano?12:5.5,maxRail=nano?5.5:3.6;
@@ -98,11 +89,10 @@ export function readEsp(board:ReturnType<typeof stampEsp>,fault:string,next:Cont
     const logic=v===undefined?'Floating':!power||issue?'—':v>=volts*(nano?.6:.75)?'HIGH':v<=volts*(nano?.3:.25)?'LOW':'Undefined';
     return {...s,v,ma,logic,issue};
   });
-  const strapFault=wifi && enabled && (contacts.find(c=>c.gpio===2)?.logic!=='HIGH' || contacts.find(c=>c.gpio===15)?.logic!=='LOW');
   const usage=pinLoads(pins.filter(p=>p.gpio!==undefined).map(p=>-current(key+':io'+p.gpio)),kind);
   const issue=fault?'Supply fault':input<-.1||volts<-.1?'Reversed supply':input>maxInput?'VIN overvoltage':
     volts>maxRail?(nano?'5 V':'3V3')+' overvoltage':usage.overload?'GPIO current overload':contacts.find(c=>c.issue)?.issue ||
     (!power?(input>.1||volts>.1?'Brownout · low supply':'No supply') : !enabled?(reset===enable&&!nano?'Reset · EN low':'Reset held'):nano&&volts<4.5?'Low supply · 16 MHz operation is unreliable':'');
-  return {key,kind,contacts,volts,input,power,enabled,bootLow,strapFault,issue,io2,aux,currentMA:usage.total};
+  return {key,kind,contacts,volts,input,power,enabled,bootLow,issue,io2,aux,currentMA:usage.total};
 }
 export type EspReading=ReturnType<typeof readEsp>;

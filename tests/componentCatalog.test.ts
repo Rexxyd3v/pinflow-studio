@@ -13,7 +13,9 @@ test('Component search respects favorites, category order and the recent placeme
 });
 
 test('Each supported part is browsable once and has a local thumbnail',()=>{
-  assert.equal(categories.length,13);
+  assert.equal(categories.length,14);
+  assert.equal(categoryOf('router').name,'Networking');
+  assert.ok(matches('router','wifi'));
   assert.equal(categoryOf('sn74hc00n').name,'Logic gates');
   assert.ok(matches('sn74hc04n','inverter'));
   assert.ok(matches('cd74hc30e','74HC30 8-input'));
@@ -21,7 +23,7 @@ test('Each supported part is browsable once and has a local thumbnail',()=>{
   assert.equal(categoryOf('parcel').name,'Props');
   assert.ok(matches('parcel','box'));
   assert.equal(allParts.length,new Set(allParts).size);
-  assert.deepEqual([...allParts].sort(),Object.keys(names).filter(key=>key!=='nodeWifi').sort());
+  assert.deepEqual([...allParts].sort(),Object.keys(names).sort());
   for(const item of allParts){
     assert.ok(categoryOf(item));
     const image=thumbnail(item);
@@ -31,8 +33,11 @@ test('Each supported part is browsable once and has a local thumbnail',()=>{
 
 test('Search includes group names, part numbers, and common aliases',()=>{
   const search=(s:string)=>allParts.filter(id=>matches(id,s));
-  assert.deepEqual(search(' MICROCONTROLLER '),['uno','nano','mega','espDev','nodeMcu','wroomU','espCam','camMb','ovLens']);
-  assert.deepEqual(search('servo'),['servo']);
+  assert.deepEqual(search(' MICROCONTROLLER '),['uno','unoWifi','nano','mega','espDev','nodeMcu','wroomU','espCam','camMb','ovLens']);
+  assert.deepEqual(search('servo'),['servo','pcaPwm']);
+  assert.deepEqual(search('ST7735'),['tft']);
+  assert.deepEqual(search('L298N'),['lBridge']);
+  assert.deepEqual(search('TB6612FNG'),['tbBridge']);
   assert.deepEqual(search('10K pot'),['trimmer']);
   assert.deepEqual(search('speaker'),['speaker']);
   assert.deepEqual(search('ultrasonic'),['sonar']);

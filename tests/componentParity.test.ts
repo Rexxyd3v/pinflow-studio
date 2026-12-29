@@ -12,7 +12,7 @@ function circuit(keys:string[],wires:string[][]){
   l.wires=wires.map(([a,b])=>({a,b,color:colors.Red}));
   return l;
 }
-for(const board of ['espDev','nodeMcu','nodeWifi'] as const){
+for(const board of ['espDev','nodeMcu'] as const){
   const l=circuit([board],[]);
   test(board+' sizeof uses storage bytes without evaluating indexes',()=>{
     const p=espSketch(`int angles[]={10,20,30,40}; byte rows[2][8]; char text[32];
@@ -24,12 +24,12 @@ for(const board of ['espDev','nodeMcu','nodeWifi'] as const){
   test(board+' servo calibration preserves pulse width and full travel',()=>{
     const p=espSketch('Servo s;void setup(){s.attach(14);s.write(0);delay(50);s.write(180);}void loop(){}',board);
     const a=p.tick(0,l,new Set()),b=p.tick(55,l,new Set());
-    assert.equal(a.servoPulseUs[14],board==='nodeWifi'?1000:544);
+    assert.equal(a.servoPulseUs[14],544);
     assert.equal(servoTarget(a.servoPulseUs[14],a.esp.servoRanges?.[14]),0);
     assert.equal(servoTarget(b.servoPulseUs[14],b.esp.servoRanges?.[14]),180);
   });
   test(board+' manual PWM is distinguished from ordinary dimming',()=>{
-    const freq=board==='nodeWifi'?'analogWriteFreq(50)':'analogWriteFrequency(14,50)';
+    const freq='analogWriteFrequency(14,50)';
     const p=espSketch('void setup(){'+freq+';analogWrite(14,19);analogWrite(12,128);}void loop(){}',board);
     const s=p.tick(0,l,new Set());
     assert.equal(Math.round(s.servoPulseUs[14]),1490);
@@ -117,10 +117,10 @@ test('ESP32 ADC scaling and attenuation apply to the selected input',()=>{
   assert.equal(p.tick(0,l,new Set()).text,'2048\n4095\n');
 });
 test('timed digital pulses drive the SG90 and expire when stopped',()=>{
-  const l=circuit(['nodeWifi'],[]);
-  const p=espSketch(`void setup(){pinMode(D5,OUTPUT);for(int i=0;i<2;i++){
-    digitalWrite(D5,HIGH);delayMicroseconds(1500);digitalWrite(D5,LOW);delayMicroseconds(18500);}}
-    void loop(){}`,'nodeWifi');
+  const l=circuit(['espDev'],[]);
+  const p=espSketch(`void setup(){pinMode(14,OUTPUT);for(int i=0;i<2;i++){
+    digitalWrite(14,HIGH);delayMicroseconds(1500);digitalWrite(14,LOW);delayMicroseconds(18500);}}
+    void loop(){}`,'espDev');
   const tick=(ms:number)=>p.tick(ms,l,new Set()).servoPulseUs[14];
   tick(0);tick(1.5);tick(20);
   assert.equal(tick(21.5),1500);

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {espFirmware} from '../src/boards/esp/espFirmware.ts';
-import {emptyBench} from '../src/circuit/bench.ts';
+import {emptyBench,parseBench} from '../src/circuit/bench.ts';
 
 for(const key of ['espDev','nodeMcu','wroomU']) test(key+' firmware GPIO and UART bridge',()=>{
   const board=emptyBench();
@@ -21,14 +21,12 @@ for(const key of ['espDev','nodeMcu','wroomU']) test(key+' firmware GPIO and UAR
   assert.throws(()=>cpu.circuit(board,new Set()),/power/);
 });
 
-import {hasLegacyEsp} from '../src/circuit/bench.ts';
 import {supportedBoards} from '../src/boards/boards.ts';
-test('Only AVR and ESP32 targets are available and legacy detection ignores hidden parts',()=>{
-  assert.deepEqual(supportedBoards,['uno','nano','mega','esp32','nodemcu','wroom32u','esp32cam']);
+test('AVR, Renesas and ESP32 targets are available and obsolete hidden placeholders are stripped',()=>{
+  assert.deepEqual(supportedBoards,['uno','unoWifi','nano','mega','esp32','nodemcu','wroom32u','esp32cam']);
   const l=emptyBench();
   l.parts.nodeWifi={x:0,z:0,hidden:true};
-  assert.equal(hasLegacyEsp(l),false);
+  assert.equal(parseBench(l).parts.nodeWifi,undefined);
   l.parts.nodeWifi2={x:40,z:10};
-  assert.equal(hasLegacyEsp(l),true);
-  assert.equal(hasLegacyEsp(undefined),false);
+  assert.throws(()=>parseBench(l),/invalid circuit layout/);
 });

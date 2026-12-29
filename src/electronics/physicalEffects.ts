@@ -1,3 +1,4 @@
+import {outputRating} from './electronics.ts';
 import type {Charge} from './powerParts.ts';
 import {byId,getSockets,type Layout,type Wire} from '../circuit/bench.ts';
 import {flatRouter,jumperPath,jumperCurve,wireEnd} from '../circuit/flatWires.ts';
@@ -78,7 +79,7 @@ export function jumperOhms(layout:Layout,w:Wire){
 }
 export function boardProtection(key:string,kind:string,usb:boolean,load:number,loss:number,
     currents:number[],old:Charge,next:Record<string,number>,dt:number){
-  const limit=kind==='uno'||kind==='mega'||kind==='nano'?20:kind==='nodeWifi'?12:40;
+  const limit=outputRating(kind);
   const damaged:number[]=[];
   currents.forEach((ma,n)=>{
     const id=key+':io'+n;

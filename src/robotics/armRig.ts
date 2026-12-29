@@ -240,9 +240,9 @@ export function makeArm(template:T.Object3D){
   let parcelIds:string[]=[];
   let placements:Layout['parts']|undefined;
   const last:number[]=[];
-  let prev:Layout|undefined;
   function update(angles:number[],layout:Layout,ms:number,groups?:Record<string,T.Group>){
-    if(placements!==layout.parts){
+    const reroute=placements!==layout.parts;
+    if(reroute){
       placements=layout.parts;
       const visible=Object.entries(placements).filter(([,p])=>!p.hidden);
       const fixed=new Set(visible.filter(([id])=>kindOf(id)!=='parcel').map(([,p])=>p.support));
@@ -266,10 +266,9 @@ export function makeArm(template:T.Object3D){
     });
     jaws[0].rotation.y=-grip;jaws[1].rotation.y=grip;
     clawHorn.rotation.y=grip;
-    if(prev===layout&&angles.every((n,i)=>n===last[i]))return falling;
+    if(!reroute&&angles.every((n,i)=>n===last[i]))return falling;
     const moving=last.length===0||angles.slice(0,3).some((n,i)=>n!==last[i]);
-    const reroute=prev!==layout;
-    prev=layout;last.splice(0,4,...angles);
+    last.splice(0,4,...angles);
     const {yaw,lift,pitch,bx,by,cx,cy}=pose;
     turret.rotation.y=yawHorn.rotation.y=yaw;
     upper.rotation.z=follower.rotation.z=tie.rotation.z=lift;

@@ -125,7 +125,6 @@ main { display: flex; flex-direction: column; height: 100dvh; min-height: 440px;
 .identity { min-width: 0; gap: 10px; }
 .logo { flex: none; display: block; }
 .identity strong { letter-spacing: -.04em; font-size: 17px; white-space: nowrap; }
-.identity strong span { color: var(--muted); font-weight: 400; }
 .project {
   position: relative;
   margin-left: 2px;
@@ -530,7 +529,7 @@ footer button { padding: 5px 7px; font-size: 13px; min-height: 29px; }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 @media(max-width: 1190px) {
-  .identity strong span, .actions button:first-child span { display: none; }
+  .actions button:first-child span { display: none; }
 }
 @media(max-width: 1290px) {
   .modes button { padding-inline: 12px; }

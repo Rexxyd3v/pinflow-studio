@@ -51,9 +51,20 @@ The ESP32-CAM can capture the virtual scene or use a computer webcam with permis
 | Family | Boards |
 | --- | --- |
 | Arduino AVR | Uno R3, classic Nano, Mega 2560 |
+| Arduino Renesas | UNO R4 WiFi (compatibility simulation) |
 | ESP32 | DevKit V1, NodeMCU ESP-32S, ESP32-WROOM-32U, AI Thinker ESP32-CAM |
 
 The desktop app can search for Arduino libraries, install specific versions, compile sketches, and upload them to a connected board. Simulation covers selected peripherals and library behavior. Electrical and mechanical models are approximations, so verify the design on hardware.
+
+### UNO R4 WiFi
+
+Open **Examples → Basics → UNO R4 WiFi · Heartbeat** to flash the 12 × 8 matrix and D13 LED. The example starts the simulated **PinFlow-R4** access point with password `matrix123`.
+
+**Compile** and **Upload** use the original sketch and Arduino's `arduino:renesas_uno:unor4wifi` target. Install the Arduino UNO R4 Boards core with `arduino-cli core install arduino:renesas_uno` if it is missing.
+
+**Run simulation** uses the ESP32 QEMU backend with an UNO pin mapping, 5 V circuit model, selected WiFiS3 operations and matrix frame commands. It requires the ESP32 simulation tools. Renesas machine code, direct register access, DAC, CAN, Bluetooth, RTC, Qwiic and complete third-party library compatibility are outside this simulation.
+
+The R4 model and thumbnail adapt the [Arduino UNO R4 WiFi ABX00087 CAD](https://docs.arduino.cc/hardware/uno-r4-wifi/) by Arduino. The rebuilt meshes, finishes and routing are distributed under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/). See [the generator](scripts/uno_r4_wifi.py).
 
 ## Save and share
 

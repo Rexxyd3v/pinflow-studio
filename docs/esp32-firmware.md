@@ -1,6 +1,6 @@
 # ESP32 firmware simulation
 
-Select the ESP32 DevKit or NodeMCU ESP-32S in the Windows app, place the corresponding board on the circuit, and click **Run simulation**. The desktop app compiles and boots the sketch in QEMU. ESP8266 projects require an earlier release.
+Select the ESP32 DevKit or NodeMCU ESP-32S in the Windows app, place the corresponding board on the circuit, and click **Run simulation**. The desktop app compiles and boots the sketch in QEMU.
 
 For a wired peripheral project, open [ESP32 Servo Control](../examples/esp32-servo-control.pinflow.json). Run the simulation. Move the trimmer from 50% to 100% to change the commanded angle from 90° to 180°. Hold the pushbutton to command 0° and release it to resume trimmer control. The LCD shows the commanded position. It does not measure shaft position. This example requires ESP32Servo and LiquidCrystal_I2C.
 

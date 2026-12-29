@@ -1,9 +1,19 @@
 import {useState,useRef,useEffect} from 'react';
-import {Cpu,Cable,Component,Radio,Gauge,Zap,Volume2,HardDrive,CircuitBoard,Box,CarFront,ChevronRight,ChevronDown,Star,PanelLeftClose,ArrowUpDown,Check} from 'lucide-react';
-import {allParts,categories,catalogItems,partName,thumbnail,type Item} from './componentCatalog';
+import {LayoutGrid,List,Router,Cpu,Cable,Component,Radio,Gauge,Zap,Volume2,HardDrive,CircuitBoard,Box,CarFront,ChevronRight,ChevronDown,Star,PanelLeftClose,ArrowUpDown,Check} from 'lucide-react';
+import {allParts,categories,catalogItems,partName,thumbnail,isDiodePreset,type Item} from './componentCatalog';
 import {LibrarySearch} from '../editor/Library';
 
-const icons={Cpu,Cable,Component,Radio,Gauge,Zap,Volume2,HardDrive,CircuitBoard,Box,CarFront};
+import {sockets} from './bench';
+const pinHints=new Map<Item,string>();
+for(const item of allParts){
+  const ids=sockets.filter(s=>s.part===(isDiodePreset(item)?'diode':item)).map(s=>s.id);
+  if(!ids.length)continue;
+  const count=ids.length;
+  const label=['breadboard','halfboard','fullboard'].includes(item)?'holes':item==='maleHeader'||item==='femaleHeader'?'pins max':'contacts';
+  pinHints.set(item,count+' '+label+(count<=8?' · '+ids.join(' / '):''));
+}
+
+const icons={Router,Cpu,Cable,Component,Radio,Gauge,Zap,Volume2,HardDrive,CircuitBoard,Box,CarFront};
 const filters=['All','Recent','Favorites'] as const;
 function useSavedParts(key:string){
   const [values,set]=useState<Item[]>(()=>{
@@ -34,6 +44,7 @@ export function ComponentLibrary({catalog,close,adding,startAdding,drag,clearGho
   const [menu,setMenu]=useState(false);
   const trigger=useRef<HTMLButtonElement>(null);
   const list=useRef<HTMLDivElement>(null);
+  const [grid,setGrid]=useState(()=>{try{return localStorage.getItem('pinflow.libraryView')==='grid'}catch{return false}});
   const term=query.trim();
   const items=catalogItems(catalog);
   const grouped=!term&&filter==='All'&&sort==='Category';
@@ -59,7 +70,7 @@ export function ComponentLibrary({catalog,close,adding,startAdding,drag,clearGho
   function entry(item:Item){
     const name=partName(item);
     return <div className="part-row" key={item}>
-      <button className="part-pick" disabled={disabled} title={'Drag or click to place '+name} aria-pressed={adding===item}
+      <button className="part-pick" disabled={disabled} aria-label={name} title={name+(pinHints.has(item)?'\n'+pinHints.get(item):'')+'\nDrag or click to place'} aria-pressed={adding===item}
           onPointerDown={e=>{
             if(e.button!==0)return;
             e.currentTarget.setPointerCapture(e.pointerId);
@@ -77,14 +88,17 @@ export function ComponentLibrary({catalog,close,adding,startAdding,drag,clearGho
           }}
           onClick={e=>{if(!e.detail)startAdding(item)}}>
         {item==='wire'?<Cable/>:<img src={thumbnail(item)} draggable={false} alt=""/>}
-        <span>{name}</span>
+        <span>{name}{pinHints.has(item)&&<small>{pinHints.get(item)!.split(' · ')[0]}</small>}</span>
       </button>
       <button className="part-star" aria-label={'Favorite '+name} title={favorites.includes(item)?'Remove from favorites':'Add to favorites'}
         aria-pressed={favorites.includes(item)} onClick={()=>catalog.favorite(item)}><Star/></button>
     </div>
   }
-  return <aside className="library components" aria-label="Components">
-    <h2>Components<button onClick={close} aria-label="Hide components" title="Hide components"><PanelLeftClose/></button></h2>
+  return <aside className="library components" data-grid={grid} aria-label="Components">
+    <h2>Components<button className="library-layout" title={grid?'List view':'Grid view'} aria-label={grid?'List view':'Grid view'} onClick={()=>{
+      setGrid(!grid);
+      try{localStorage.setItem('pinflow.libraryView',grid?'list':'grid')}catch{/* session only */}
+    }}>{grid?<List/>:<LayoutGrid/>}</button><button onClick={close} aria-label="Hide components" title="Hide components"><PanelLeftClose/></button></h2>
     <LibrarySearch label="Search components" placeholder={filter==='All'?'Find a component':'Search '+filter.toLowerCase()} value={query} change={search}
       submit={()=>{if(!disabled&&items[0])startAdding(items[0])}}/>
     <div className="part-filters">

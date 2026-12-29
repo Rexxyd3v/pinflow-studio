@@ -7,7 +7,7 @@ const signature='PFSDB001';
 const maxManifest=16*1024*1024;
 const invalid=()=>new Error('Invalid or incomplete PinFlow archive.');
 function volumes(project:Project){
-  return Object.values(project.circuit?.parts??{}).flatMap(p=>p.cardId?[p.cardId]:[]);
+  return Object.values(project.circuit?.parts??{}).flatMap(p=>p.cardId?[p.cardId]:p.usbDrive?[p.usbDrive]:[]);
 }
 
 export async function packProject(project:Parameters<typeof serializeProject>[0]){
@@ -22,7 +22,7 @@ export async function packProject(project:Parameters<typeof serializeProject>[0]
       data.push(file);
     }
     if(JSON.stringify(await cardDirectory(card))!==JSON.stringify(rows))
-      throw Error('The microSD changed during export. Pause writes and try again.');
+      throw Error('Storage changed during export. Pause writes and try again.');
   }
   const manifest=new Blob([JSON.stringify({project:json,entries})]);
   if(manifest.size>maxManifest)throw Error('Too many file entries for a portable project.');
@@ -62,6 +62,7 @@ export async function unpackProject(blob:Blob){
   if(offset!==blob.size)throw invalid();
   for(const part of Object.values(project.circuit?.parts??{})){
     if(part.cardId)part.cardId=ids.get(part.cardId)!;
+    if(part.usbDrive)part.usbDrive=ids.get(part.usbDrive)!;
   }
   await restoreVolumes(files);
   return project;

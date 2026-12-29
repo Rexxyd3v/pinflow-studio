@@ -1,7 +1,20 @@
+import {matrixLights} from './matrixLights.ts';
+import {controllerModel,tftSurface} from './controllerModels.ts';
+import {boostDial,isControllerModule} from '../controllerModules.ts';
+import {pin as terminalId} from '../bench.ts';
+import {isStrip,stripPin,stripBase} from '../pinStrip.ts';
+import {stripModel,sizeStrip} from './pinStripModel.ts';
+import {exposedWhenMounted} from '../bench.ts';
+import {irRemoteModel} from './irRemoteModel.ts';
+import {keypadModel} from './keypadModel.ts';
+import {routerModel,showRouter} from './routerModel.ts';
+import {routerDefaults,type RouterButton} from '../../preview/radio/router.ts';
 import {carrierLamp,indicatorColor,lampName,reverseLamp,statusLevels,type ModuleReading} from './indicatorLights.ts';
-import {isSensor,isProbeKit} from '../../electronics/sensors.ts';
-import {probeHead,leadPair,cableHandle,poseProbe} from './probeCable.ts';
+import {isSensor,isProbeKit,tcrtSpec} from '../../electronics/sensors.ts';
+import {probeHead,leadPair,cableHandle,poseProbe,probeObstacles} from './probeCable.ts';
 import {poseSensor,sensorModel} from './sensorModels.ts';
+import {scalePlateModel} from './scaleModels.ts';
+import {isScalePlate} from '../scaleKit.ts';
 import {isTransistor} from '../../electronics/transistors.ts';
 import {signalDiodeModel,transistorModel} from './semiconductors.ts';
 import {isLogic,logicChips} from '../../electronics/logicIC.ts';
@@ -14,7 +27,7 @@ import {wireClearance} from './wireClearance.ts';
 import {createPerf,syncSolder} from './perfModel.ts';
 import {parcelModel} from './parcel.ts';
 import { cameraPreview } from './cameraPreview';
-import {casterStep,advanceVehicle,vehicleMass,initialPose,moveRobot,type Pose} from '../../robotics/robotMotion.ts';
+import {advanceDriveTime,fleetGeometry,casterStep,advanceVehicle,vehicleMass,initialPose,restartMotion,moveFleet,type Speed,type Pose} from '../../robotics/robotMotion.ts';
 import {isCarrier} from '../../boards/esp/espPins.ts';
 import {boardIndicatorOn} from '../../boards/boardSignals.ts';
 import {driveSpeed} from '../../robotics/car.ts';
@@ -35,7 +48,7 @@ import type { LcdFrames,LcdBus } from '../../electronics/lcd.ts';
 import { createSelectionOutline } from './selectionOutline';
 import * as T from 'three';
 import {cuttingMat} from './cuttingMat.ts';
-import {sdMount,placementExtent} from '../bench.ts';
+import {sdMount,placementExtent,dhtMount,uprightHeader} from '../bench.ts';
 import {matSizes} from '../mat.ts';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -92,6 +105,7 @@ const urls = [
   new URL('../../../PinFlow-3D/arduino-mega-2560-r3.glb',import.meta.url),
   new URL('../../../PinFlow-3D/esp32-wroom-32u.glb',import.meta.url),
   new URL('../../../PinFlow-3D/a4988.glb',import.meta.url),
+  new URL('../../../PinFlow-3D/arduino-uno-r4-wifi.glb',import.meta.url),
   new URL('../../../PinFlow-3D/74hc-pdip14.glb',import.meta.url),
   new URL('../../../PinFlow-3D/cd4000-pdip16.glb',import.meta.url),
 
@@ -325,10 +339,10 @@ function resistorStripes(model:T.Object3D,leads:Map<ResistorWatts,T.TubeGeometry
 
 // Keep the connector elbows smooth even on long jumpers.
 // Uniform arc-length tessellation used to skip short turns on long jumpers.
-function wireTube(points:T.Vector3[],radius=.735){
+function wireTube(points:T.Vector3[],radius=.735,preview=false){
   const path=jumperCurve(points);
-  const steps=Math.max(48,Math.min(8192,Math.ceil(path.getLength()/.58)));
-  return new T.TubeGeometry(path,steps,radius,12,false);
+  const steps=Math.max(48,Math.min(8192,Math.ceil(path.getLength()/(preview?1.2:.58))));
+  return new T.TubeGeometry(path,steps,radius,preview?8:12,false);
 }
 
 // The lens mesh is in millimetres. Project the die and the light focused
@@ -371,7 +385,10 @@ function shadeLedLens(material:T.MeshStandardMaterial,core:T.Color,rgb=false) {
         float shine=0.055*focus+0.32*chip*chip+coreTint.b*focus*focus*1.18;
         float diffuse=0.035*facing;
         `:`
-        float shine=0.04*focus+0.54*chip*chip+coreTint.b*focus*2.75;
+        float red=step(.95,emissive.r/max(intensity,.001))*(1.-smoothstep(.02,.1,coreTint.g));
+        float shine=0.04*focus+0.54*chip*chip+coreTint.b*focus*2.75
+                    +red*(1.2*chip*chip*chip+.28*focus*focus*focus);
+        light+=red*(.48*body+.65*rim);
         float diffuse=coreTint.b*(0.12+0.58*coreTint.r)*facing;
         `}
         vec3 glow=emissive*light+intensity*(shine+coreTint*(1.3*focus+3.3*chip+.48*flange+diffuse));
@@ -383,23 +400,35 @@ function shadeLedLens(material:T.MeshStandardMaterial,core:T.Color,rgb=false) {
 
 // Soft light on the surrounding air and the surface below the LED. Keep
 // these planes outside the pickable geometry and selection silhouette.
-function ledFalloff() {
+function ledFalloff(redIndicator=false) {
   const canvas=document.createElement('canvas');
   canvas.width=canvas.height=128;
   const ctx=canvas.getContext('2d')!;
   const fade=ctx.createRadialGradient(64,64,0,64,64,64);
-  for(const [r,a] of [[0,1],[.3,.68],[.5,.32],[.7,.1],[1,0]]) {
+  if(redIndicator){
+    // A small SMD emitter has a bright die surrounded by a saturated lens.
+    // Keep the optical bloom in the same pass as the other indicators.
+    fade.addColorStop(0,'rgba(255,236,202,1)');
+    fade.addColorStop(.08,'rgba(255,160,119,.95)');
+    fade.addColorStop(.2,'rgba(255,48,24,.74)');
+    fade.addColorStop(.44,'rgba(255,17,10,.36)');
+    fade.addColorStop(.7,'rgba(255,6,2,.11)');
+    fade.addColorStop(1,'rgba(255,0,0,0)');
+  }else for(const [r,a] of [[0,1],[.3,.68],[.5,.32],[.7,.1],[1,0]]) {
     fade.addColorStop(r,'rgba(255,255,255,'+a+')');
   }
   ctx.fillStyle=fade;
   ctx.fillRect(0,0,128,128);
-  return new T.CanvasTexture(canvas);
+  const map=new T.CanvasTexture(canvas);
+  if(redIndicator)map.colorSpace=T.SRGBColorSpace;
+  return map;
 }
 
 function ledGlow(scene:T.Scene,map:T.CanvasTexture) {
   const plane=(size:number)=>new T.Mesh(new T.PlaneGeometry(size,size),
     new T.MeshBasicMaterial({map,transparent:true,opacity:0,toneMapped:false,depthWrite:false}));
   const halo=plane(14),spill=plane(18);
+  halo.material.blending=spill.material.blending=T.AdditiveBlending;
   spill.rotation.x=-Math.PI/2;
   scene.add(halo,spill);
   return {halo,spill,core:new T.Color()};
@@ -478,81 +507,166 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       camera.far=radius*2;
       camera.updateProjectionMatrix();
     }
-    coverMat(current.matSize??'full',target,span*.6+200);
+    coverMat(current.matSize??'full',target,span*.6+200,current.physics?.lineTrack);
   }
-  const modules=['capacitor','diode','ldr','battery','batteryPair','batteryTriple','batteryQuad','buck','relay','espDev','nodeMcu','nano','ttMotor','wheel','driver',...carParts,'dfPlayer','speaker','sdModule','microSd','espCam','camMb','ovLens','mega','wroomU','stepStick'] as const;
+  const modules=['capacitor','diode','ldr','battery','batteryPair','batteryTriple','batteryQuad','buck','relay','espDev','nodeMcu','nano','ttMotor','wheel','driver',...carParts,'dfPlayer','speaker','sdModule','microSd','espCam','camMb','ovLens','mega','wroomU','stepStick','unoWifi'] as const;
   const dipTemplates:Record<number,T.Group>={};
   const groups:Record<string,T.Group>= {oled:oledModule("oled"),oledSpi:oledModule("oledSpi"),parcel:parcelModel(),...Object.fromEntries(modules.map(k=>[k,new T.Group()])),trimmer:new T.Group(),activeBuzzer:new T.Group(),passiveBuzzer:new T.Group(),button:new T.Group(),sonar:new T.Group(),rgb:new T.Group(),servo:new T.Group(),lcd:new T.Group(),halfboard:new T.Group(),fullboard:new T.Group(),breadboard:new T.Group(),uno:new T.Group(),led:new T.Group(),resistor:new T.Group()};
   const axles=new Map<string,{pivot:T.Object3D;rpm:number}>();
   const casters=new Map<string,{fork:T.Object3D;roller:T.Object3D}>();
   const discs=new Map<string,T.Object3D>();
-  let road:string|undefined;
+  type Vehicle={
+    key:string;root:T.Group;pose:Pose;start:Pose;impact?:Speed;bodyMass:ReturnType<typeof vehicleMass>;
+    drive:Speed;velocity:Speed;collision:boolean;atEdge:boolean;tethered:boolean;
+  };
+  const fleet=new Map<string,Vehicle>();
+  const solo=()=>fleet.size===1?fleet.values().next().value:undefined;
+  function driving(){
+    for(const {drive,velocity} of fleet.values())if(drive.linear||drive.yaw||velocity.linear||velocity.yaw)return true;
+    return false;
+  }
   let isolatedVehicle=false;
-  let drive={linear:0,yaw:0};
-  const robotRoot=new T.Group();
-  scene.add(robotRoot);
-  let pose:Pose|undefined;
-  let collision=false;
-  let atEdge=false;
   let obstacles:Obstacle[]=[];
   let armContacts=new Map<number,string>();
   let motionQuality=false,heavyScene=false;
   let lastShadow=-Infinity;
-  let velocity={linear:0,yaw:0};
-  let bodyMass:ReturnType<typeof vehicleMass>|undefined;
   function geometryChanged(){
     renderer.shadowMap.needsUpdate=true;
     draw();
   }
   const followed=new T.Vector3();
-  function resetRobot(){
+  let followKey='';
+  const trackedVehicle=()=>followKey?fleet.get(followKey):solo();
+  function resetFollow(){
     camera.position.sub(followed);
     controls.target.sub(followed);
     followed.set(0,0,0);
     lastShadow=-Infinity;
     renderer.shadowMap.needsUpdate=true;
-    robotRoot.position.set(0,0,0);robotRoot.rotation.y=0;
-    velocity={linear:0,yaw:0};
-    bodyMass=road?vehicleMass(current,road):undefined;
-    pose=road?initialPose(current,road):undefined;collision=false;atEdge=false;
+  }
+  function resetRobot(car:Vehicle){
+    car.start=car.pose=initialPose(current,car.key);
+    car.velocity={linear:0,yaw:0};
+    car.drive={linear:0,yaw:0};
+    car.impact=undefined;
+    car.collision=car.atEdge=false;
+    car.root.position.set(0,0,0);
+    car.root.rotation.y=0;
+    for(const [id,{fork,roller}] of casters)if(current.parts[id]?.deck===car.key){
+      fork.rotation.y=0;roller.rotation.z=0;
+    }
+  }
+  let contacts:ReturnType<typeof fleetGeometry>|undefined;
+  function syncFleet(previous:Layout){
+    const tracked=trackedVehicle();
+    for(const [key,car] of fleet){
+      if(current.parts[key]&&!current.parts[key].hidden)continue;
+      // Keep reusable part groups in the scene for disposal and reattachment.
+      for(const child of car.root.children.slice())scene.add(child);
+      car.root.removeFromParent();
+      fleet.delete(key);
+    }
+    for(const [key,p] of Object.entries(current.parts)){
+      if(p.hidden||!isChassis(key))continue;
+      const existing=fleet.get(key);
+      const bodyMass=vehicleMass(current,key);
+      if(!existing){
+        const root=new T.Group(),pose=initialPose(current,key);
+        scene.add(root);
+        fleet.set(key,{key,root,pose,start:pose,bodyMass,tethered:false,collision:false,atEdge:false,
+          drive:{linear:0,yaw:0},velocity:{linear:0,yaw:0}});
+      }else{
+        existing.bodyMass=bodyMass;
+        if(restartMotion(previous,current,key,existing.pose)){
+          resetRobot(existing);
+          if(existing===tracked)resetFollow();
+        }
+      }
+    }
+    if(!fleet.has(followKey))followKey='';
+    if(!trackedVehicle())followKey='';
+    if(tracked!==trackedVehicle())resetFollow();
+    for(const car of fleet.values())car.tethered=false;
+    const aboard=(id:string)=>current.parts[byId.get(id)?.part??'']?.deck;
+    for(const wire of current.wires){
+      const a=aboard(wire.a),b=aboard(wire.b);
+      if(a===b)continue;
+      for(const deck of [a,b]){
+        const car=deck&&fleet.get(deck);
+        if(car)car.tethered=true;
+      }
+    }
+    contacts=fleet.size?fleetGeometry(current,fleet.keys()):undefined;
+    const only=solo();
+    isolatedVehicle=!!only&&onlyVehicle(current,only.key);
+    checkClearance();
+  }
+  // A stalled motor reports zero RPM. Re-test its last blocked direction
+  // without applying motion or removing the stall current while obstructed.
+  function checkClearance(){
+    for(const car of fleet.values()){
+      if(!car.collision||!car.impact)continue;
+      const probe=[...fleet.values()].map(v=>({key:v.key,pose:v.pose,
+        velocity:v===car?car.impact!:{linear:0,yaw:0}}));
+      if(!moveFleet(current,probe,.01,contacts).get(car.key)!.collision){
+        car.collision=car.atEdge=false;
+        car.impact=undefined;
+      }
+    }
   }
   function roll(dt:number){
-    if(!road||!pose||!bodyMass||(!drive.linear&&!drive.yaw&&!velocity.linear&&!velocity.yaw))return;
-    velocity=advanceVehicle(velocity,drive,bodyMass,(current.physics?.traction??70)/100,dt);
-    const before=pose;
-    const moved=moveRobot(current,road,pose,velocity.linear,velocity.yaw,dt);
-    if(moved.collision)velocity={linear:0,yaw:0};
-    pose=moved.pose;collision=moved.collision;atEdge=moved.edge;
-    // Track displacement only. Keep the user's pan, orbit and zoom.
-    const delta=new T.Vector3(pose.x-before.x,0,pose.z-before.z);
-    const previousTarget=controls.target.clone();
-    controls.target.add(delta);
-    camera.position.add(delta);
-    limitView();
-    followed.add(controls.target).sub(previousTarget);
-    const start=initialPose(current,road);
-    const angle=pose.angle-start.angle,c=Math.cos(angle),s=Math.sin(angle);
-    robotRoot.rotation.y=-angle;
-    robotRoot.position.set(pose.x-(start.x*c-start.z*s),0,pose.z-(start.x*s+start.z*c));
-    for(const [id,{fork,roller}] of casters){
-      if(current.parts[id]?.deck!==road)continue;
-      const step=casterStep(before,pose,fork.rotation.y,dt);
-      fork.rotation.y=step.swivel;
-      roller.rotation.z+=step.roll;
+    if(!driving()||dt<=0)return;
+    const cars=[...fleet.values()];
+    const grip=(current.physics?.traction??70)/100;
+    for(const car of cars)car.velocity=advanceVehicle(car.velocity,car.drive,car.bodyMass,grip,dt);
+    const moves=moveFleet(current,cars,dt,contacts);
+    let changedPose=false;
+    for(const car of cars){
+      const {root,start,pose:before,key}=car;
+      const moved=moves.get(key)!;
+      const {pose}=moved;
+      car.pose=pose;
+      if(car.velocity.linear||car.velocity.yaw){
+        car.collision=moved.collision;car.atEdge=moved.edge;
+        car.impact=moved.collision?car.velocity:undefined;
+      }
+      if(moved.collision)car.velocity={linear:0,yaw:0};
+      if(pose===before)continue;
+      changedPose=true;
+      if(car===trackedVehicle()){
+        const delta=new T.Vector3(pose.x-before.x,0,pose.z-before.z);
+        const previousTarget=controls.target.clone();
+        controls.target.add(delta);
+        camera.position.add(delta);
+        limitView();
+        followed.add(controls.target).sub(previousTarget);
+      }
+      const angle=pose.angle-start.angle,c=Math.cos(angle),s=Math.sin(angle);
+      root.rotation.y=-angle;
+      root.position.set(pose.x-(start.x*c-start.z*s),0,pose.z-(start.x*s+start.z*c));
+      for(const [id,{fork,roller}] of casters){
+        if(current.parts[id]?.deck!==key)continue;
+        const step=casterStep(before,pose,fork.rotation.y,dt);
+        fork.rotation.y=step.swivel;
+        roller.rotation.z+=step.roll;
+      }
     }
-    if(moved.pose!==before||velocity.linear||velocity.yaw)geometryChanged();
+    if(changedPose){checkClearance();geometryChanged();}
   }
   const servos=new Map<string,{horn:T.Object3D;angle:number;target:number;speed:number}>();
   let arm:ReturnType<typeof makeArm>|undefined;
   let lastMotion=0;
+  let lastRenderedPose:Pose|undefined;
   const surfaces=new Map<string,ReturnType<typeof lcdSurface>>();
+  const matrices=new Map<string,(frame:string)=>void>();
   const indicatorLights=new Map<string,{mesh:T.Mesh<T.BufferGeometry,T.MeshStandardMaterial>;halo:T.Sprite;reverse:boolean}[]>();
   const lampNormal=new T.Vector3(),lampView=new T.Vector3();
   function registerLamp(key:string,mesh:T.Mesh<T.BufferGeometry,T.MeshStandardMaterial>,color:number,diameter=5.6){
     const m=mesh.material;
     m.emissive.setHex(color);m.emissiveIntensity=0;
     const reverse=m.name==='Backpack lamp'||m.name==='Camera status lamp';
-    const halo=new T.Sprite(new T.SpriteMaterial({map:falloff,color,transparent:true,opacity:.72,
+    const red=m.emissive.r>.85&&m.emissive.g<.07&&m.emissive.b<.07;
+    const halo=new T.Sprite(new T.SpriteMaterial({map:red?redFalloff:falloff,color:red?0xffffff:color,transparent:true,opacity:.72,
       depthWrite:false,blending:T.AdditiveBlending,toneMapped:false}));
     halo.visible=false;halo.scale.setScalar(diameter);scene.add(halo);
     if(!indicatorLights.has(key))indicatorLights.set(key,[]);
@@ -571,12 +685,21 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
   const prints=new Map<string,ReturnType<typeof applyPrint>>();
   const resistorPaint=new Map<string,ReturnType<typeof resistorStripes>>();
   const resistorLeads=new Map<ResistorWatts,T.TubeGeometry>();
-  const falloff=ledFalloff();
+  const falloff=ledFalloff(),redFalloff=ledFalloff(true);
   const glows=new Map<string,ReturnType<typeof ledGlow>>();
   const lamps:{key:string;material:T.MeshStandardMaterial;board:boolean;indicator?:string;power:number}[]=[];
   const plug=new T.Group();
   const connectors:T.Group[]=[];
   const lines:T.Mesh<T.TubeGeometry,T.MeshStandardMaterial>[]=[];
+  // Leave picking and bend handles on the original route. Only substitute a
+  // lighter tube during distant driving renders, including the shadow pass.
+  const movingTubes=new WeakMap<T.TubeGeometry,T.TubeGeometry>();
+  function driveTube(full:T.TubeGeometry){
+    const {path,tubularSegments,radius}=full.parameters;
+    const light=new T.TubeGeometry(path,Math.max(32,Math.ceil(tubularSegments/3)),radius,6,false);
+    movingTubes.set(full,light);
+    full.addEventListener('dispose',()=>light.dispose());
+  }
   const abort=new AbortController();
   canvas.addEventListener('webglcontextrestored',geometryChanged,{signal:abort.signal});
   let disposed=false, queued=0, loaded=false;
@@ -590,7 +713,8 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     const p=current.parts[s.part];
     const {x,y,z}=socketPoint(p,s,wired.has(s.part));
     const point=new T.Vector3(x,y,z);
-    return moving&&road&&p.deck===road ? robotRoot.localToWorld(point) : point;
+    if(moving&&p.deck)fleet.get(p.deck)?.root.localToWorld(point);
+    return point;
   }
   let width=canvas.clientWidth,height=canvas.clientHeight;
   function screen(p:T.Vector3) {
@@ -605,6 +729,8 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
 
     for (const label of Array.from(canvas.parentElement!.querySelectorAll<HTMLElement>('[data-socket]:not([hidden])'))) {
       const id=label.dataset.socket!;
+      const socket=byId.get(id);
+      if(!socket||!current.parts[socket.part])continue;
       const point=screen(position(id));
       if(label.dataset.hover==='true'){
         const margin=Math.min(width/2,12+(label.dataset.caption?.length??0)*3.75);
@@ -621,6 +747,54 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       flash.style.left=position.x+'px';flash.style.top=position.y+'px';
     }
   }
+  let driveTime=0;
+  function driveActive(){
+    if(driving())return true;
+    for(const [key,shaft] of axles)if(shaft.rpm&&groups[key].visible)return true;
+    return false;
+  }
+  // Share one clock between the renderer and the electrical timer. A slow
+  // paint consumes bounded substeps. Discard long suspend gaps.
+  let playbackRate=1;
+  function advanceTo(now:number){
+    if(!playbackRate)return;
+    if(current.physics?.lineTrack||!driveActive()){driveTime=0;return;}
+    if(!driveTime){driveTime=now;return;}
+    if(now<=driveTime)return;
+    const elapsed=Math.min(250,now-driveTime)*playbackRate;
+    driveTime=now;
+    advanceDriveTime(elapsed,advanceDrive);
+  }
+  function readDrive(readings:PowerReading[],powered:boolean){
+    if(!powered||!driveTime||!driveActive()){driveTime=powered?performance.now():0;}
+    if(!fleet.size)return;
+    const rpm=new Map(readings.map(r=>[r.key,r.rpm??0]));
+    for(const car of fleet.values())car.drive=powered&&!car.tethered?
+      driveSpeed(current,car.key,key=>rpm.get(key)??0):{linear:0,yaw:0};
+  }
+  function advanceDrive(ms:number){
+    roll(ms/1000);
+    let spinning=false;
+    for(const [key,shaft] of axles) {
+      if(!groups[key].visible||!shaft.rpm)continue;
+      spinning=true;
+      shaft.pivot.rotation.z=(shaft.pivot.rotation.z+ms*shaft.rpm*Math.PI/30000)%(Math.PI*2);
+      const motor=current.parts[key];
+      if(motor?.deck){
+        const axle=worldPoint(motor,{x:-22,z:0});
+        for(const [id,disc] of discs){
+          const p=current.parts[id];
+          if(p?.deck===motor.deck&&Math.hypot(p.x-axle.x,p.z-axle.z)<18)
+            disc.rotation.z=shaft.pivot.rotation.z;
+        }
+      }
+      const wheel=current.parts[key]?.wheel;
+      if(wheel)axles.get(wheel)!.pivot.rotation.z=shaft.pivot.rotation.z;
+      const rear=current.parts[key]?.rearWheel;
+      if(rear)axles.get(rear)!.pivot.rotation.z=-shaft.pivot.rotation.z;
+    }
+    if(spinning)geometryChanged();
+  }
   let boxesMoving=false;
   let cameraOnly=false;
   function draw(viewChange=false) {
@@ -635,28 +809,12 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       queued=0;
       const reuseView=cameraOnly && selection===-1;
       const interval=now-lastMotion;
-      const ms=Math.min(50,Math.max(0,interval));
+      const ms=Math.min(50,Math.max(0,interval))*playbackRate;
       lastMotion=now;
-      const previousPose=pose;
-      roll(ms/1000);
-      for(const [key,shaft] of axles) {
-        if(!groups[key].visible||!shaft.rpm)continue;
-        shaft.pivot.rotation.z=(shaft.pivot.rotation.z+ms*shaft.rpm*Math.PI/30000)%(Math.PI*2);
-        const motor=current.parts[key];
-        if(motor?.deck){
-          const axle=worldPoint(motor,{x:-22,z:0});
-          for(const [id,disc] of discs){
-            const p=current.parts[id];
-            if(p?.deck===motor.deck&&Math.hypot(p.x-axle.x,p.z-axle.z)<18)
-              disc.rotation.z=shaft.pivot.rotation.z;
-          }
-        }
-        const wheel=current.parts[key]?.wheel;
-        if(wheel)axles.get(wheel)!.pivot.rotation.z=shaft.pivot.rotation.z;
-        const rear=current.parts[key]?.rearWheel;
-        if(rear)axles.get(rear)!.pivot.rotation.z=-shaft.pivot.rotation.z;
-        geometryChanged();
-      }
+      // On a line course the electrical clock advances the car and its sensors
+      // together. Repainting a wheel must never advance a stale motor command.
+      advanceTo(now);
+      if(playbackRate&&!current.physics?.lineTrack&&driveActive())draw();
       let safe:number[]|undefined;
       if(arm?.root.visible){
         const from=armKeys.map(key=>servos.get(key)?.angle??90);
@@ -676,12 +834,13 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
         if(ms>0&&previous!==motor.angle)onServoMove?.(key,Math.abs(motor.angle-previous)*1000/ms);
         renderer.shadowMap.needsUpdate=true;
         motor.horn.rotation.y=T.MathUtils.degToRad(90-motor.angle);
-        if(motor.angle!==motor.target&&!armContacts.has(armKeys.indexOf(key))) draw();
+        if(playbackRate&&motor.angle!==motor.target&&!armContacts.has(armKeys.indexOf(key))) draw();
       }
       // Preserve full detail at rest. Keep a short moving shadow cadence on
       // hardware GL instead of redrawing a 2048² map on every axle update.
-      if(motionQuality||queued||boxesMoving){
-        motionQuality=!!queued;
+      const moving=driving();
+      if(motionQuality||queued||boxesMoving||moving){
+        motionQuality=!!queued||moving;
         const ratio=budget(motionQuality,interval,heavyScene);
         if(renderer.getPixelRatio()!==ratio)renderer.setPixelRatio(ratio);
         if(!motionQuality)renderer.shadowMap.needsUpdate=true;
@@ -691,10 +850,15 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
         if(arm.detail(!motionQuality&&camera.zoom*renderer.getPixelRatio()>=4))renderer.shadowMap.needsUpdate=true;
         if(boxesMoving)renderer.shadowMap.needsUpdate=true;
         boxesMoving=arm.update(armKeys.map(k=>servos.get(k)?.angle??90),current,ms,groups);
-        if(boxesMoving)geometryChanged();
+        if(playbackRate&&boxesMoving)geometryChanged();
       }
+      // Keep physics and world transforms alive while Code or Blocks is visible.
+      // ResizeObserver requests a fresh frame on return to Circuit.
+      if(hiddenCanvas){sceneRevision++;return;}
       frameGround();
-      const freshShadow=syncShadow(light,controls.target,previousPose,pose,isolatedVehicle);
+      const pose=solo()?.pose;
+      const freshShadow=syncShadow(light,controls.target,lastRenderedPose,pose,isolatedVehicle);
+      lastRenderedPose=pose;
       if(freshShadow)renderer.shadowMap.needsUpdate=true;
       positionLabels();
       for(const [key,{halo,spill}] of glows) {
@@ -722,9 +886,15 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
         return;
       }
       previewFrame.invalidate();
-      if(!freshShadow&&motionQuality&&now-lastShadow<(software?500:heavyScene?130:road?75:90))renderer.shadowMap.needsUpdate=false;
+      if(!freshShadow&&motionQuality&&now-lastShadow<(software?500:fleet.size>1?45:heavyScene?130:fleet.size?75:90))renderer.shadowMap.needsUpdate=false;
       if(renderer.shadowMap.needsUpdate)lastShadow=now;
-      renderer.render(scene,camera);
+      if(moving&&camera.zoom*renderer.getPixelRatio()<3){
+        const originals=lines.map(line=>line.geometry);
+        for(const line of lines)line.geometry=movingTubes.get(line.geometry)??line.geometry;
+        try{renderer.render(scene,camera);}
+        finally{lines.forEach((line,i)=>line.geometry=originals[i]);}
+      }else renderer.render(scene,camera);
+      if(!queued&&!motionQuality&&!previousPreview&&selection===-1&&heavyScene)previewFrame.capture(camera);
       sceneRevision++;
       if(Array.isArray(selection)){
         const targets=selection.map(id=>groups[id]).filter(g=>g?.visible);
@@ -738,6 +908,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     });
   }
   let fitZoom=1;
+  let maxTargetHeight=60;
   // Fit the actual projected rectangle, including oblique camera angles.
   // At minimum zoom the entire mat stays centered, even with zoom-to-cursor.
   const basis=new T.Matrix4();
@@ -745,7 +916,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     const mat=matSizes[current.matSize??'full'];
     const center=controls.target;
     const before=center.clone();
-    center.y=T.MathUtils.clamp(center.y,0,60);
+    center.y=T.MathUtils.clamp(center.y,0,maxTargetHeight);
     if(mat){
       const e=basis.makeRotationFromQuaternion(camera.quaternion).elements;
       const w=Math.abs(e[0])*mat.width+Math.abs(e[2])*mat.depth;
@@ -759,37 +930,51 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       const freedom=T.MathUtils.clamp((camera.zoom/min-1)*2,0,1);
       center.x=T.MathUtils.clamp(center.x,-mat.width*freedom/2,mat.width*freedom/2);
       center.z=T.MathUtils.clamp(center.z,-mat.depth*freedom/2,mat.depth*freedom/2);
-      center.y=Math.min(center.y,60*freedom);
+      center.y=Math.min(center.y,maxTargetHeight*freedom);
     }else controls.minZoom=Math.min(fitZoom*.45,Math.min(width,height)/2500);
     camera.position.add(center).sub(before);
   }
   function showMat(){
     if(!matSizes[current.matSize??'full'])return fit();
-    followed.set(0,0,0);
+    followKey='';followed.set(0,0,0);
     limitView(true);
     controls.update();
     draw();
   }
-  function fit(top=false) {
+  function fit(top=false,only='',vehiclesOnly=false) {
     const bounds=new T.Box3();
+    const visible=(key:string)=>only?key===only:!vehiclesOnly||fleet.has(key);
+    function include(v:T.Vector3,key:string){
+      if(!visible(key))return;
+      const car=fleet.get(key);
+      if(car)car.root.localToWorld(v);
+      bounds.expandByPoint(v);
+    }
     const highest=current.wires.reduce((h,w,i)=>(w.flat??current.flat)?h:Math.max(h,35+i*2.5),32);
     for(const [id,p] of Object.entries(current.parts)) {
-      if(p.hidden || (p.holes && kindOf(id)!=='sonar'&&kindOf(id)!=='sdModule')) continue;
+      if(p.hidden || (p.holes && kindOf(id)!=='sonar'&&!uprightHeader(kindOf(id)))) continue;
       const {x,z,w,d}=placementExtent(id,p);
-      if(p.holes&&kindOf(id)==='sdModule')bounds.expandByPoint(new T.Vector3(p.x,lift(id,p)+53,p.z));
-      bounds.expandByPoint(new T.Vector3(x-w,0,z-d));
-      bounds.expandByPoint(new T.Vector3(x+w,Math.max(topOf(id,p),p.deck||isChassis(id)?Math.max(88,highest):kindOf(id)==='wheel'?Math.max(66,highest):(p.wheel||p.rearWheel)?Math.max(45,highest):highest),z+d));
+      const key=p.deck??id;
+      if(!visible(key))continue;
+      const height=p.holes&&kindOf(id)==='sdModule'?lift(id,p)+53:Math.max(topOf(id,p),p.deck||isChassis(id)?Math.max(88,highest):kindOf(id)==='wheel'?Math.max(66,highest):(p.wheel||p.rearWheel)?Math.max(45,highest):highest);
+      include(new T.Vector3(x-w,0,z-d),key);
+      include(new T.Vector3(x+w,height,z+d),key);
+      if(fleet.has(key)){
+        include(new T.Vector3(x+w,0,z-d),key);
+        include(new T.Vector3(x-w,height,z+d),key);
+      }
     }
     current.wires.forEach((wire,i)=>{
       for(const id of [wire.a,wire.b]) {
         const socket=byId.get(id);
         if(!socket?.entry) continue;
         const s=jumperSeat(current.parts[socket.part],socket);
-        bounds.expandByPoint(new T.Vector3(s.x+18*s.direction.x,highest,s.z+18*s.direction.z));
+        include(new T.Vector3(s.x+18*s.direction.x,highest,s.z+18*s.direction.z),current.parts[socket.part].deck??socket.part);
       }
-      for(const p of wire.bends??[]) bounds.expandByPoint(new T.Vector3(p.x,(wire.flat??current.flat??wire.solid)?12:32+i*2.5,p.z));
+      const deck=current.parts[byId.get(wire.a)?.part??'']?.deck??'';
+      for(const p of wire.bends??[])include(new T.Vector3(p.x,(wire.flat??current.flat??wire.solid)?12:32+i*2.5,p.z),deck);
     });
-    if(current.arm){
+    if(current.arm&&!only&&!vehiclesOnly){
       // Frame the whole half-turn, including the rearward swing when the
       // shoulder leans back. Keep the camera stationary while servos move.
       const reach=35+104+86;
@@ -798,15 +983,21 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     }
     if(bounds.isEmpty()) bounds.setFromCenterAndSize(new T.Vector3(),new T.Vector3(128,30,78));
     bounds.getCenter(controls.target);
-    controls.target.add(followed);
+    followKey=fleet.has(only)?only:'';
+    followed.set(0,0,0);
+    const tracking=trackedVehicle();
+    if(tracking)followed.set(tracking.pose.x-tracking.start.x,0,tracking.pose.z-tracking.start.z);
     const car=Object.keys(current.parts).some(key=>isChassis(key)&&!current.parts[key].hidden);
-    const upright=Object.entries(current.parts).some(([key,p])=>!p.hidden&&(kindOf(key)==='sonar'||(kindOf(key)==='sdModule'&&p.holes)));
+    const router=Object.keys(current.parts).some(key=>kindOf(key)==='router'&&!current.parts[key].hidden);
+    // Keep tall antenna tips in frame, including when Web Preview leaves a narrow mat.
+    maxTargetHeight=router?Math.max(60,controls.target.y):60;
+    const upright=Object.entries(current.parts).some(([key,p])=>!p.hidden&&(kindOf(key)==='sonar'||(uprightHeader(kindOf(key))&&p.holes)));
     camera.position.copy(controls.target).add(top?new T.Vector3(0,400,.5):
-      car?new T.Vector3(-220,270,370):current.arm?new T.Vector3(-112,214,390):upright?new T.Vector3(-105,186,340):new T.Vector3(-75,330,193));
+      router?new T.Vector3(-58,166,410):car?new T.Vector3(-220,270,370):current.arm?new T.Vector3(-112,214,390):upright?new T.Vector3(-105,186,340):new T.Vector3(-75,330,193));
     controls.update();
     camera.updateMatrixWorld();
     const size=bounds.applyMatrix4(camera.matrixWorldInverse).getSize(new T.Vector3());
-    camera.zoom=Math.min(canvas.clientWidth/(size.x+12),canvas.clientHeight/(size.y+(current.arm?26:12)));
+    camera.zoom=Math.min(canvas.clientWidth/(size.x+(router?70:12)),canvas.clientHeight/(size.y+(router?54:current.arm?26:12)));
     fitZoom=camera.zoom;
     limitView();
     controls.maxZoom=Math.max(32,camera.zoom*4);
@@ -814,10 +1005,11 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     controls.update();
     draw();
   }
-  let lastSize=0;
+  let lastSize=0,hiddenCanvas=false;
   function resize() {
     const w=canvas.clientWidth,h=canvas.clientHeight;
-    if (!w || !h) return;
+    hiddenCanvas=!w||!h;
+    if(hiddenCanvas)return;
     width=w;height=h;
     renderer.setSize(w,h,false);
     Object.assign(camera,{left:-w/2,right:w/2,top:h/2,bottom:-h/2});
@@ -861,7 +1053,30 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     for(const group of Object.values(groups)) group.visible=false;
     for(const [key,p] of Object.entries(next.parts)) {
       const part=kindOf(key);
-      if(part==='nodeWifi')continue;
+      if(isControllerModule(part)&&!groups[part]){
+        groups[part]=controllerModel(part);
+        groups[part].visible=false;
+        register(part,groups[part],false);
+      }
+      if(isStrip(part)&&!groups[part]){
+        groups[part]=stripModel(part);
+        groups[part].visible=false;
+        register(part,groups[part],false);
+      }
+      if((part==='irRemote'||part==='keypad')&&!groups[part]){
+        groups[part]=part==='irRemote'?irRemoteModel():keypadModel();
+        groups[part].visible=false;
+        register(part,groups[part],false);
+      }
+      if(part==='router'&&!groups[key]){
+        groups[key]=routerModel();
+        register(key,groups[key],false);
+      }
+      if(isScalePlate(part)&&!groups[part]){
+        groups[part]=scalePlateModel(part);
+        groups[part].visible=false;
+        register(part,groups[part],false);
+      }
       if(isSensor(part)&&!groups[part]){
         groups[part]=new T.Group().add(sensorModel(part));
         groups[part].visible=false;
@@ -892,20 +1107,36 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
         register(key,groups[key],true);
       }
       const group=groups[key];
+      if(part==='router'&&!p.hidden)showRouter(group,p.router??routerDefaults(key),group.userData.uplink??false,group.userData.wps??false);
       prints.get(key)?.(p);
+      if(isProbeKit(part)&&!p.hidden)poseProbe(group,part,p,probeObstacles(next,key));
       if(isSensor(part))poseSensor(group,part,p);
       if(part==='resistor') resistorPaint.get(key)?.(p.resistance??defaultOhms,p.resistorWatts);
       group.visible=!p.hidden;
       if(part==='servo'&&!armKeys.includes(key)) group.children[0].children.forEach(n=>n.visible=true);
-      const flip=(part==='lcd'||isCarrier(part)) && p.flipped;
-      const player=part==='dfPlayer'||part==='stepStick'?key:p.reader&&kindOf(p.reader)==='dfPlayer'?p.reader:undefined;
+      const flip=(part==='lcd'||part==='tcrt'||isCarrier(part)) && p.flipped;
+      const player=part==='tbBridge'||part==='dfPlayer'||part==='stepStick'?key:p.reader&&kindOf(p.reader)==='dfPlayer'?p.reader:undefined;
       const playerY=player?dfHeight(next.parts[player],wired.has(player)):0;
-      group.position.set(p.x,lift(key,p)+playerY+(isCarrier(part)?espHeight(p,wired.has(key),part==='nano'):flip?lcdFlipHeight:0),p.z);
+      const flipHeight=part==='tcrt'?tcrtSpec.height:lcdFlipHeight;
+      group.position.set(p.x,lift(key,p)+playerY+(isCarrier(part)?espHeight(p,wired.has(key),part==='nano'):flip?flipHeight:0),p.z);
+      if(isStrip(part)){
+        sizeStrip(group,p.pinCount??40);
+        group.position.y+=stripBase(!!p.holes);
+      }
       if(part==='pir')group.position.y+=pirLift(wired.has(key));
       group.rotation.set(0,-(p.turn??0)*Math.PI/2,flip?Math.PI:0,'YXZ');
+      if(part==='tcrt')group.getObjectByName('Chassis standoff')!.visible=!!p.deck&&!p.support&&!flip;
       if(isLogic(part)){
         group.position.y+=logicHeight(p,wired.has(key));
         formLogicLeads(group,!!p.holes&&!perfKind(byId.get(p.holes[0])!.part));
+      }
+      if(part==='lBridge')for(const name of ['regulator','enableA','enableB'] as const)group.getObjectByName(name)!.traverse(n=>n.visible=p[name]!==false);
+      if(part==='pcaPwm'){
+        for(let i=0;i<6;i++)group.getObjectByName('Address A'+i)!.visible=!!((p.lcdAddress??64)&(1<<i));
+      }
+      if(part==='tft'){
+        const center=p.holes?worldPoint(p,{x:0,z:26}):p;
+        group.position.set(center.x,lift(key,p)+dfHeight(p,wired.has(key)),center.z);
       }
       if(isOled(part)){
         const center=p.holes?worldPoint(p,{x:0,z:11.45}):p;
@@ -919,18 +1150,19 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
         poseCameraPart(next,cam,group,part,host.upright?(accessory(next,cam,'camMb')?2.44:0):height);
       }
       if(part==='ovLens')poseFlex(group,!!p.host,p.host?next.parts[p.host].tilt??0:0);
-      const upright=part==='sdModule'?p.holes:p.reader&&kindOf(p.reader)==='sdModule'&&reader?.holes;
+      const upright=uprightHeader(part)?p.holes:p.reader&&kindOf(p.reader)==='sdModule'&&reader?.holes;
       if(upright){
-        // Pivot around the six pin axes. The card follows the same rotation
-        // as the socket, with its insertion depth measured along the PCB.
+        // Rotate about the header row and seat its plastic shoulder on the board.
+        const mount=part==='dhtBlue'?dhtMount:sdMount;
         const card=part==='microSd';
         const base=card?reader!:p;
-        const center=card?p:worldPoint(base,{x:0,z:-sdMount.axis});
-        group.position.set(center.x,lift(key,base)+sdMount.originY-(card?sdMount.slotX:0),center.z);
+        const center=card?p:worldPoint(base,{x:0,z:-mount.axis});
+        group.position.set(center.x,lift(key,base)+mount.originY-(card?sdMount.slotX:0),center.z);
         group.rotation.set(0,-((base.turn??0)+1)*Math.PI/2,-Math.PI/2,'YXZ');
       }
-      (road&&(key===road||p.deck===road)?robotRoot:scene).add(group);
-      if(part==='trimmer'||part==='stepStick') turnDial(key,p.wiper??(part==='stepStick'?16:50));
+      (fleet.get(p.deck??key)?.root??scene).add(group);
+      if(part==='boost')turnDial(key,boostDial(p.setpoint));
+      else if(part==='trimmer'||part==='stepStick') turnDial(key,p.wiper??(part==='stepStick'?16:50));
       if(isHolder(part)) {
         const cells=installedCells(part,p);
         for(const mesh of group.children[0].children) {
@@ -964,27 +1196,27 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
   // Reuse the unchanged prefix during jumper drags. Flat routing is ordered,
   // so replay the reserved lanes before routing a changed tail.
   let previousWires:Wire[]=[];
-  let previousPreview='';
+  let previousPreview='',previewSocket='';
+  let dragRouter:ReturnType<typeof flatRouter>|undefined;
   const lanes=new Map<number,T.Vector3[]>();
+  const samplesByTube=new WeakMap<T.TubeGeometry,T.Vector3[]>();
   function update(next:Layout,preview?:{wire:Wire;point:T.Vector3}) {
     if(current.parts!==next.parts) activeSockets=getSockets(next);
     const resized=current.matSize!==next.matSize;
     const edited=current.parts!==next.parts||resized;
+    const previewId=preview?.wire.a??'';
+    const startPart=byId.get(previewId||previousPreview)?.part;
+    // Starting or cancelling a free jumper leaves the installed routes intact
+    // if its source part was already wired at the same height.
+    const stablePlug=previousPreview===previewId||!!(startPart&&(!previousPreview||!previewId)&&
+      next.wires.some(w=>byId.get(w.a)?.part===startPart||byId.get(w.b)?.part===startPart));
     const sameRouteInputs=rendered?.parts===next.parts && next.flat===rendered.flat && next.arm===rendered.arm &&
-      previousPreview===(preview?.wire.a??'') && previousWires.length===next.wires.length &&
+      stablePlug && previousWires.length===next.wires.length &&
       next.wires.every((w,i)=>previousWires[i].a===w.a && previousWires[i].b===w.b && previousWires[i].solid===w.solid);
+    const previous=current;
     current=next;
     if (!loaded) return;
-    const deck=Object.keys(next.parts).find(k=>isChassis(k)&&!next.parts[k].hidden);
-    const isolated=!!deck&&!preview&&onlyVehicle(next,deck);
-    if(isolatedVehicle!==isolated)lastShadow=-Infinity;
-    isolatedVehicle=isolated;
-    const follow=deck;
-    if(road!==follow){
-
-      road=follow;resetRobot();
-    }
-    if(edited)resetRobot();
+    if(!rendered||edited||previous.wires!==next.wires&&!sameRouteInputs)syncFleet(previous);
     heavyScene=next.wires.length>=12||Object.values(next.parts).filter(p=>!p.hidden).length>=16;
     if(resized)showMat();
     const wires=preview?[...next.wires,preview.wire]:next.wires;
@@ -1014,18 +1246,18 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       if(wire.color!==old.color)lines[first].material.color.set(wire.color);
       first++;
     }
-    const route=first<wires.length?flatRouter({...next,wires}):undefined;
-    for(let i=0;route&&i<first;i++){
+    const reuse=preview&&previewSocket===preview.wire.b&&previousPreview===previewId&&first===next.wires.length&&sameRouteInputs&&dragRouter;
+    const route=reuse||(first<wires.length?flatRouter({...next,wires}):undefined);
+    dragRouter=preview?route:undefined;
+    for(let i=0;!reuse&&route&&i<first;i++){
       const path=lanes.get(i);
       if(path)route.reserve(path);
     }
     wires.forEach((wire,i)=>{
       if(i<first||!route)return;
       lanes.delete(i);
-      const attached=road&&[wire.a,wire.b].every(id=>{
-        const part=next.parts[byId.get(id)?.part??''];return part?.deck===road;
-      });
-      const parent=attached?robotRoot:scene;
+      const deck=next.parts[byId.get(wire.a)?.part??'']?.deck;
+      const parent=deck&&next.parts[byId.get(wire.b)?.part??'']?.deck===deck?fleet.get(deck)?.root??scene:scene;
 
       const a=position(wire.a,false);
       const b=wire.b?position(wire.b,false):preview!.point;
@@ -1040,7 +1272,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
           scene.add(end);
         }
       }
-      parent.add(lines[i],connectors[i*2],connectors[i*2+1]);
+      if(lines[i].parent!==parent)parent.add(lines[i],connectors[i*2],connectors[i*2+1]);
       const exit=(end:T.Group,id:string,point:T.Vector3)=>{
         const socket=byId.get(id);
         const profile=wireEnd(next,wire,id);
@@ -1048,8 +1280,8 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
         const dir=seat?new T.Vector3(seat.direction.x,seat.direction.y,seat.direction.z):new T.Vector3(0,1,0);
         end.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),dir);
         const bare=!!profile?.bare;
-        const direct=socket?.leg!==undefined;
-        end.scale.set(1,1,socket?.entry==='header'?.93:1);
+        const direct=socket?.leg!==undefined||!!socket&&kindOf(socket.part)==='loadCell';
+        end.scale.set(1,!bare&&profile?profile.length/13.4:1,socket?.entry==='header'?.93:1);
         if(seat) end.position.set(seat.x,seat.y,seat.z);
         else end.position.copy(point);
         for(const node of end.children) {
@@ -1063,22 +1295,29 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
           }else node.visible=!bare&&(!seat?.female || !(node instanceof T.Mesh && node.material.name==='Polished tin'));
         }
       };
+      const floating=!!preview&&i===next.wires.length;
+      if(floating)route.preview();
+      lines[i].castShadow=!floating;
       const {points,lanes:lane,knots,motorLead}=jumperPath(next,wire,route,b);
       connectors[i*2].visible=true;
       connectors[i*2+1].visible=!!wire.b&&!motorLead;
-      exit(connectors[i*2],wire.a,a);
-      exit(connectors[i*2+1],wire.b,b);
+      if(!reuse)exit(connectors[i*2],wire.a,a);
+      if(wire.b)exit(connectors[i*2+1],wire.b,b);
       const line=lines[i];
       line.material.color.set(wire.color);
       line.geometry.dispose();
       lanes.set(i,lane);
-      line.geometry=wireTube(points,motorLead ? .78 : wire.solid ? .54 : .735);
+      const scaleLead=[wire.a,wire.b].some(id=>kindOf(byId.get(id)?.part??'')==='hxAmp');
+      line.geometry=wireTube(points,motorLead ? .78 : scaleLead ? .5 : wire.solid ? .54 : .735,floating);
       line.geometry.userData.knots=knots;
+      if(parent!==scene&&!floating)driveTube(line.geometry);
     });
     rendered=next;
     previousWires=next.wires;
-    previousPreview=preview?.wire.a??'';
-    geometryChanged();
+    const transientOnly=first===next.wires.length&&sameRouteInputs&&!!(preview||previousPreview);
+    previousPreview=previewId;previewSocket=preview?.wire.b??'';
+    if(transientOnly)draw();
+    else geometryChanged();
   }
 
   async function load() {
@@ -1109,6 +1348,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     groups.lcd.add(lcd);
     for(const kind of Object.keys(boardSpecs) as BoardKind[]) buildBoard(groups[kind],kind);
     groups.mega.children[0].position.set(-50.8,3.6,26.67);
+    groups.unoWifi.children[0].position.set(-30,3.6,26.67);
     uno.position.set(-30,3.6,26.67);
     groups.uno.add(uno);
     groups.led.add(led);
@@ -1141,8 +1381,11 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       visuals.clear();
       scene.add(group);
       const part=kindOf(key);
+      if(part==='keypad'||part==='irRemote')for(const cap of group.children){
+        if(cap.userData.keycap)buttonCaps.set(key+':'+cap.userData.keycap,[cap]);
+      }
       if(!copy&&(part==='espCam'||part==='lcd'))group.add(reverseLamp(part));
-      if(part==='stepStick'){
+      if(part==='stepStick'||part==='boost'){
         const screw=group.getObjectByName('VrefScrew');
         if(screw)screws.set(key,screw);
       }
@@ -1201,17 +1444,18 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
         horn.rotation.y=0;
         servos.set(key,{horn,angle:90,target:90,speed:1});
       }
+      if(part==='tft')surfaces.set(key,tftSurface(group));
       if(isOled(part))surfaces.set(key,oledSurface(group));
       if(kindOf(key)==='lcd') surfaces.set(key,lcdSurface(group));
       if(kindOf(key)==='resistor') resistorPaint.set(key,resistorStripes(group.children[0],resistorLeads));
       group.traverse(node=>{
         if(!(node instanceof T.Mesh)) return;
-        node.castShadow=node.name!=='IC marking'&&node.name!=='LCD pixels'&&node.name!=='OLED pixels'&&node.name!=='Header legend';
+        node.castShadow=node.name!=='Router print'&&node.name!=='IC marking'&&node.name!=='LCD pixels'&&node.name!=='TFT pixels'&&node.name!=='OLED pixels'&&node.name!=='Header legend';
         if(/^(Cast acrylic|Polished acrylic edge)/.test(node.material.name)){
           const edge=node.material.name.startsWith('Polished');
           node.castShadow=false;
           node.material.transparent=true;
-          node.material.opacity=edge?.52:.085;
+          node.material.opacity=edge?.52:node.material.name.endsWith('· scale')?.045:.085;
           node.material.forceSinglePass=true;
           node.material.depthWrite=false;
           node.material.side=T.DoubleSide;
@@ -1225,6 +1469,14 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
           node.material.opacity=.82;
         }
         if(isCarrier(part)||part==='driver'||part==='stepStick'||part==='wheel'||part==='ttMotor') node.receiveShadow=true;
+        if(part==='unoWifi'&&node.material.name==='Matrix optics'){
+          if(copy)node.geometry=node.geometry.clone();
+          const paint=matrixLights(node);
+          matrices.set(key,frame=>{if(paint(frame))draw();});
+          paint('');
+          return;
+        }
+        if(node.name==='Matrix light spill'){node.castShadow=false;return;}
         const name=lampName(node.material.name);
         const color=indicatorColor(name,part);
         if(typeof color==='number'){
@@ -1235,7 +1487,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
           registerLamp(key,node,color,size);
         }
         if(kindOf(key)==='buck'||kindOf(key)==='relay'||isHolder(kindOf(key))) node.receiveShadow=true;
-        if(kindOf(key)==='uno'||kindOf(key)==='mega') {
+        if(part==='unoWifi'||part==='uno'||part==='mega') {
           node.receiveShadow=true;
           if(/solder mask|PCB routes|Trace relief/i.test(node.material.name)) {
             node.material.roughness=.7;
@@ -1256,7 +1508,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
           shadeLedLens(material,glow.core,true);
           rgbMaterials.set(key,material);
         }
-        const indicator=(part==='mega'||part==='uno')&&['Indicator amber','Power LED'].includes(node.material.name)
+        const indicator=(part==='mega'||part==='uno'||part==='unoWifi')&&['Indicator amber','Power LED'].includes(node.material.name)
           ?/^Indicator[_ ](L|TX|RX|ON)/.exec(node.name)?.[1]:undefined;
         const board=!!indicator;
         const lens=node.material.name.startsWith('Ruby red');
@@ -1312,7 +1564,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       if(!base || base.hidden) continue;
       const hit=ray.ray.intersectPlane(new T.Plane(new T.Vector3(0,1,0),-8-lift(key,base)),new T.Vector3());
       if(!hit)continue;
-      if(road&&base.deck===road)robotRoot.worldToLocal(hit);
+      if(base.deck)fleet.get(base.deck)?.root.worldToLocal(hit);
       const dx=hit.x-base.x,dz=hit.z-base.z;
       const angle=(base.turn??0)*Math.PI/2;
       const x=dx*Math.cos(angle)+dz*Math.sin(angle);
@@ -1331,12 +1583,12 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     const point=position(s.id);
     const d=cursor.distanceTo(screen(point.clone()));
     if(s.entry==='header') {
-      if(kindOf(s.part)==='stepStick'||kindOf(s.part)==='dfPlayer'||isLogic(kindOf(s.part))||isOled(kindOf(s.part)))return d; // Use the solder pad, not the space below the module.
+      if(kindOf(s.part)==='tft'||kindOf(s.part)==='tbBridge'||kindOf(s.part)==='stepStick'||kindOf(s.part)==='dfPlayer'||isLogic(kindOf(s.part))||isOled(kindOf(s.part)))return d; // Use the solder pad, not the space below the module.
       const esp=isCarrier(kindOf(s.part));
       if(esp && !!current.parts[s.part].flipped===isIcsp(s)) return d;
       // Let the user pick any visible point on a male post.
       const segment=new T.Line3();
-      const a=screen(point.clone()),b=screen(point.setY(esp?point.y-6.46:4.36));
+      const a=screen(point.clone()),b=screen(point.setY(esp?point.y-6.46:isStrip(kindOf(s.part))||isControllerModule(kindOf(s.part))?point.y-6:4.36));
       segment.set(new T.Vector3(a.x,a.y,0),new T.Vector3(b.x,b.y,0));
       const target=new T.Vector3(cursor.x,cursor.y,0);
       return segment.closestPointToPoint(target,true,new T.Vector3()).distanceTo(target);
@@ -1354,6 +1606,12 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     const onCap=[...buttonCaps].some(([key,caps])=>groups[key.split(':')[0]].visible && !current.parts[key.split(':')[0]]?.flipped && ray.intersectObjects(caps,false).length>0);
     canvas.style.cursor=onCap?'pointer':'';
     if(onCap) return '';
+    for(const [key,g] of Object.entries(groups)){
+      if(g.visible&&kindOf(key)==='router'&&ray.intersectObject(g,true)[0]?.object.userData.routerButton){
+        canvas.style.cursor='pointer';
+        return '';
+      }
+    }
     for(const [key,screw] of screws){
       if(groups[key].visible&&screwHit(screw,ray.ray,camera.zoom)){
         canvas.style.cursor='grab';
@@ -1387,7 +1645,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     let closest='',distance=radius;
     for(const socket of candidates(radius)) {
       const part=layout.parts[socket.part];
-      if(!part || part.hidden || (part.holes && !isIcsp(socket))) continue;
+      if(!part || part.hidden || (part.holes && !exposedWhenMounted(socket))) continue;
       const d=socketDistance(cursor,socket);
       if(d<distance) {distance=d;closest=socket.id;}
     }
@@ -1431,6 +1689,12 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     const body=hits.find(hit=>!(hit.object instanceof T.Mesh)||
       !/^(Cast acrylic|Polished acrylic edge)/.test(hit.object.material.name))??hits[0];
     const part=body && Object.keys(groups).find(key=>groups[key].getObjectById(body.object.id));
+    if(part&&(kindOf(part)==='keypad'||kindOf(part)==='irRemote')&&body?.object.userData.keycap){
+      return {button:part+':'+body.object.userData.keycap};
+    }
+    if(part&&kindOf(part)==='router'&&body?.object.userData.routerButton){
+      return {router:part,control:body.object.userData.routerButton as RouterButton};
+    }
     // Prefer the plunger when a raised wire crosses it in the camera projection.
     if(part && (isCarrier(kindOf(part))||kindOf(part)==='camMb') && !current.parts[part].flipped) {
       for(const name of ['Reset','Boot']) if(body?.object.name.startsWith(name)) return {button:part+':'+name};
@@ -1489,19 +1753,35 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       if(face)return {dial:part,face};
     }
     if(part && kindOf(part)==='trimmer' && body?.object.name.startsWith('Rotor')) return {dial:part};
+    if(part&&body?.instanceId!==undefined){
+      const kind=kindOf(part);
+      if(isStrip(kind)){
+        const local=groups[part].worldToLocal(body.point.clone());
+        // Grip the insulator to move the strip, or click a contact to wire it.
+        if(kind==='maleHeader'?local.y<=2.55:body.object.name==='Socket housing'&&local.y<8.1&&Math.abs(local.z)>1.2)return part;
+        return terminalId(part,stripPin(kind,body.instanceId));
+      }
+    }
     if(part&&kindOf(part)==='parcel')return part;
     if(part && current.parts[part].holes && body!.point.y>8.5) {
-      if(nearby && byId.get(nearby)?.part===part && isIcsp(byId.get(nearby)!)) return nearby;
+      if(nearby && byId.get(nearby)?.part===part && exposedWhenMounted(byId.get(nearby)!)) return nearby;
       return part;
     }
     return nearby || part;
   }
   return {controls,fit,showMat,update,positionLabels,nearest,snapSocket,pick,pickPart,uprightReaderAt,ground,position,
+    routerLights(key:string,uplink:boolean,wps:boolean){
+      const g=groups[key];
+      if(!g?.visible||!current.parts[key]||(g.userData.uplink===uplink&&g.userData.wps===wps))return;
+      g.userData.uplink=uplink;g.userData.wps=wps;
+      showRouter(g,current.parts[key].router??routerDefaults(key),uplink,wps);
+      draw();
+    },
     previewProbe(next:Layout,key:string){
       const kind=kindOf(key);
       if(!isProbeKit(kind))return;
       // Preview locally without rebuilding external wires or resetting a vehicle.
-      poseProbe(groups[key],kind,next.parts[key]);
+      poseProbe(groups[key],kind,next.parts[key],probeObstacles(next,key));
       geometryChanged();
     },
     adjustTilt(next:Layout,key:string) {
@@ -1513,10 +1793,53 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     adjustDial(next:Layout,key:string) {
       // A wiper change cannot alter jumper paths or socket positions.
       current=next;
-      turnDial(key,next.parts[key].wiper??(kindOf(key)==='stepStick'?16:50));
+      turnDial(key,kindOf(key)==='boost'?boostDial(next.parts[key].setpoint):next.parts[key].wiper??(kindOf(key)==='stepStick'?16:50));
       geometryChanged();
     },
-    resetMotion(){resetRobot();draw();},
+    setPlaybackRate(rate:number){
+      if(rate===playbackRate)return;
+      playbackRate=rate;
+      lastMotion=driveTime=performance.now();
+      draw();
+    },
+    viewCorners(){
+      const dir=camera.getWorldDirection(new T.Vector3());
+      return [[-1,-1],[1,-1],[1,1],[-1,1]].map(([x,y])=>{
+        const p=new T.Vector3(x,y,0).unproject(camera);
+        return p.addScaledVector(dir,-p.y/dir.y);
+      });
+    },
+    panTo(x:number,z:number){
+      followKey='';
+      const delta=new T.Vector3(x-controls.target.x,0,z-controls.target.z);
+      camera.position.add(delta);controls.target.add(delta);
+      limitView();controls.update();draw(true);
+    },
+    topView(){return controls.getPolarAngle()<.015;},
+    followTarget(){return followKey;},
+    focusPart(key:string){
+      const p=current.parts[key];
+      if(!p)return;
+      const target=new T.Vector3(p.x,Math.min(60,topOf(key,p)/2),p.z);
+      fleet.get(p.deck??key)?.root.localToWorld(target);
+      camera.position.add(target).sub(controls.target);
+      controls.target.copy(target);
+      const [w,d]=boundsOf(key);
+      camera.zoom=Math.min(controls.maxZoom,Math.min(width,height)/(Math.max(w,d)*2+70));
+      limitView();camera.updateProjectionMatrix();controls.update();draw();
+    },
+    resetMotion(key?:string){
+      if(!key||key===trackedVehicle()?.key)resetFollow();
+      if(!key){driveTime=performance.now();}
+      for(const car of fleet.values()){
+        if(key&&car.key!==key)continue;
+        const drive=car.drive;
+        resetRobot(car);
+        car.drive=drive;
+      }
+      checkClearance();
+      geometryChanged();
+    },
     panMode(on:boolean){controls.mouseButtons.LEFT=on?T.MOUSE.PAN:T.MOUSE.ROTATE;},
     zoomPercent(){return Math.round(camera.zoom*100/fitZoom);},
     snapshot(){
@@ -1531,7 +1854,17 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       ctx.drawImage(canvas,(450-w)/2,(360-h)/2,w,h);
       return preview.toDataURL();
     },
-    motionState(){return {armContacts,collision,atEdge,pose,velocity,bodyMass,road,torque:arm?.root.visible?arm.torque():[]};},
+    stepTrack(dt:number,readings?:PowerReading[]){
+      if(!current.physics?.lineTrack){
+        // A visible canvas uses only the display clock. Timer callbacks can
+        // otherwise move the fleet past the next animation timestamp.
+        if(hiddenCanvas)advanceTo(performance.now());
+        return;
+      }
+      if(readings)readDrive(readings,true);
+      advanceDrive(dt*1000);
+    },
+    motionState(){return {armContacts,vehicles:fleet as ReadonlyMap<string,Readonly<Vehicle>>,torque:arm?.root.visible?arm.torque():[]};},
     obstacleDistance(key:string){
       const sensor=groups[key];
       if(!sensor?.visible)return null;
@@ -1558,12 +1891,13 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       if(!lines[index])return;
       function tube(line:typeof lines[number]){
         const {path,radius,tubularSegments}=line.geometry.parameters;
-        const points=path.getSpacedPoints(tubularSegments);
+        let points=samplesByTube.get(line.geometry);
+        if(!points){points=path.getSpacedPoints(tubularSegments);samplesByTube.set(line.geometry,points);}
         if(line.parent!==lines[index].parent){
           line.updateWorldMatrix(true,false);
           lines[index].updateWorldMatrix(true,false);
           const transform=lines[index].matrixWorld.clone().invert().multiply(line.matrixWorld);
-          for(const p of points)p.applyMatrix4(transform);
+          points=points.map(p=>p.clone().applyMatrix4(transform));
         }
         return {points,radius};
       }
@@ -1587,7 +1921,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     },
     pressButtons(pressed:ReadonlySet<string>) {
       for(const [key,caps] of buttonCaps) for(const cap of caps){
-        const y=pressed.has(key)?(key.includes(':')?-.00043:-.00068):0;
+        const y=pressed.has(key)?(cap.userData.keycap?-(cap.userData.travel??.28):key.includes(':')?-.00043:-.00068):0;
         if(cap.position.y===y)continue;
         cap.position.y=y;
         geometryChanged();
@@ -1635,15 +1969,14 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       for(const player of players)update(player.key,running&&player.powered&&player.busy);
     },
     powerDevices(readings:PowerReading[],powered:boolean) {
-      const tethered=road&&current.wires.some(w=>[w.a,w.b].filter(id=>current.parts[byId.get(id)!.part]?.deck===road).length===1);
-      drive=powered&&road&&!tethered?driveSpeed(current,road,key=>readings.find(r=>r.key===key)?.rpm??0):{linear:0,yaw:0};
-      if(road&&(drive.linear||drive.yaw||velocity.linear||velocity.yaw))draw();
-      if(road&&!powered&&changed('vehicle',0)){
-        resetRobot();
-        draw();
-        for(const {fork,roller} of casters.values()){fork.rotation.y=0;roller.rotation.z=0;}
+      readDrive(readings,powered);
+      for(const [key,shaft] of axles)if(shaft.rpm&&(!powered||!readings.some(r=>r.key===key)))shaft.rpm=0;
+      if(driving())draw();
+      if(fleet.size&&changed('vehicle',Number(powered))&&!powered){
+        resetFollow();
+        for(const car of fleet.values())resetRobot(car);
+        geometryChanged();
       }
-      if(road&&powered)changed('vehicle',1);
       for(const r of readings) {
         const group=groups[r.key];
         if(!group) continue;
@@ -1655,7 +1988,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
             shaft.rpm=rpm;
           }
         }
-        if(r.kind==='driver'){
+        if(r.kind==='driver'||r.kind==='lBridge'){
           const light=powered?Math.min(1,Math.sqrt((r.indicatorMa??0)/3.15)):0;
           if(!changed('driver:'+r.key,Math.round(light*1000)))continue;
           draw();
@@ -1723,12 +2056,13 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
         draw();
       }
     },
-    display(bus:LcdBus,frames:LcdFrames,enabled:boolean) {
+    display(bus:LcdBus,frames:LcdFrames,enabled:boolean,dark:Set<string>) {
       for(const [key,paint] of surfaces) {
-        if(paint(enabled && !!bus[key],frames[key])) draw();
+        if(paint(enabled && !!bus[key]&&!dark.has(key),frames[key])) draw();
       }
     },
     illuminate(board:boolean,external:Map<string,number>,failed:Set<string>,litBoards?:Set<string>,powered:string[]=[],drives?:import('../../boards/boardSignals.ts').BoardDrive[]) {
+      for(const [key,paint] of matrices)paint(powered.includes(key)?drives?.find(d=>d.key===key)?.matrix??'':'');
       for(const [key,{halo,spill,core}] of glows) {
         if(rgbMaterials.has(key)) continue;
         const power=failed.has(key)?0:external.get(key)??0;
@@ -1764,6 +2098,9 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       controls.dispose();
       arm?.dispose();
       for(const geometry of resistorLeads.values())geometry.dispose();
+      for(const lights of indicatorLights.values())for(const {halo} of lights)halo.material.dispose();
+      falloff.dispose();
+      redFalloff.dispose();
       release(scene);
       release(plug);
       environment.dispose();

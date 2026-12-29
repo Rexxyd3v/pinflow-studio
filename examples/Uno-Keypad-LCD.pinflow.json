@@ -1,0 +1,370 @@
+{
+  "formatVersion": 1,
+  "name": "Uno Keypad + LCD 1602",
+  "board": "uno",
+  "boardConfiguration": {
+    "fqbn": "arduino:avr:uno"
+  },
+  "workspace": {
+    "blocks": {
+      "languageVersion": 0,
+      "blocks": [
+        {
+          "type": "pf_cpp_sketch",
+          "x": 30,
+          "y": 25,
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "pf_cpp_raw",
+                "fields": {
+                  "CODE": "#include <Wire.h>\n#include <LiquidCrystal_I2C.h>\n\n// Uno R3: SDA = A4, SCL = A5. LCD power = 5V and GND.\nLiquidCrystal_I2C lcd(0x27, 16, 2);\n\n// Ribbon left to right with the keys facing up and the cable at the bottom.\nconst byte rows[4] = {9, 8, 7, 6};\nconst byte cols[4] = {5, 4, 3, 2};\nconst char keys[4][4] = {\n  {'1', '2', '3', 'A'},\n  {'4', '5', '6', 'B'},\n  {'7', '8', '9', 'C'},\n  {'*', '0', '#', 'D'}\n};\n\nchar entry[17] = {};\nbyte used = 0;\n\n"
+                },
+                "next": {
+                  "block": {
+                    "type": "pf_cpp_function",
+                    "fields": {
+                      "NAME": "setup",
+                      "HEAD": "void setup() {"
+                    },
+                    "inputs": {
+                      "DO": {
+                        "block": {
+                          "type": "pf_cpp_call",
+                          "fields": {
+                            "BEFORE": "\n  ",
+                            "NAME": "Serial.begin",
+                            "SPACE": "",
+                            "ARGS": "115200",
+                            "AFTER": ";"
+                          },
+                          "next": {
+                            "block": {
+                              "type": "pf_cpp_raw",
+                              "fields": {
+                                "CODE": "\n  for (byte i = 0; i < 4; i++) {\n    pinMode(rows[i], INPUT_PULLUP);\n    pinMode(cols[i], INPUT);\n  }\n  Wire.begin();"
+                              },
+                              "next": {
+                                "block": {
+                                  "type": "pf_cpp_call",
+                                  "fields": {
+                                    "BEFORE": "\n  ",
+                                    "NAME": "lcd.init",
+                                    "SPACE": "",
+                                    "ARGS": "",
+                                    "AFTER": ";"
+                                  },
+                                  "next": {
+                                    "block": {
+                                      "type": "pf_cpp_call",
+                                      "fields": {
+                                        "BEFORE": "\n  ",
+                                        "NAME": "lcd.backlight",
+                                        "SPACE": "",
+                                        "ARGS": "",
+                                        "AFTER": ";"
+                                      },
+                                      "next": {
+                                        "block": {
+                                          "type": "pf_cpp_call",
+                                          "fields": {
+                                            "BEFORE": "\n  ",
+                                            "NAME": "lcd.setCursor",
+                                            "SPACE": "",
+                                            "ARGS": "0, 0",
+                                            "AFTER": ";"
+                                          },
+                                          "next": {
+                                            "block": {
+                                              "type": "pf_cpp_lcd",
+                                              "fields": {
+                                                "BEFORE": "\n  ",
+                                                "NAME": "lcd.print",
+                                                "SPACE": "",
+                                                "ARGS": "F(\"Press a key\")",
+                                                "AFTER": ";"
+                                              },
+                                              "next": {
+                                                "block": {
+                                                  "type": "pf_cpp_call",
+                                                  "fields": {
+                                                    "BEFORE": "\n  ",
+                                                    "NAME": "lcd.setCursor",
+                                                    "SPACE": "",
+                                                    "ARGS": "0, 1",
+                                                    "AFTER": ";"
+                                                  },
+                                                  "next": {
+                                                    "block": {
+                                                      "type": "pf_cpp_lcd",
+                                                      "fields": {
+                                                        "BEFORE": "\n  ",
+                                                        "NAME": "lcd.print",
+                                                        "SPACE": "",
+                                                        "ARGS": "F(\"* Clear   # Del\")",
+                                                        "AFTER": ";"
+                                                      },
+                                                      "next": {
+                                                        "block": {
+                                                          "type": "pf_cpp_call",
+                                                          "fields": {
+                                                            "BEFORE": "\n  ",
+                                                            "NAME": "Serial.println",
+                                                            "SPACE": "",
+                                                            "ARGS": "F(\"Keypad ready\")",
+                                                            "AFTER": ";\n"
+                                                          }
+                                                        }
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "next": {
+                      "block": {
+                        "type": "pf_cpp_raw",
+                        "fields": {
+                          "CODE": "\n\n"
+                        },
+                        "next": {
+                          "block": {
+                            "type": "pf_cpp_function",
+                            "fields": {
+                              "NAME": "loop",
+                              "HEAD": "void loop() {"
+                            },
+                            "inputs": {
+                              "DO": {
+                                "block": {
+                                  "type": "pf_cpp_raw",
+                                  "fields": {
+                                    "CODE": "\n  static uint16_t lastScan = 0, stable = 0;"
+                                  },
+                                  "next": {
+                                    "block": {
+                                      "type": "pf_cpp_raw",
+                                      "fields": {
+                                        "CODE": "\n  static unsigned long changed = 0;"
+                                      },
+                                      "next": {
+                                        "block": {
+                                          "type": "pf_cpp_raw",
+                                          "fields": {
+                                            "CODE": "\n  uint16_t scan = 0;"
+                                          },
+                                          "next": {
+                                            "block": {
+                                              "type": "pf_cpp_raw",
+                                              "fields": {
+                                                "CODE": "\n\n  // Only the selected column sinks current. Other columns stay high impedance.\n  for (byte c = 0; c < 4; c++) {\n    digitalWrite(cols[c], LOW);\n    pinMode(cols[c], OUTPUT);\n    delayMicroseconds(5);\n    for (byte r = 0; r < 4; r++) {\n      if (digitalRead(rows[r]) == LOW) bitSet(scan, r * 4 + c);\n    }\n    pinMode(cols[c], INPUT);\n  }\n\n  // Accept a new press after 15 ms. Holding the key does not repeat it.\n  if (scan != lastScan) {\n    lastScan = scan;\n    changed = millis();\n  }\n  if (stable != scan && millis() - changed >= 15) {\n    uint16_t pressed = scan & ~stable;\n    stable = scan;\n    for (byte i = 0; i < 16; i++) {\n      if (!bitRead(pressed, i)) continue;\n      char key = keys[i / 4][i % 4];\n      Serial.println(key);\n      if (key == '*') {\n        used = 0;\n      } else if (key == '#') {\n        if (used > 0) used--;\n      } else {\n        // Keep the latest 16 characters visible.\n        if (used == 16) {\n          for (byte j = 1; j < 16; j++) entry[j - 1] = entry[j];\n          used = 15;\n        }\n        entry[used++] = key;\n      }\n      entry[used] = 0;\n      lcd.setCursor(0, 0);\n      lcd.print(F(\"Key: \"));\n      lcd.print(key);\n      lcd.print(F(\"     \"));\n      if (used < 10) lcd.print('0');\n      lcd.print(used);\n      lcd.print(F(\"/16\"));\n      lcd.setCursor(0, 1);\n      lcd.print(entry);\n      for (byte j = used; j < 16; j++) lcd.print(' ');\n    }\n  }\n  delay(3);\n"
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            "next": {
+                              "block": {
+                                "type": "pf_cpp_raw",
+                                "fields": {
+                                  "CODE": "\n"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "pinConfiguration": {},
+  "requiredLibraries": [
+    "Wire",
+    "LiquidCrystal_I2C"
+  ],
+  "metadata": {
+    "createdAt": "2026-12-28T12:02:43.821Z",
+    "updatedAt": "2026-12-28T12:02:43.821Z"
+  },
+  "activePart": "uno",
+  "code": "#include <Wire.h>\n#include <LiquidCrystal_I2C.h>\n\n// Uno R3: SDA = A4, SCL = A5. LCD power = 5V and GND.\nLiquidCrystal_I2C lcd(0x27, 16, 2);\n\n// Ribbon left to right with the keys facing up and the cable at the bottom.\nconst byte rows[4] = {9, 8, 7, 6};\nconst byte cols[4] = {5, 4, 3, 2};\nconst char keys[4][4] = {\n  {'1', '2', '3', 'A'},\n  {'4', '5', '6', 'B'},\n  {'7', '8', '9', 'C'},\n  {'*', '0', '#', 'D'}\n};\n\nchar entry[17] = {};\nbyte used = 0;\n\nvoid setup() {\n  Serial.begin(115200);\n  for (byte i = 0; i < 4; i++) {\n    pinMode(rows[i], INPUT_PULLUP);\n    pinMode(cols[i], INPUT);\n  }\n  Wire.begin();\n  lcd.init();\n  lcd.backlight();\n  lcd.setCursor(0, 0);\n  lcd.print(F(\"Press a key\"));\n  lcd.setCursor(0, 1);\n  lcd.print(F(\"* Clear   # Del\"));\n  Serial.println(F(\"Keypad ready\"));\n}\n\nvoid loop() {\n  static uint16_t lastScan = 0, stable = 0;\n  static unsigned long changed = 0;\n  uint16_t scan = 0;\n\n  // Only the selected column sinks current. Other columns stay high impedance.\n  for (byte c = 0; c < 4; c++) {\n    digitalWrite(cols[c], LOW);\n    pinMode(cols[c], OUTPUT);\n    delayMicroseconds(5);\n    for (byte r = 0; r < 4; r++) {\n      if (digitalRead(rows[r]) == LOW) bitSet(scan, r * 4 + c);\n    }\n    pinMode(cols[c], INPUT);\n  }\n\n  // Accept a new press after 15 ms. Holding the key does not repeat it.\n  if (scan != lastScan) {\n    lastScan = scan;\n    changed = millis();\n  }\n  if (stable != scan && millis() - changed >= 15) {\n    uint16_t pressed = scan & ~stable;\n    stable = scan;\n    for (byte i = 0; i < 16; i++) {\n      if (!bitRead(pressed, i)) continue;\n      char key = keys[i / 4][i % 4];\n      Serial.println(key);\n      if (key == '*') {\n        used = 0;\n      } else if (key == '#') {\n        if (used > 0) used--;\n      } else {\n        // Keep the latest 16 characters visible.\n        if (used == 16) {\n          for (byte j = 1; j < 16; j++) entry[j - 1] = entry[j];\n          used = 15;\n        }\n        entry[used++] = key;\n      }\n      entry[used] = 0;\n      lcd.setCursor(0, 0);\n      lcd.print(F(\"Key: \"));\n      lcd.print(key);\n      lcd.print(F(\"     \"));\n      if (used < 10) lcd.print('0');\n      lcd.print(used);\n      lcd.print(F(\"/16\"));\n      lcd.setCursor(0, 1);\n      lcd.print(entry);\n      for (byte j = used; j < 16; j++) lcd.print(' ');\n    }\n  }\n  delay(3);\n}\n",
+  "circuit": {
+    "parts": {
+      "uno": {
+        "x": -18.75,
+        "z": 107
+      },
+      "breadboard": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "resistor": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "led": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "keypad": {
+        "x": 0,
+        "z": -34
+      },
+      "lcd": {
+        "x": 119,
+        "z": -76.5,
+        "lcdAddress": 39
+      }
+    },
+    "wires": [
+      {
+        "a": "KEYPAD R1",
+        "b": "D9",
+        "color": "#e43738"
+      },
+      {
+        "a": "KEYPAD R2",
+        "b": "D8",
+        "color": "#f97416"
+      },
+      {
+        "a": "KEYPAD R3",
+        "b": "D7",
+        "color": "#eaa615"
+      },
+      {
+        "a": "KEYPAD R4",
+        "b": "D6",
+        "color": "#159569"
+      },
+      {
+        "a": "KEYPAD C1",
+        "b": "D5",
+        "color": "#088c96"
+      },
+      {
+        "a": "KEYPAD C2",
+        "b": "D4",
+        "color": "#2475dd"
+      },
+      {
+        "a": "KEYPAD C3",
+        "b": "D3",
+        "color": "#5144cb"
+      },
+      {
+        "a": "KEYPAD C4",
+        "b": "D2",
+        "color": "#964bdd"
+      },
+      {
+        "a": "GND 1",
+        "b": "LCD GND",
+        "color": "#303239",
+        "flat": true,
+        "bends": [
+          {
+            "x": -5,
+            "z": 141
+          },
+          {
+            "x": 39,
+            "z": 141
+          },
+          {
+            "x": 39,
+            "z": -89.58
+          }
+        ]
+      },
+      {
+        "a": "5V",
+        "b": "LCD VCC",
+        "color": "#e43738",
+        "flat": true,
+        "bends": [
+          {
+            "x": -12,
+            "z": 144.6
+          },
+          {
+            "x": 42.25,
+            "z": 144.6
+          },
+          {
+            "x": 42.25,
+            "z": -87.03999999999999
+          }
+        ]
+      },
+      {
+        "a": "A4",
+        "b": "LCD SDA",
+        "color": "#159569",
+        "flat": true,
+        "bends": [
+          {
+            "x": 19,
+            "z": 148.2
+          },
+          {
+            "x": 45.5,
+            "z": 148.2
+          },
+          {
+            "x": 45.5,
+            "z": -84.5
+          }
+        ]
+      },
+      {
+        "a": "A5",
+        "b": "LCD SCL",
+        "color": "#eaa615",
+        "flat": true,
+        "bends": [
+          {
+            "x": 23,
+            "z": 151.8
+          },
+          {
+            "x": 48.75,
+            "z": 151.8
+          },
+          {
+            "x": 48.75,
+            "z": -81.96
+          }
+        ]
+      }
+    ]
+  },
+  "view": "circuit"
+}

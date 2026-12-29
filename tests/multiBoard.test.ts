@@ -2,8 +2,21 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {colors,emptyBench,parseBench} from '../src/circuit/bench.ts';
 import {solveDC} from '../src/electronics/dc.ts';
-import {boardFrame,type FrameSource} from '../src/simulation/simulationFrame.ts';
+import {boardFrame,stableBoardFrame,type FrameSource} from '../src/simulation/simulationFrame.ts';
 import {espFirmware} from '../src/boards/esp/espFirmware.ts';
+
+test('serial time alone reuses fleet inputs while PWM and digital changes propagate',()=>{
+  const sample=stableBoardFrame();
+  const boards:FrameSource[]=['uno','uno2'].map(key=>({key,state:{ms:1,outputs:0,driven:8,pwm:{3:.4}}}));
+  const first=sample(boards);
+  boards[1].state.ms++;
+  assert.equal(sample(boards),first);
+  boards[1].state.pwm={3:.8};
+  const faster=sample(boards);
+  assert.notEqual(faster,first);
+  boards[0].state.outputs=8;
+  assert.notEqual(sample(boards),faster);
+});
 
 function setup(keys:string[]){
   const l=emptyBench();

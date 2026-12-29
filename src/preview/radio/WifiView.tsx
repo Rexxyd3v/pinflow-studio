@@ -1,6 +1,7 @@
 import {useLayoutEffect,useRef,useState} from 'react';
 import {invoke} from '@tauri-apps/api/core';
 import {listen} from '@tauri-apps/api/event';
+import {viewFrame,type ViewFrame} from '../viewFrame';
 import type {WifiPage} from './wifiPage.ts';
 import type {ResponseData} from './radio.ts';
 
@@ -24,8 +25,8 @@ export function WifiView({page,navigation,location}:{
     const streams=new Map<string,()=>Promise<ResponseData>>();
     let alive=true,last='',frame=0,opened=false,visible=false;
     let pending=Promise.resolve();
-    function action(action:string,bounds?:number[],path=page.path){
-      pending=pending.then(()=>invoke<void>('wifi_view',{label,action,bounds,path}))
+    function action(action:string,frame?:ViewFrame,path=page.path){
+      pending=pending.then(()=>invoke<void>('wifi_view',{label,action,...frame,path}))
         .catch(e=>{if(alive)report(String(e));});
     }
     navigation.current=(name,path)=>action(name,undefined,path);
@@ -64,15 +65,15 @@ export function WifiView({page,navigation,location}:{
     });
     function align(){
       if(!alive)return;
-      const r=ref.current!.getBoundingClientRect();
-      if(r.width>1&&r.height>1){
-        const bounds=[r.left,r.top,r.width,r.height].map(n=>Math.max(0,Math.round(n*devicePixelRatio)));
-        if(!opened)action('open',bounds);
+      const rect=viewFrame(ref.current!);
+      if(rect.bounds[2]>1&&rect.bounds[3]>1){
+        const key=rect.bounds.join()+':'+rect.zoom;
+        if(!opened)action('open',rect);
         else {
-          if(last!==bounds.join())action('bounds',bounds);
+          if(last!==key)action('bounds',rect);
           if(!visible)action('show');
         }
-        visible=opened=true;last=bounds.join();
+        visible=opened=true;last=key;
       }else if(visible){action('hide');visible=false;}
       frame=requestAnimationFrame(align);
     }

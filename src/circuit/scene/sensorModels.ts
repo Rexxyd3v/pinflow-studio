@@ -3,15 +3,19 @@ import {assembly,molding,transistorModel} from './semiconductors.ts';
 import {isBareSensor,sensors,sensorValues,sideHeader,type SensorKind,type SensorOptions} from '../../electronics/sensors.ts';
 
 import {probeKit,thumbstick,trimPot} from './sensorDetails.ts';
-import {poseProbe} from './probeCable.ts';
 import {addMqCan} from './mqCan.ts';
 import {dhtModule,pirModule} from './climateModules.ts';
+import {hxModel,loadCellModel} from './scaleModels.ts';
 import {cutPlate,grille,joint,laminate,paint,screenMetal,silk} from './sensorHardware.ts';
+import {tcrt5000Model} from './tcrt5000Model.ts';
 const pi=Math.PI;
 
 export function sensorModel(kind:SensorKind){
+  if(kind==='hxAmp')return hxModel();
+  if(kind==='loadCell')return loadCellModel();
   if(kind==='dhtBlue')return dhtModule();
   if(kind==='pir')return pirModule();
+  if(kind==='tcrt')return tcrt5000Model();
   if(kind==='dallas')return transistorModel(kind);
   const s=sensors[kind],p=assembly(),{add,disk,box,tube,finishModel}=p;
   const tin=paint(0xd4d5d6,.52,.31),steel=paint(0x989c9f,.53,.34),black=molding(),jet=paint(0x0c0f16,.1,.4);
@@ -368,7 +372,11 @@ export function sensorModel(kind:SensorKind){
 }
 
 export function poseSensor(model:T.Object3D,kind:SensorKind,p:SensorOptions){
-  if(kind==='soilProbe'||kind==='rainPlate')poseProbe(model,kind,p);
+  if(kind==='loadCell'){
+    const label='Rating '+sensorValues(kind,p)[1];
+    model.traverse(node=>{if(node.name.startsWith('Rating '))node.visible=node.name===label;});
+    return;
+  }
   if(kind!=='joystick'&&kind!=='rotary'){
     const rotor=model.getObjectByName('Trip adjuster');
     if(rotor){

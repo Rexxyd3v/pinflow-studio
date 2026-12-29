@@ -21,7 +21,7 @@ function setup(){
   const location={origin:'https://example.org',protocol:'https:'};
   runInNewContext(readFileSync('src-tauri/src/web-serial.js','utf8'),{
     window,top:window,isSecureContext:true,location,crypto:webcrypto,navigator,EventTarget,
-    addEventListener(){},Event,ReadableStream,WritableStream,DOMException,Uint8Array,ArrayBuffer
+    setTimeout,clearTimeout,addEventListener(){},Event,ReadableStream,WritableStream,DOMException,Uint8Array,ArrayBuffer
   });
   const poll=window.__pinflowUsb;
   const packet={id:poll({}).id,origin:location.origin,rate:117647,bytes:[],capacity:4096};
@@ -66,6 +66,31 @@ test('100 virtual USB detach and reconnect cycles discard stale writes',async()=
   }
 });
 
+test('Virtual close drains all chunks, retains permission and rejects stale writers',async()=>{
+  const {serial,exchange,packet}=setup();
+  const pending=serial.requestPort();
+  exchange({...packet,answer:'allow'});
+  const port=await pending;
+  await port.open({baudRate:115200});
+  const stale=port.writable;
+  const writer=stale.getWriter();
+  await writer.write(Uint8Array.of(88,10));
+  writer.releaseLock();
+  const closed=port.close();
+  assert.deepEqual([...exchange({...packet,capacity:0}).bytes],[]);
+  assert.deepEqual([...exchange({...packet,capacity:1}).bytes],[88]);
+  assert.deepEqual([...exchange(packet).bytes],[10]);
+  exchange(packet);
+  await closed;
+  await port.open({baudRate:115200});
+  await assert.rejects(stale.getWriter().write(Uint8Array.of(0)));
+  const next=port.writable.getWriter();
+  await next.write(Uint8Array.of(7));next.releaseLock();
+  const interrupted=port.close();
+  exchange({...packet,detach:true});
+  await assert.rejects(interrupted,/disconnected/);
+});
+
 test('Denying a website leaves the port closed',async()=>{
   const {serial,exchange,packet}=setup();
   const request=serial.requestPort();
@@ -78,7 +103,7 @@ import {espRobot} from '../src/boards/esp/espRobot.ts';
 import {espSketch,withDrive} from '../src/boards/esp/espSketch.ts';
 import {servoTarget} from '../src/electronics/servo.ts';
 
-for(const board of ['esp32','nodemcu','esp8266'] as const){
+for(const board of ['esp32','nodemcu','wroom32u'] as const){
   test(board+' virtual web port exchanges robot arm commands and drives four wired servos',async()=>{
     const {circuit,code,key,pins}=espRobot(board);
     const layout=parseBench(circuit);
@@ -153,7 +178,12 @@ test('one web document can own two independent ports with separate permissions, 
   assert.equal((await serial.getPorts())[0],esp);
   await bw.write(Uint8Array.of(5));
   assert.deepEqual([...poll({...packet,ports:[b]}).ports[0].bytes],[5]);
-  await esp.close();
+  bw.releaseLock();br.releaseLock();
+  const closed=esp.close();
+  poll({...packet,ports:[b]});
+  await closed;
+  assert.equal((await serial.getPorts())[0],esp);
+  await esp.forget();
   assert.equal((await serial.getPorts()).length,0);
 });
 

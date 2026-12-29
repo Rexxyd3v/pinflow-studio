@@ -1,4 +1,4 @@
-import { boards, isAvr, type BoardId } from '../boards/boards.ts';
+import { boards, isUnoFamily, type BoardId } from '../boards/boards.ts';
 import type { Generation } from '../editor/generator.ts';
 import { type Simulation, type Sample } from '../simulation/useSimulation.ts';
 
@@ -11,7 +11,7 @@ export type Probe = {
 };
 
 function pinLabel(board: BoardId, pin: string) {
-  return isAvr(board)?'D'+pin:'GPIO '+pin;
+  return isUnoFamily(board)?'D'+pin:'GPIO '+pin;
 }
 
 function isHigh(sample: Sample | undefined, pin: string) {
@@ -21,7 +21,7 @@ function isHigh(sample: Sample | undefined, pin: string) {
 
 function Trace({ probe }: { probe: Probe }) {
   const { pin, sim } = probe;
-  const pwm=sim.qemu&&!isAvr(probe.board)?sim.latest?.tones?.[Number(pin)]:undefined;
+  const pwm=sim.qemu&&!isUnoFamily(probe.board)?sim.latest?.tones?.[Number(pin)]:undefined;
   const end = Math.max(4000, sim.latest?.ms ?? 0);
   const start = end - 4000;
   const samples = sim.samples;
@@ -73,10 +73,11 @@ export function Inspector({ probe }: { probe: Probe }) {
         <code className={high?'level high':'level'}>{level}</code>
       </div>
       <Trace probe={probe} />
-      {!isAvr(board) && <p className="preview-note">QEMU runs compiled ESP32 firmware on the first matching board. The trace shows sampled pin levels.</p>}
+      {board==='unoWifi'&&<p className="preview-note">Run uses a QEMU compatibility layer for common sketch APIs. Compile and Upload target the Renesas RA4M1.</p>}
+      {!isUnoFamily(board) && <p className="preview-note">QEMU runs compiled ESP32 firmware on the first matching board. The trace shows sampled pin levels.</p>}
     </section>
     <section className="pin-section">
-      <h3>Digital pins <small>{board==='mega'?'Mega 2560':board==='nano'?'Nano':board === 'uno' ? 'UNO R3' : 'ESP32'}</small></h3>
+      <h3>Digital pins <small>{board==='unoWifi'?'UNO R4 WiFi':board==='mega'?'Mega 2560':board==='nano'?'Nano':board === 'uno' ? 'UNO R3' : 'ESP32'}</small></h3>
       <div className="pin-bank" role="group" aria-label="Choose a digital pin">
         {options.map(p => <button key={p} aria-pressed={pin===p} onClick={()=>setPin(p)}
           className={pins[p]?.includes('output')?'assigned':''}

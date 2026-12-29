@@ -295,6 +295,6 @@ test('Camera sensor and SD_MMC require attachments, power and available pins',()
   assert.equal(solveDC(card).storageCards.get('espCam:254'),card.parts.microSd.cardId);
   assert.equal(solveDC(removePart(card,'camMb')).storageCards.size,0);
   const code=peripheralHeaders('#include <esp_camera.h>\n#include "SD_MMC.h"\n#include <SD.h>','sdcode','camcode');
-  assert.equal(code.match(/sdcode/g)?.length,1);
+  assert.equal(code.match(/#define PINFLOW_SIM_STORAGE_INCLUDED\nsdcode/g)?.length,2);
   assert.ok(code.includes('camcode')&&code.includes('PFMMC'));
 });

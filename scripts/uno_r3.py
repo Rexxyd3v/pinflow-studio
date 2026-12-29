@@ -239,6 +239,10 @@ def connectors():
         box(steel,1.4,38.1+4.17*side,11.31,15.78,.19,.13,.05)
         box(steel,3.81,38.1+side*6.01,.63,1.72,.55,3.08,.08)
     box(steel,-6.42,38.1,11.32,.23,8.38,.09,.04)
+    barrel_jack()
+
+
+def barrel_jack():
     p.part='DC barrel jack'
     y=8.38
     box(plastic,5.19,y,2.58,14.4,9.1,4.96,.24)

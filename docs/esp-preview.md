@@ -2,7 +2,6 @@
 
 ESP32 DevKit and NodeMCU ESP-32S run compiled firmware in the Windows app. See [ESP32 firmware simulation](esp32-firmware.md) for the runtime and [Servo Control](../examples/esp32-servo-control.pinflow.json) for a wired project.
 
-The ESP8266 and interpreted GPIO preview have been retired. Use an earlier build to open legacy ESP8266 projects. Switching an ESP8266 design to ESP32 requires checking the wiring and updating the sketch.
 
 ## Connect a Web Serial controller
 

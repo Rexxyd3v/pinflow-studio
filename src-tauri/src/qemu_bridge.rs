@@ -77,6 +77,10 @@ struct Mailbox {
     receive: unsafe extern "C" fn(i32, *const u8, i32),
     lock: unsafe extern "C" fn(*const c_char, i32),
     unlock: unsafe extern "C" fn(),
+    pause_cpus: unsafe extern "C" fn(),
+    resume_cpus: unsafe extern "C" fn(),
+    stop_ticks: unsafe extern "C" fn(),
+    start_ticks: unsafe extern "C" fn(),
 }
 fn hex(data: &[u8]) -> String {
     const HEX: &[u8] = b"0123456789abcdef";
@@ -230,17 +234,45 @@ impl Mailbox {
         let mut host = [0u32; 128];
         host[1] = 1;
         let mut radio = VecDeque::new();
-        let start = Instant::now();
+        let mut start = Instant::now();
         let mut ready = false;
         let mut previous_baud = 0;
         let mut fast_until = start;
+        // Hold the same QEMU lock used for warm standby. Keep incoming
+        // serial and radio data ordered, and exclude the hold from millis.
+        let dispatch = |line: String, host: &mut [u32; 128], radio: &mut VecDeque<Vec<u8>>, epoch: &mut Instant| {
+            if line != "pause" {
+                self.command(&line, host, radio);
+                return;
+            }
+            let since = Instant::now();
+            let mut pending = Vec::new();
+            // The lock alone leaves the guest clock running. Quiesce all
+            // vCPUs and suspend timekeeping together to avoid catch-up bursts.
+            unsafe {
+                (self.lock)(c"pinflow-pause".as_ptr(), 0);
+                (self.stop_ticks)();
+                (self.pause_cpus)();
+            }
+            while let Ok(cmd) = rx.recv() {
+                if cmd == "resume" { break; }
+                if cmd != "pause" && pending.len() < 1024 { pending.push(cmd); }
+            }
+            *epoch += since.elapsed();
+            unsafe {
+                (self.start_ticks)();
+                (self.resume_cpus)();
+                (self.unlock)();
+            }
+            for cmd in pending { self.command(&cmd, host, radio); }
+        };
         loop {
             // Wake on incoming host data. Do not delay controls by a full poll.
             // Leave the standby start message in the queue until the CPU is ready.
             if ready {
                 let wait=if Instant::now()<fast_until {1}else{5};
                 match rx.recv_timeout(Duration::from_millis(wait)) {
-                    Ok(line)=>{self.command(&line,&mut host,&mut radio);},
+                    Ok(line)=>dispatch(line, &mut host, &mut radio, &mut start),
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout)=>{},
                     Err(std::sync::mpsc::RecvTimeoutError::Disconnected)=>return,
                 }
@@ -268,7 +300,7 @@ impl Mailbox {
                 send("ready".into());
             }
             for line in rx.try_iter().take(512) {
-                self.command(&line, &mut host, &mut radio);
+                dispatch(line, &mut host, &mut radio, &mut start);
             }
             self.put(1470, start.elapsed().as_millis() as u32);
             for (i, v) in host.iter().enumerate().skip(8) {
@@ -533,6 +565,10 @@ pub fn run() -> Result<(), String> {
             baud: internal(7).as_ref(),
             lock: bind!("bql_lock_impl", unsafe extern "C" fn(*const c_char, i32)),
             unlock: bind!("bql_unlock", unsafe extern "C" fn()),
+            stop_ticks: bind!("cpu_disable_ticks", unsafe extern "C" fn()),
+            start_ticks: bind!("cpu_enable_ticks", unsafe extern "C" fn()),
+            pause_cpus: bind!("pause_all_vcpus", unsafe extern "C" fn()),
+            resume_cpus: bind!("resume_all_vcpus", unsafe extern "C" fn()),
             receive: bind!(
                 "qemu_picsimlab_uart_receive",
                 unsafe extern "C" fn(i32, *const u8, i32)

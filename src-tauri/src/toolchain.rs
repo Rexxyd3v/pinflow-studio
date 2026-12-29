@@ -31,6 +31,8 @@ fn cache_directory(app:&AppHandle)->Result<PathBuf,String>{
 #[serde(rename_all = "lowercase")]
 pub enum Board {
     Uno,
+    #[serde(rename = "unoWifi")]
+    UnoWifi,
     Mega,
     Nano,
     Esp32,
@@ -42,6 +44,7 @@ pub enum Board {
 impl Board {
     fn fqbn(self) -> &'static str {
         match self {
+            Self::UnoWifi => "arduino:renesas_uno:unor4wifi",
             Self::Uno => "arduino:avr:uno",
             Self::Mega => "arduino:avr:mega:cpu=atmega2560",
             Self::Nano => "arduino:avr:nano:cpu=atmega328",
@@ -52,6 +55,7 @@ impl Board {
 
     fn core(self) -> &'static str {
         match self {
+            Self::UnoWifi => "arduino:renesas_uno",
             Self::Uno | Self::Mega | Self::Nano => "arduino:avr",
             Self::Esp32 | Self::Wroom32u | Self::Nodemcu | Self::Esp32cam => "esp32:esp32",
         }
@@ -59,6 +63,7 @@ impl Board {
 
     fn artifact(self) -> &'static str {
         match self {
+            Self::UnoWifi => "PinFlowSketch.ino.bin",
             Self::Uno | Self::Mega | Self::Nano => "PinFlowSketch.ino.hex",
             Self::Esp32 | Self::Wroom32u | Self::Nodemcu | Self::Esp32cam => "PinFlowSketch.ino.bin",
         }
@@ -66,6 +71,7 @@ impl Board {
 
     fn install(self) -> String {
         match self {
+            Self::UnoWifi => "arduino-cli core update-index\narduino-cli core install arduino:renesas_uno".into(),
             Self::Uno | Self::Mega | Self::Nano => "arduino-cli core update-index\narduino-cli core install arduino:avr".into(),
             Self::Esp32 | Self::Wroom32u | Self::Nodemcu | Self::Esp32cam => format!(
                 "arduino-cli core update-index --additional-urls {ESP32_INDEX}\narduino-cli core install esp32:esp32 --additional-urls {ESP32_INDEX}"
@@ -96,6 +102,8 @@ pub struct ToolchainStatus {
     executable: String,
     version: String,
     uno: Option<String>,
+    #[serde(rename = "unoWifi")]
+    uno_wifi: Option<String>,
     esp32: Option<String>,
 }
 
@@ -235,6 +243,7 @@ pub async fn toolchain_status() -> Result<ToolchainStatus, String> {
         Ok(ToolchainStatus {
             executable: cli.to_string_lossy().into_owned(),
             version: String::from_utf8_lossy(&version).trim().into(),
+            uno_wifi: installed(&cores, Board::UnoWifi),
             uno: installed(&cores, Board::Uno),
             esp32: installed(&cores, Board::Esp32),
         })
@@ -499,6 +508,8 @@ pub async fn upload_sketch(
         if !status.success() {
             let hint = if board == Board::Nano {
                 " Check the ATmega328P bootloader. Older Nano clones may require the old bootloader profile."
+            } else if board == Board::UnoWifi {
+                " Check the R4 WiFi USB port and try double-tapping RESET to enter its bootloader."
             } else if board != Board::Uno {
                 " If the log says Failed to connect, hold BOOT while connecting. Release BOOT when writing starts. Check the USB data cable and the selected COM port."
             } else { "" };

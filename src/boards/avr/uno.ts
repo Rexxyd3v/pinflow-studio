@@ -202,7 +202,10 @@ export function createUno(hex: string, pins?:{rises?:Record<number,number>;exten
   if(pins || inputs) for(const port of new Set(gpio.map(s=>s.port))) {
     const channels=gpio.flatMap((s,pin)=>s.port===port?[{bit:s.bit,pin}]:[]);
     port.addListener((value,old)=>{
-      if(sensorBus.connected)for(const {pin} of channels)sensorBus.edge(pin,state(pin)===PinState.Low);
+      if(sensorBus.connected)for(const {pin} of channels){
+        const drive=state(pin);
+        sensorBus.edge(pin,drive===PinState.Low,drive===PinState.High);
+      }
       const changed=value^old;
       for(const {bit,pin} of channels) if(changed&(1<<bit)) {
         const high=!!(value&(1<<bit));

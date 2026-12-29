@@ -1,11 +1,32 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {emptyBench,editProbe,getSockets,parseBench,place,placementExtent,localPoint,worldPoint,contactBoxes} from '../src/circuit/bench.ts';
-import {probePaths} from '../src/circuit/scene/probeCable.ts';
+import {probeObstacles,probePaths} from '../src/circuit/scene/probeCable.ts';
 import {probeParts} from '../src/electronics/sensors.ts';
 import {solveDC} from '../src/electronics/dc.ts';
 
 for(const kind of ['rainPlate','soilProbe'] as const){
+  test(kind+' raises both leads over a breadboard and lowers them once it moves',()=>{
+    for(const turn of [0,1,2,3]){
+      const l=emptyBench();
+      const base={x:8,z:11,turn};
+      l.parts[kind]=base;
+      l.parts.breadboard=worldPoint(base,{x:0,z:-70});
+      const moved=editProbe(l,kind,{probeBends:[{x:0,z:-70}]})!;
+      const paths=()=>probePaths(kind,moved.parts[kind],probeObstacles(moved,kind)).paths;
+      for(const wire of paths()){
+        const onBoard=wire.filter(pt=>{
+          const {x,z}=worldPoint(base,pt);
+          return Math.abs(x-l.parts.breadboard.x)<24.72&&Math.abs(z-l.parts.breadboard.z)<19.72;
+        });
+        assert.ok(onBoard.length>0);
+        assert.ok(onBoard.every(pt=>pt.y>8.72));
+        assert.equal(wire[0].y,3.79);
+      }
+      moved.parts.breadboard={x:300,z:190};
+      assert.ok(paths().every(wire=>wire.some(pt=>pt.z<-68&&pt.y<3)));
+    }
+  });
   test(kind+' probe moves without rewiring or disturbing its comparator',()=>{
     const l=emptyBench(),id=kind==='rainPlate'?'FC37':'FC28';
     l.parts[kind]={x:10,z:0,sense:[75,50]};

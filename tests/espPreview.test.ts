@@ -7,17 +7,14 @@ import {espSketch,withDrive} from '../src/boards/esp/espSketch.ts';
 import {solveDC} from '../src/electronics/dc.ts';
 import {boardFixture} from './espBoardFixture.ts';
 
-for(const key of ['espDev','nodeMcu','nodeWifi'] as const){
-  const wifi=key==='nodeWifi';
-  const pin=wifi?'D5':'23';
-  const gpio=wifi?14:23;
-  const prefix=wifi?'WIFI ':key==='nodeMcu'?'MCU ':'ESP ';
+for(const key of ['espDev','nodeMcu'] as const){
+  const pin='23';
+  const gpio=23;
+  const prefix=key==='nodeMcu'?'MCU ':'ESP ';
   const make=()=>{const l=emptyBench();l.parts[key]={x:0,z:0};return l;};
   test(key+' shared sketch uses the correct board macros and PWM settings',()=>{
     const p=espSketch(`
-      #if defined(ESP8266)
-        #define LED_PIN D5
-      #elif defined(ESP32)
+      #if defined(ESP32)
         #define LED_PIN 23
       #else
         #error Unknown board
@@ -36,7 +33,7 @@ for(const key of ['espDev','nodeMcu','nodeWifi'] as const){
       void loop(){}`,key);
     const s=p.tick(0,make(),new Set());
     assert.deepEqual(s.tones[gpio],{hz:800,duty:512/1023});
-    assert.deepEqual(s.tones[12],{hz:wifi?800:1000,duty:127/(wifi?1023:255)});
+    assert.deepEqual(s.tones[12],{hz:1000,duty:127/255});
   });
   test(key+' partial serial lines, String methods, arrays and helper functions',()=>{
     const l=make();
@@ -56,7 +53,7 @@ for(const key of ['espDev','nodeMcu','nodeWifi'] as const){
   test(key+' GPIO button interrupt, timed buzzer and delayed loop',()=>{
     const l=make();
     l.parts.button={x:50,z:0};
-    const button=prefix+(wifi?'D7':key==='nodeMcu'?'P13':'D13');
+    const button=prefix+(key==='nodeMcu'?'P13':'D13');
     l.wires=[[button,'SW A1'],[prefix+'GND1','SW B1']].map(([a,b])=>({a,b,color:colors.Red}));
     const p=espSketch('volatile int count=0;void IRAM_ATTR pressed(){count++;} void setup(){Serial.begin(9600);pinMode(13,INPUT_PULLUP);attachInterrupt(digitalPinToInterrupt(13),pressed,FALLING);tone('+pin+',440,40);}void loop(){Serial.println(count);delay(100);}',key);
     assert.equal(p.tick(0,l,new Set()).tones[gpio].hz,440);
@@ -85,8 +82,8 @@ for(const key of ['espDev','nodeMcu','nodeWifi'] as const){
     for(const k of ['sonar','resistor','resistor2'])l.parts[k]={x:80,z:0};
     l.parts.resistor.resistance=1000;l.parts.resistor2.resistance=2000;
     l.wires=[[prefix+(key==='nodeMcu'?'5V':'VIN'),'SONAR VCC'],[prefix+'GND1','SONAR GND'],
-      [prefix+(wifi?'D5':key==='nodeMcu'?'P14':'D14'),'SONAR TRIG'],['SONAR ECHO','R1 A'],
-      ['R1 B',prefix+(wifi?'D6':key==='nodeMcu'?'P12':'D12')],['R1 B','R2 A'],['R2 B',prefix+'GND1']]
+      [prefix+(key==='nodeMcu'?'P14':'D14'),'SONAR TRIG'],['SONAR ECHO','R1 A'],
+      ['R1 B',prefix+(key==='nodeMcu'?'P12':'D12')],['R1 B','R2 A'],['R2 B',prefix+'GND1']]
       .map(([a,b])=>({a,b,color:colors.Red}));
     const p=espSketch('void setup(){Serial.begin(115200);pinMode(14,OUTPUT);pinMode(12,INPUT);}void loop(){digitalWrite(14,HIGH);delayMicroseconds(10);digitalWrite(14,LOW);Serial.println(pulseIn(12,HIGH,30000));}',key);
     const state={failed:new Set<string>(),distances:{sonar:75},charge:{}};
@@ -125,10 +122,11 @@ for(const key of ['espDev','nodeMcu'] as const){
     assert.ok(Math.abs(s.servoPulseUs[23]-1500)<1);
   });
 }
-for(const id of ['esp32','esp8266']){
+{
+  const id='esp32';
   test(id+' servo control example, button override and knob',()=>{
     const p=parseProject(readFileSync('examples/'+id+'-servo-control.pinflow.json','utf8'));
-    const key=id==='esp32'?'espDev':'nodeWifi';
+    const key='espDev';
     const cpu=espSketch(p.code!,key);
     const l=p.circuit!;
     const start=cpu.tick(0,l,new Set());

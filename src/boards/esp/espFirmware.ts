@@ -1,6 +1,7 @@
+import {r4Inputs,r4Pins} from '../unoWifi.ts';
 import type {EspDrive} from './espDrive.ts';
 import {withDrive} from './espDrive.ts';
-import {solveDC,type AvrTarget} from '../../electronics/dc.ts';
+import {connectedNet,solveDC,type AvrTarget} from '../../electronics/dc.ts';
 import {LcdNetwork} from '../../electronics/lcd.ts';
 import {echoDuration} from '../../electronics/digital.ts';
 import type {Layout} from '../../circuit/bench.ts';
@@ -31,7 +32,7 @@ export function espFirmware(key:string) {
       if(op==='bus'){wireEnabled=true;sda=Number(value);scl=Number(bit);lastBus='';continue;}
       if(op==='lcd'){
         const tag=Number(bit);
-        if(tag>=512||[60,61,316,317].includes(tag)){
+        if(tag>=512||[60,61].includes(tag&255)||((tag&255)>=64&&(tag&255)<=127)){
           const bytes=value.match(/../g)?.map(b=>parseInt(b,16))??[];
           if(tag>=512)lcd.spiChunk(tag&3,bytes,(tag-512)>>2);
           else lcd.i2cChunk(tag&255,!!(tag&256),bytes);
@@ -79,7 +80,7 @@ export function espFirmware(key:string) {
     const text=decoder.decode(bytes,{stream:true});
     tail=(tail+text).slice(-4096);
     return {esp,rises:{...rises},pwm,servoPulseUs,tones,lcd:lcd.frames(),baud,bytes,text,tx:!!bytes.length,rx:sent,listening:baud>0,queued:pending.length,
-      panic:tail.includes('Guru Meditation Error:'),outputs:0,driven:0};
+      panic:/(?:^|[\r\n])Guru Meditation Error:\s*Core\s+\d+\s+panic'ed\s*\([^)]+\)[\s\S]{0,3072}?(?:Core\s+\d+ register dump:|Backtrace:\s*0x)/i.test(tail),outputs:0,driven:0};
   }
   function circuit(layout:Layout,buttons:ReadonlySet<string>,boot=false,feedback?:BenchFeedback,avr?:AvrTarget & {outputs:number;driven:number}) {
     const result=solveDC(withDrive(layout,esp),avr?.outputs,avr?.driven,feedback?.failed,lcd.frames(),buttons,feedback?.distances,feedback?.charge,undefined,esp,avr);
@@ -87,31 +88,49 @@ export function espFirmware(key:string) {
   }
   function exchange(result:ReturnType<typeof solveDC>,boot=false) {
     const {bus,digital}=result.ports.get(key)??result;
-    const board=result.esp.find(b=>b.key===key);
+    const r4=key.startsWith('unoWifi');
+    const board=r4?{enabled:result.uno.find(b=>b.key===key)?.enabled,bootLow:false,contacts:r4Inputs(key,digital)}:result.esp.find(b=>b.key===key);
+    if(r4&&!board?.enabled)throw new Error('Check UNO R4 WiFi power and RESET.');
     if(!board?.enabled || (boot && board.bootLow)) throw new Error('Check ESP32 power, EN and BOOT before running firmware.');
     lcd.update(bus);
     const devices=Object.values(bus);
-    const mask=Number(devices.includes('ready'))+2*Number(devices.includes(63))+
+    // Four 7-bit PCA addresses fit above the existing four display bits.
+    const pwmAddresses=[...new Set(devices.filter((a):a is number=>typeof a==='number'&&a>=64&&a<=127))];
+    const pwmMask=pwmAddresses.slice(0,4).reduce((bits,address,i)=>bits|(address<<(4+7*i)),0)>>>0;
+    const mask=pwmMask+Number(devices.includes('ready'))+2*Number(devices.includes(63))+
       4*Number(devices.includes(60))+8*Number(devices.includes(61));
     const oled=devices.flatMap(p=>typeof p==='object'?
       [p.mosi|(p.sck<<6)|(p.dc<<12)|(p.reset<<18)|(p.cs<<24)]:[]).slice(0,2);
     const route=['bus',sda*256+scl,mask,...oled].join(' ')+'\n';
     let input='';
     if(!boot && route!==lastBus){lastBus=route;input+=route;}
+    // A matrix scan can finish between two host frames. Publish the actual
+    // connected GPIOs so digitalRead can sample the current column in QEMU.
+    // Bits 0..1 hold the ordinary level. Skip flash GPIOs 6..11 in the mask.
+    const matrix=new Map<number,number>();
+    for(const id of result.closedKeys){
+      const net=connectedNet(result.links,id);
+      const pins=board.contacts.flatMap(c=>c.gpio!==undefined&&!c.flash&&net.has(c.id)?[c.gpio]:[]);
+      if(pins.length<2)continue;
+      const bit=(pin:number)=>pin>=34?0:1<<((pin<6?pin:pin-6)+2);
+      const mask=pins.reduce((value,pin)=>value|bit(pin),0);
+      for(const pin of pins)matrix.set(pin,mask&~bit(pin));
+    }
     const levels:number[]=[];
     for(const c of board.contacts) {
       const pin=c.gpio;
       if(pin===undefined||c.flash)continue;
-      if(c.logic==='HIGH') levels.push(pin);
-      if(gpioOutput(esp,pin)){
+      const n=r4?r4Pins.indexOf(pin):pin;
+      if(c.logic==='HIGH') levels.push(n);
+      if(gpioOutput(esp,pin)&&!matrix.has(pin)){
         inputs.delete(pin);
         continue;
       }
       const mv=c.adc && !c.issue ? Math.round(Math.min(3.3,Math.max(0,c.v??0))*1000):0;
       const level=c.logic==='HIGH'?2:c.logic==='LOW'?1:0;
-      const sonar=digital.sonar.find(s=>s.echo===pin);
-      const echo=sonar?(sonar.trig<<16)+echoDuration(sonar.distance)/16:0;
-      const packet='sensor '+pin+' '+mv+' '+level+' '+echo+'\n';
+      const sonar=digital.sonar.find(s=>s.echo===n);
+      const echo=sonar?((r4?r4Pins[sonar.trig]:sonar.trig)<<16)+echoDuration(sonar.distance)/16:0;
+      const packet='sensor '+pin+' '+mv+' '+(level|(matrix.get(pin)??0))+' '+echo+'\n';
       if(!boot && inputs.get(pin)!==packet) {
         input+=packet;
         if(level || inputs.has(pin))input+='pin '+pin+' '+Number(level===2)+'\n';

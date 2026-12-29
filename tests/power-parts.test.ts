@@ -59,6 +59,66 @@ test('step-down powers a real load, honors dropout, polarity, meter mode and sho
   close(solveDC(l).devices[1].output!,0);
 });
 
+test('XL6009 steps 7.4 V up under load, reflects losses and saves the trimmer',()=>{
+  const l=layout(['batteryPair','boost','resistor'],[
+    ['PAIR +','BOOST IN+'],['PAIR −','BOOST IN−'],['BOOST OUT+','R1 A'],['R1 B','BOOST OUT−']]);
+  l.parts.resistor.resistance=1000;
+  const run=()=>{
+    const result=solveDC(l);
+    assert.equal(result.fault,'');
+    return result.devices;
+  };
+  const [battery,boost]=run();
+  close(boost.output!,12);
+  close(boost.ma,12+12000/47000);
+  close(battery.ma,boost.inputMa!);
+  assert.ok(battery.ma*battery.volts>boost.ma*boost.output!);
+  l.parts.boost.setpoint=15.3;
+  close(run()[1].output!,15.3);
+  assert.equal(parseBench(l).parts.boost.setpoint,15.3);
+  l.parts.boost.setpoint=5;
+  const pass=run()[1];
+  assert.match(pass.issue,/Step-up only/);
+  close(pass.output!,pass.volts-.36,.01);
+  l.parts.boost.setpoint=36;
+  assert.throws(()=>parseBench(l));
+});
+
+test('XL6009 accounts for the inductor peak current and rejects reversed input',()=>{
+  const l=layout(['batteryPair','boost','resistor'],[
+    ['PAIR +','BOOST IN+'],['PAIR −','BOOST IN−'],['BOOST OUT+','R1 A'],['R1 B','BOOST OUT−']]);
+  l.parts.resistor.resistance=10;
+  l.parts.boost.setpoint=24;
+  const result=solveDC(l);
+  assert.equal(result.fault,'');
+  const boost=result.devices[1];
+  assert.match(boost.issue,/current limit/);
+  assert.ok(boost.output!>7.4&&boost.output!<24&&boost.inputMa!<4000);
+  [l.wires[0].b,l.wires[1].b]=[l.wires[1].b,l.wires[0].b];
+  const reversed=solveDC(l).devices[1];
+  assert.match(reversed.issue,/Reversed/);
+  close(reversed.output!,0);
+});
+
+test('XL6009 diode passes current below startup voltage and in thermal shutdown',()=>{
+  const l=layout(['battery','boost','resistor'],[
+    ['BAT +','BOOST IN+'],['BAT −','BOOST IN−'],['BOOST OUT+','R1 A'],['R1 B','BOOST OUT−']]);
+  const low=solveDC(l).devices[1];
+  assert.equal(low.enabled,false);
+  assert.match(low.issue,/Needs 5/);
+  close(low.output!,low.volts-.36,.02);
+  l.parts.batteryPair=l.parts.battery;
+  delete l.parts.battery;
+  l.wires[0].a='PAIR +';l.wires[1].a='PAIR −';
+  const hot=solveDC(l,0,0,new Set(),{},new Set(),{}, {'boost:hot':1,'boost:boostTemp':144}).devices.find(d=>d.kind==='boost')!;
+  assert.match(hot.issue,/Thermal shutdown/);
+  close(hot.output!,hot.volts-.36,.02);
+  l.wires.length=3;l.wires[2].b='BOOST OUT−';
+  const short=solveDC(l).devices.find(d=>d.kind==='boost')!;
+  assert.match(short.issue,/Short circuit/);
+  close(short.output!,0);
+});
+
 test('relay changes an isolated battery circuit, opens on loss of signal or supply',()=>{
   const l=layout(['uno','relay','battery','resistor','led'],[
     ['5V','RELAY VCC'],['GND','RELAY GND'],['D3','RELAY IN'],['BAT +','RELAY COM'],

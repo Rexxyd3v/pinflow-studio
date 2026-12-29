@@ -2,6 +2,17 @@
 
 PinFlow runs compiled Xtensa firmware in QEMU. Simulation redirects supported Arduino headers to PinFlowRadio.h. Library source files that resolve the generated compatibility headers share the same radio state as the sketch. Hardware builds keep the original sketch and installed libraries.
 
+## Try the Wi-Fi router
+
+1. Choose **Project menu → Examples → Communication → ESP32 · Wi-Fi router** and run the simulation.
+2. In Web Preview, open **Wi-Fi**. Connect to `PinFlow Lab` with the example password `pinflow123`.
+3. Choose **Open** beside the ESP32 address and switch the onboard LED on and off. The sample uses standard [WiFi and WebServer calls](../examples/ESP32-Router/ESP32-Router.ino).
+4. For a custom network, drag **Networking → Wi-Fi router** to the mat. Click its case, edit the SSID and password, and apply them. Use the same values in `WiFi.begin()`. Project files and sketches contain these values in plain text. Use a separate test password.
+
+The router uses simulated adapter power. Press Power to disconnect or reconnect it. Hold WPS/Wi-Fi for two seconds to toggle wireless. A short press enables **Join via WPS** in Web Preview for two minutes on a secured network. Hold Reset for ten seconds and confirm to restore defaults. These controls follow the [Archer AX10 layout](https://www.tp-link.com/ar/document/27597/). WPS is simulated inside PinFlow only. The Ethernet and power sockets are visual details.
+
+With a router present, the built-in LAN is replaced by the placed routers. Each has its own subnet. The first uses gateway `192.168.20.1` and normally assigns `192.168.20.10` to the first ESP32. The PC internet setting controls outbound requests from simulated devices. Turning it off leaves local Wi-Fi working. The internet lamp indicates that the desktop route is enabled and the OS reports connectivity. It does not check a remote service.
+
 ## Connecting a sketch
 
 Use `WiFi.begin("PinFlow", "")` and wait for `WL_CONNECTED` to join the simulated LAN. The desktop app can then send **real outbound traffic through the computer**. This also applies to stations attached to a simulated access point with an upstream connection. Run trusted sketches only. An isolated virtual AP has no internet route.

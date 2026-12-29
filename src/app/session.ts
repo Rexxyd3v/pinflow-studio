@@ -1,4 +1,4 @@
-import { emptyBench, hasLegacyEsp } from '../circuit/bench.ts';
+import { emptyBench } from '../circuit/bench.ts';
 import type { BoardId } from '../boards/boards.ts';
 import { createProject, maxProjectBytes, parseProject, type Project } from './projects.ts';
 
@@ -22,7 +22,7 @@ type SessionProject = Project & Required<Pick<Project, 'circuit' | 'view'>>;
 
 function readSession(json:string){
   const project=parseProject(json);
-  if(!project.circuit||!project.view||project.board==='esp8266'||hasLegacyEsp(project.circuit)){
+  if(!project.circuit||!project.view){
     throw new Error('Unsupported session');
   }
   return {

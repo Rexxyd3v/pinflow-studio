@@ -8,7 +8,7 @@ import {planUpload} from '../src/storage/cardStorage.ts';
 import {fatVolume} from '../src/storage/sdSpi.ts';
 import {avrPin} from '../src/boards/boardSignals.ts';
 
-for(const kind of Object.keys(sizes).filter(k=>!['nodeWifi','espDev','nodeMcu'].includes(k))){
+for(const kind of Object.keys(sizes).filter(k=>!['espDev','nodeMcu'].includes(k))){
   test(kind+' placement, rotation, duplication, save/load and delete',()=>{
     const initial=place(emptyBench(),kind,{x:kind.startsWith('chassis')?-100:0,z:0});
     assert.ok(initial);

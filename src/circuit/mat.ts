@@ -3,7 +3,8 @@ export const matSizes={
   full:null,
   '60x40':{width:600,depth:400},
   '90x60':{width:900,depth:600},
-  '120x80':{width:1200,depth:800}
+  '120x80':{width:1200,depth:800},
+  '180x120':{width:1800,depth:1200}
 } as const;
 export type MatSize=keyof typeof matSizes;
 export const matOptions=Object.keys(matSizes) as MatSize[];
