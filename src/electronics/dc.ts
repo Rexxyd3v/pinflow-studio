@@ -1,8 +1,9 @@
+import {roomLux} from '../circuit/room.ts';
 import {pcaPort,tftPins} from '../circuit/controllerModules.ts';
 import {isStrip,stripPin} from '../circuit/pinStrip.ts';
 import {remoteSignal} from './irRemote.ts';
 import {keypadContacts,keypadSocket} from './keypad.ts';
-import {isSensor,sensors,sensorOutput,sensorValues,outputOhms,type SensorKind} from './sensors.ts';
+import {isSensor,sensors,sensorOutput,sensorValues,soilInput,outputOhms,type SensorKind} from './sensors.ts';
 import {channel,isTransistor,transistorTypes,type TransistorSpec,type Region} from './transistors.ts';
 import {clockedLogic,evaluateGate,isLogic,logicChips,logicId,schmittInput,type LogicKind,type LogicLevel} from './logicIC.ts';
 import {a4988Id,a4988Rows,microsteps,phaseCurrents} from './a4988.ts';
@@ -260,7 +261,7 @@ const modules:{key:string;kind:SensorKind;terminal:(n:string)=>string}[]=[];
           branches.push({key:key+':bias'+pad,a:terminal(pad),b,kind:'load',ohms:1e8,knee:0});
         continue;
       }
-      const {signals}=sensorOutput(kind,p,supply,charge[key+':hold']>0);
+      const {signals}=sensorOutput(kind,soilInput(p,layout.parts),supply,charge[key+':hold']>0,env?.room);
       for(const [name,v] of Object.entries(signals)){
         const high=v===supply;
         branches.push({key:key+':sensor:'+name,a:terminal(name),b:high?a:b,kind:'resistor',
@@ -278,7 +279,7 @@ const modules:{key:string;kind:SensorKind;terminal:(n:string)=>string}[]=[];
       if(fet)branches.push({key:key+':body',kind:'diode',a:e,b:c,ohms:spec.amps>1?.05:1.5,knee:.68});
     } else if(isPowerPart(kind)) {
       if(failed.has(key)&&(kind==='capacitor'||kind==='diode'||isHolder(kind)))continue;
-      const motorFailed=kind==='ttMotor'&&failed.has(key);
+      const motorFailed=(kind==='ttMotor'||kind==='conveyor')&&failed.has(key);
       stampPart(key,kind,layout,controls,motorFailed?{...charge,[key+':burned']:1}:charge,dt,connect,(a,b,v)=>{
         supplies.push({owner:key,a,b,v});
         sources.push(a);
@@ -845,7 +846,7 @@ const modules:{key:string;kind:SensorKind;terminal:(n:string)=>string}[]=[];
     return {key,kind,volts,enabled,levels,gates,floating,issue,changed:!!state?.changed};
   });
   const sensorReadings=modules.map(({key,kind,terminal})=>{
-    const s=sensors[kind],p=layout.parts[key],values=kind==='loadCell'?cellValues(layout,key):sensorValues(kind,p);
+    const s=sensors[kind],p=soilInput(layout.parts[key],layout.parts),values=kind==='loadCell'?cellValues(layout,key):sensorValues(kind,p,env?.room);
     const cell=kind==='loadCell';
     const diff=(a:string,b:string)=>fault?0:potential(terminal(a))-potential(terminal(b));
     const v=cell?diff('E+','E-'):diff('VCC','GND');
@@ -869,7 +870,7 @@ const modules:{key:string;kind:SensorKind;terminal:(n:string)=>string}[]=[];
         enabled:!problem,detected:false,outputs};
     }
     if(kind==='pir'&&!issue)charges[key+':hold']=values[0]?values[1]:Math.max(0,(charge[key+':hold']??0)-dt);
-    const {signals,detected}=sensorOutput(kind,p,v,charge[key+':hold']>0);
+    const {signals,detected}=sensorOutput(kind,p,v,charge[key+':hold']>0,env?.room);
     const outputs=Object.entries(signals).filter(([name])=>name!=='AD0').map(([name])=>({
       name,volts:potential(terminal(name))-potential(terminal('GND')),ma:current(key+':sensor:'+name)
     }));
@@ -1270,12 +1271,18 @@ const modules:{key:string;kind:SensorKind;terminal:(n:string)=>string}[]=[];
       charges[key+':hot']=Number(temp>=135||!!charge[key+':hot']&&temp>95);
       if(charge[key+':hot']){next[key]=0;next[key+':load']=0;reading.enabled=false;reading.issue='Thermal shutdown';}
     }
-    if(kind==='ttMotor'){
+    if(kind==='waterPump'&&['+','−'].some(sign=>[...signalPath(pin(key,'PUMP '+sign))].some(id=>
+      /^(?:U[0-9]+ |MEGA\d* |NANO\d* |R4\d* )?D[0-9]+$/.test(id)||
+      espBoards.some(board=>board.pins.some(p=>p.gpio!==undefined&&p.id===id))))){
+      reading.enabled=false;reading.issue='GPIO overload risk · use a motor driver';
+    }
+    if(kind==='ttMotor'||kind==='conveyor'){
+      const terminal=kind==='conveyor'?'BELT ':'TT ';
       const amps=charges[key+':amps']=reading.ma/1000;
       // Estimate the sub-step turn-off transient from stored winding energy.
       const previous=charge[key+':amps']??0;
       if(Math.abs(previous)>.03&&Math.abs(amps)<Math.abs(previous)*.1){
-        const plus=trace(pin(key,'TT +'),false),minus=trace(pin(key,'TT −'),false);
+        const plus=trace(pin(key,terminal+'+'),false),minus=trace(pin(key,terminal+'−'),false);
         const clamp=components.find(c=>c.kind==='diode'&&!c.key.includes(':')&&
           (previous>0?minus.has(c.a)&&plus.has(c.b):plus.has(c.a)&&minus.has(c.b)));
         const bridged=[...plus,...minus].some(id=>/^(?:DRV|L298N|TB)\d* /.test(id));
@@ -1285,7 +1292,14 @@ const modules:{key:string;kind:SensorKind;terminal:(n:string)=>string}[]=[];
       const direction=Math.sign(reading.ma);
       const jammed=p.deck&&charge[p.deck+':blocked']&&direction===charge[key+':direction'];
       charges[key+':direction']=direction;
-      charges[key+':rpm']=advanceMotor(reading,charge,dt,jammed?100:p.loadPercent??0,!!(p.wheel||p.rearWheel));
+      let load=p.loadPercent??0;
+      if(kind==='conveyor'){
+        // Bearing drag and belt friction with the cargo resting on the top run.
+        let grams=0;
+        for(const q of Object.values(layout.parts))if(!q.hidden&&q.support===key)grams+=q.massGrams??25;
+        load=Math.min(100,load+4+grams*.025);
+      }
+      charges[key+':rpm']=advanceMotor(reading,charge,dt,jammed?100:load,kind==='conveyor'||!!(p.wheel||p.rearWheel));
       if(jammed&&direction){
         reading.rpm=charges[key+':rpm']=0;
         reading.stalled=true;reading.issue='Blocked · stalled motor';
@@ -1294,14 +1308,15 @@ const modules:{key:string;kind:SensorKind;terminal:(n:string)=>string}[]=[];
       charges[key+':burned']=Number(failed.has(key)||(reading.temperature??25)>=150);
       if(charges[key+':burned']){reading.issue='Winding failed from overheating';reading.rpm=0;charges[key+':rpm']=0;}
       for(const sign of ['+','−']){
-        const path=signalPath(pin(key,'TT '+sign));
+        const path=signalPath(pin(key,terminal+sign));
         if([...path].some(id=>/^(?:U[0-9]+ )?D[0-9]+$/.test(id))||
           espBoards.some(board=>board.pins.some(p=>p.gpio!==undefined&&path.has(p.id))))
           reading.issue='GPIO overload risk · use a motor driver';
       }
     }
-    if(kind==='ldr'&&env?.light!==undefined){
-      let lux=env.light;
+    const sceneLux=kind==='ldr'?roomLux(env):undefined;
+    if(sceneLux!==undefined){
+      let lux=sceneLux;
       for(const led of readings)if(led.state==='On'){
         const lamp=layout.parts[led.part??led.key];
         if(lamp)lux+=led.ma*5000/(100+(p.x-lamp.x)**2+(p.z-lamp.z)**2);

@@ -1,0 +1,561 @@
+{
+  "formatVersion": 1,
+  "name": "Pick Station · Conveyor + 4-DOF + TFT",
+  "board": "uno",
+  "boardConfiguration": {
+    "fqbn": "arduino:avr:uno"
+  },
+  "workspace": {
+    "blocks": {
+      "languageVersion": 0,
+      "blocks": [
+        {
+          "type": "pf_cpp_sketch",
+          "x": 30,
+          "y": 25,
+          "inputs": {
+            "DO": {
+              "block": {
+                "type": "pf_cpp_raw",
+                "fields": {
+                  "CODE": "#include <Servo.h>\n#include <SPI.h>\n#include <Adafruit_GFX.h>\n#include <Adafruit_ST7735.h>\n\n// PinFlow Pick Station | Uno R3\n// Use the supplied positions and both end stops. Motion is timed, no feedback sensor.\n// 5 V buck for SG90s and L9110S. Uno USB supply for display. Common ground.\n// For hardware, check display logic levels and calibrate positions and motor timing.\nServo baseMotor, shoulderMotor, elbowMotor, clawMotor;\nAdafruit_ST7735 screen(10, 7, 8);  // CS, DC, RESET. Hardware SPI on D11/D13\nconst byte FORWARD_PIN = 4, REVERSE_PIN = 2;\nconst byte PARK[] = {42, 10, 137};\nconst byte OPEN = 0, GRAB = 90, CLEAR = 170;\nconst uint16_t MINT = 0x3F34, BLUE = 0x561F, DIM = 0x328D, INK = 0x0862;\nbyte a = 90, b = 90, c = 90;\nuint16_t cycles = 0;\n\nvoid dashboard() {\n  screen.initR(INITR_BLACKTAB);\n  screen.setRotation(0);\n  screen.setTextWrap(false);\n  screen.fillScreen(INK);\n  screen.setTextColor(MINT);\n  screen.setTextSize(1);\n  screen.setCursor(9, 9);\n  screen.print(F(\"PINFLOW  /  UNO\"));\n  screen.drawFastHLine(9, 25, 110, DIM);\n  screen.setTextColor(ST77XX_WHITE);\n  screen.setTextSize(2);\n  screen.setCursor(9, 35);\n  screen.print(F(\"PICK CELL\"));\n  screen.drawFastHLine(9, 124, 110, DIM);\n  screen.setTextSize(1);\n  screen.setTextColor(ST77XX_WHITE);\n  screen.setCursor(9, 138);\n  screen.print(F(\"CYCLES\"));\n}\n\nvoid statusLine(const __FlashStringHelper *label, byte box, bool returning) {\n  const uint16_t accent = returning ? BLUE : MINT;\n  screen.setTextSize(2);\n  screen.setTextColor(accent, INK);\n  screen.setCursor(9, 63);\n  screen.print(label); // fixed-width stage names\n  screen.setTextSize(1);\n  screen.setCursor(9, 90);\n  screen.setTextColor(ST77XX_WHITE, INK);\n  screen.print(returning ? F(\"IN    BOX \") : F(\"OUT   BOX \"));\n  screen.print(box + 1);\n  screen.print(F(\" / 3\"));\n  for (byte i = 0; i < 3; i++)\n    screen.fillRect(9 + 38 * i, 106, 34, 6, box == i ? accent : DIM);\n  screen.setCursor(70, 135);\n  screen.setTextSize(2);\n  screen.print(cycles % 10000);\n  Serial.print(cycles);\n  Serial.print(returning ? F(\" IN  \") : F(\" OUT \"));\n  Serial.print(box + 1);\n  Serial.print(' ');\n  Serial.println(label);\n}\n\nvoid belt(bool forward, unsigned int ms) {\n  digitalWrite(forward ? FORWARD_PIN : REVERSE_PIN, HIGH);\n  delay(ms);\n  digitalWrite(FORWARD_PIN, LOW);\n  digitalWrite(REVERSE_PIN, LOW);\n  delay(330); // let the drive settle at the stop\n}\n\n// All three positioning axes finish together. Slow down near the endpoints.\nvoid moveTo(byte x, byte y, byte z) {\n  int da = (int)x - a, db = (int)y - b, dc = (int)z - c;\n  int travel = max(abs(da), max(abs(db), abs(dc)));\n  if (!travel) return;\n  int steps = 4 + travel / 2;\n  for (int i = 1; i <= steps; i++) {\n    float t = (float)i / steps;\n    t = t * t * (3.0f - 2.0f * t);\n    baseMotor.write((int)(a + da * t + 0.5f));\n    shoulderMotor.write((int)(b + db * t + 0.5f));\n    elbowMotor.write((int)(c + dc * t + 0.5f));\n    delay(15);\n  }\n  a = x; b = y; c = z;\n  delay(140);\n}\n\nvoid claw(byte angle) {\n  clawMotor.write(angle);\n  delay(390);\n}\n\n"
+                },
+                "next": {
+                  "block": {
+                    "type": "pf_cpp_function",
+                    "fields": {
+                      "NAME": "setup",
+                      "HEAD": "void setup() {"
+                    },
+                    "inputs": {
+                      "DO": {
+                        "block": {
+                          "type": "pf_cpp_call",
+                          "fields": {
+                            "BEFORE": "\n  ",
+                            "NAME": "digitalWrite",
+                            "SPACE": "",
+                            "ARGS": "FORWARD_PIN, LOW",
+                            "AFTER": ";"
+                          },
+                          "next": {
+                            "block": {
+                              "type": "pf_cpp_call",
+                              "fields": {
+                                "BEFORE": "\n  ",
+                                "NAME": "digitalWrite",
+                                "SPACE": "",
+                                "ARGS": "REVERSE_PIN, LOW",
+                                "AFTER": ";"
+                              },
+                              "next": {
+                                "block": {
+                                  "type": "pf_cpp_call",
+                                  "fields": {
+                                    "BEFORE": "\n  ",
+                                    "NAME": "pinMode",
+                                    "SPACE": "",
+                                    "ARGS": "FORWARD_PIN, OUTPUT",
+                                    "AFTER": ";"
+                                  },
+                                  "next": {
+                                    "block": {
+                                      "type": "pf_cpp_call",
+                                      "fields": {
+                                        "BEFORE": "\n  ",
+                                        "NAME": "pinMode",
+                                        "SPACE": "",
+                                        "ARGS": "REVERSE_PIN, OUTPUT",
+                                        "AFTER": ";"
+                                      },
+                                      "next": {
+                                        "block": {
+                                          "type": "pf_cpp_call",
+                                          "fields": {
+                                            "BEFORE": "\n  ",
+                                            "NAME": "Serial.begin",
+                                            "SPACE": "",
+                                            "ARGS": "115200",
+                                            "AFTER": ";"
+                                          },
+                                          "next": {
+                                            "block": {
+                                              "type": "pf_cpp_call",
+                                              "fields": {
+                                                "BEFORE": "\n  ",
+                                                "NAME": "baseMotor.attach",
+                                                "SPACE": "",
+                                                "ARGS": "3",
+                                                "AFTER": ";"
+                                              },
+                                              "next": {
+                                                "block": {
+                                                  "type": "pf_cpp_call",
+                                                  "fields": {
+                                                    "BEFORE": "\n  ",
+                                                    "NAME": "shoulderMotor.attach",
+                                                    "SPACE": "",
+                                                    "ARGS": "5",
+                                                    "AFTER": ";"
+                                                  },
+                                                  "next": {
+                                                    "block": {
+                                                      "type": "pf_cpp_call",
+                                                      "fields": {
+                                                        "BEFORE": "\n  ",
+                                                        "NAME": "elbowMotor.attach",
+                                                        "SPACE": "",
+                                                        "ARGS": "6",
+                                                        "AFTER": ";"
+                                                      },
+                                                      "next": {
+                                                        "block": {
+                                                          "type": "pf_cpp_call",
+                                                          "fields": {
+                                                            "BEFORE": "\n  ",
+                                                            "NAME": "clawMotor.attach",
+                                                            "SPACE": "",
+                                                            "ARGS": "9",
+                                                            "AFTER": ";"
+                                                          },
+                                                          "next": {
+                                                            "block": {
+                                                              "type": "pf_cpp_call",
+                                                              "fields": {
+                                                                "BEFORE": "\n  ",
+                                                                "NAME": "baseMotor.write",
+                                                                "SPACE": "",
+                                                                "ARGS": "a",
+                                                                "AFTER": ";"
+                                                              },
+                                                              "next": {
+                                                                "block": {
+                                                                  "type": "pf_cpp_call",
+                                                                  "fields": {
+                                                                    "BEFORE": "\n  ",
+                                                                    "NAME": "shoulderMotor.write",
+                                                                    "SPACE": "",
+                                                                    "ARGS": "b",
+                                                                    "AFTER": ";"
+                                                                  },
+                                                                  "next": {
+                                                                    "block": {
+                                                                      "type": "pf_cpp_call",
+                                                                      "fields": {
+                                                                        "BEFORE": "\n  ",
+                                                                        "NAME": "elbowMotor.write",
+                                                                        "SPACE": "",
+                                                                        "ARGS": "c",
+                                                                        "AFTER": ";"
+                                                                      },
+                                                                      "next": {
+                                                                        "block": {
+                                                                          "type": "pf_cpp_call",
+                                                                          "fields": {
+                                                                            "BEFORE": "\n  ",
+                                                                            "NAME": "clawMotor.write",
+                                                                            "SPACE": "",
+                                                                            "ARGS": "OPEN",
+                                                                            "AFTER": ";"
+                                                                          },
+                                                                          "next": {
+                                                                            "block": {
+                                                                              "type": "pf_cpp_call",
+                                                                              "fields": {
+                                                                                "BEFORE": "\n  ",
+                                                                                "NAME": "dashboard",
+                                                                                "SPACE": "",
+                                                                                "ARGS": "",
+                                                                                "AFTER": ";"
+                                                                              },
+                                                                              "next": {
+                                                                                "block": {
+                                                                                  "type": "pf_cpp_call",
+                                                                                  "fields": {
+                                                                                    "BEFORE": "\n  ",
+                                                                                    "NAME": "statusLine",
+                                                                                    "SPACE": "",
+                                                                                    "ARGS": "F(\"READY    \"), 0, false",
+                                                                                    "AFTER": ";"
+                                                                                  },
+                                                                                  "next": {
+                                                                                    "block": {
+                                                                                      "type": "pf_cpp_call",
+                                                                                      "fields": {
+                                                                                        "BEFORE": "\n  ",
+                                                                                        "NAME": "moveTo",
+                                                                                        "SPACE": "",
+                                                                                        "ARGS": "90, 118, CLEAR",
+                                                                                        "AFTER": ";\n"
+                                                                                      }
+                                                                                    }
+                                                                                  }
+                                                                                }
+                                                                              }
+                                                                            }
+                                                                          }
+                                                                        }
+                                                                      }
+                                                                    }
+                                                                  }
+                                                                }
+                                                              }
+                                                            }
+                                                          }
+                                                        }
+                                                      }
+                                                    }
+                                                  }
+                                                }
+                                              }
+                                            }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    },
+                    "next": {
+                      "block": {
+                        "type": "pf_cpp_raw",
+                        "fields": {
+                          "CODE": "\n\n"
+                        },
+                        "next": {
+                          "block": {
+                            "type": "pf_cpp_function",
+                            "fields": {
+                              "NAME": "loop",
+                              "HEAD": "void loop() {"
+                            },
+                            "inputs": {
+                              "DO": {
+                                "block": {
+                                  "type": "pf_cpp_raw",
+                                  "fields": {
+                                    "CODE": "\n  for (byte i = 0; i < 3; i++) {\n    statusLine(F(\"FEED     \"), i, false);\n    belt(true, 2850);\n    statusLine(F(\"PICK     \"), i, false);\n    moveTo(90, 118, 104);\n    claw(GRAB);\n    moveTo(90, 118, CLEAR);\n    statusLine(F(\"PLACE    \"), i, false);\n    moveTo(PARK[i], 75, CLEAR);\n    moveTo(PARK[i], 75, 0);\n    claw(OPEN);\n    moveTo(PARK[i], 75, CLEAR);\n    if (i != 2) moveTo(90, 118, CLEAR);\n  }\n  for (int i = 2; i >= 0; i--) {\n    statusLine(F(\"LIFT     \"), i, true);\n    moveTo(PARK[i], 75, CLEAR);\n    moveTo(PARK[i], 75, 0);\n    claw(GRAB);\n    moveTo(PARK[i], 75, CLEAR);\n    statusLine(F(\"LOAD     \"), i, true);\n    moveTo(90, 121, CLEAR);\n    moveTo(90, 121, 111);\n    claw(OPEN);\n    moveTo(90, 118, CLEAR);\n    statusLine(F(\"REVERSE  \"), i, true);\n    belt(false, 1420);\n  }\n  cycles++;"
+                                  },
+                                  "next": {
+                                    "block": {
+                                      "type": "pf_cpp_call",
+                                      "fields": {
+                                        "BEFORE": "\n  ",
+                                        "NAME": "statusLine",
+                                        "SPACE": "",
+                                        "ARGS": "F(\"COMPLETE \"), 0, false",
+                                        "AFTER": ";"
+                                      },
+                                      "next": {
+                                        "block": {
+                                          "type": "pf_cpp_call",
+                                          "fields": {
+                                            "BEFORE": "\n  ",
+                                            "NAME": "delay",
+                                            "SPACE": "",
+                                            "ARGS": "1100",
+                                            "AFTER": ";\n"
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            },
+                            "next": {
+                              "block": {
+                                "type": "pf_cpp_raw",
+                                "fields": {
+                                  "CODE": "\n"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      ]
+    }
+  },
+  "pinConfiguration": {},
+  "requiredLibraries": [
+    "Servo",
+    "Adafruit GFX Library",
+    "Adafruit ST7735 and ST7789 Library",
+    "Adafruit BusIO"
+  ],
+  "metadata": {
+    "createdAt": "2026-12-30T12:18:44.959Z",
+    "updatedAt": "2026-12-30T12:18:44.960Z"
+  },
+  "code": "#include <Servo.h>\n#include <SPI.h>\n#include <Adafruit_GFX.h>\n#include <Adafruit_ST7735.h>\n\n// PinFlow Pick Station | Uno R3\n// Use the supplied positions and both end stops. Motion is timed, no feedback sensor.\n// 5 V buck for SG90s and L9110S. Uno USB supply for display. Common ground.\n// For hardware, check display logic levels and calibrate positions and motor timing.\nServo baseMotor, shoulderMotor, elbowMotor, clawMotor;\nAdafruit_ST7735 screen(10, 7, 8);  // CS, DC, RESET. Hardware SPI on D11/D13\nconst byte FORWARD_PIN = 4, REVERSE_PIN = 2;\nconst byte PARK[] = {42, 10, 137};\nconst byte OPEN = 0, GRAB = 90, CLEAR = 170;\nconst uint16_t MINT = 0x3F34, BLUE = 0x561F, DIM = 0x328D, INK = 0x0862;\nbyte a = 90, b = 90, c = 90;\nuint16_t cycles = 0;\n\nvoid dashboard() {\n  screen.initR(INITR_BLACKTAB);\n  screen.setRotation(0);\n  screen.setTextWrap(false);\n  screen.fillScreen(INK);\n  screen.setTextColor(MINT);\n  screen.setTextSize(1);\n  screen.setCursor(9, 9);\n  screen.print(F(\"PINFLOW  /  UNO\"));\n  screen.drawFastHLine(9, 25, 110, DIM);\n  screen.setTextColor(ST77XX_WHITE);\n  screen.setTextSize(2);\n  screen.setCursor(9, 35);\n  screen.print(F(\"PICK CELL\"));\n  screen.drawFastHLine(9, 124, 110, DIM);\n  screen.setTextSize(1);\n  screen.setTextColor(ST77XX_WHITE);\n  screen.setCursor(9, 138);\n  screen.print(F(\"CYCLES\"));\n}\n\nvoid statusLine(const __FlashStringHelper *label, byte box, bool returning) {\n  const uint16_t accent = returning ? BLUE : MINT;\n  screen.setTextSize(2);\n  screen.setTextColor(accent, INK);\n  screen.setCursor(9, 63);\n  screen.print(label); // fixed-width stage names\n  screen.setTextSize(1);\n  screen.setCursor(9, 90);\n  screen.setTextColor(ST77XX_WHITE, INK);\n  screen.print(returning ? F(\"IN    BOX \") : F(\"OUT   BOX \"));\n  screen.print(box + 1);\n  screen.print(F(\" / 3\"));\n  for (byte i = 0; i < 3; i++)\n    screen.fillRect(9 + 38 * i, 106, 34, 6, box == i ? accent : DIM);\n  screen.setCursor(70, 135);\n  screen.setTextSize(2);\n  screen.print(cycles % 10000);\n  Serial.print(cycles);\n  Serial.print(returning ? F(\" IN  \") : F(\" OUT \"));\n  Serial.print(box + 1);\n  Serial.print(' ');\n  Serial.println(label);\n}\n\nvoid belt(bool forward, unsigned int ms) {\n  digitalWrite(forward ? FORWARD_PIN : REVERSE_PIN, HIGH);\n  delay(ms);\n  digitalWrite(FORWARD_PIN, LOW);\n  digitalWrite(REVERSE_PIN, LOW);\n  delay(330); // let the drive settle at the stop\n}\n\n// All three positioning axes finish together. Slow down near the endpoints.\nvoid moveTo(byte x, byte y, byte z) {\n  int da = (int)x - a, db = (int)y - b, dc = (int)z - c;\n  int travel = max(abs(da), max(abs(db), abs(dc)));\n  if (!travel) return;\n  int steps = 4 + travel / 2;\n  for (int i = 1; i <= steps; i++) {\n    float t = (float)i / steps;\n    t = t * t * (3.0f - 2.0f * t);\n    baseMotor.write((int)(a + da * t + 0.5f));\n    shoulderMotor.write((int)(b + db * t + 0.5f));\n    elbowMotor.write((int)(c + dc * t + 0.5f));\n    delay(15);\n  }\n  a = x; b = y; c = z;\n  delay(140);\n}\n\nvoid claw(byte angle) {\n  clawMotor.write(angle);\n  delay(390);\n}\n\nvoid setup() {\n  digitalWrite(FORWARD_PIN, LOW);\n  digitalWrite(REVERSE_PIN, LOW);\n  pinMode(FORWARD_PIN, OUTPUT);\n  pinMode(REVERSE_PIN, OUTPUT);\n  Serial.begin(115200);\n  baseMotor.attach(3);\n  shoulderMotor.attach(5);\n  elbowMotor.attach(6);\n  clawMotor.attach(9);\n  baseMotor.write(a);\n  shoulderMotor.write(b);\n  elbowMotor.write(c);\n  clawMotor.write(OPEN);\n  dashboard();\n  statusLine(F(\"READY    \"), 0, false);\n  moveTo(90, 118, CLEAR);\n}\n\nvoid loop() {\n  for (byte i = 0; i < 3; i++) {\n    statusLine(F(\"FEED     \"), i, false);\n    belt(true, 2850);\n    statusLine(F(\"PICK     \"), i, false);\n    moveTo(90, 118, 104);\n    claw(GRAB);\n    moveTo(90, 118, CLEAR);\n    statusLine(F(\"PLACE    \"), i, false);\n    moveTo(PARK[i], 75, CLEAR);\n    moveTo(PARK[i], 75, 0);\n    claw(OPEN);\n    moveTo(PARK[i], 75, CLEAR);\n    if (i != 2) moveTo(90, 118, CLEAR);\n  }\n  for (int i = 2; i >= 0; i--) {\n    statusLine(F(\"LIFT     \"), i, true);\n    moveTo(PARK[i], 75, CLEAR);\n    moveTo(PARK[i], 75, 0);\n    claw(GRAB);\n    moveTo(PARK[i], 75, CLEAR);\n    statusLine(F(\"LOAD     \"), i, true);\n    moveTo(90, 121, CLEAR);\n    moveTo(90, 121, 111);\n    claw(OPEN);\n    moveTo(90, 118, CLEAR);\n    statusLine(F(\"REVERSE  \"), i, true);\n    belt(false, 1420);\n  }\n  cycles++;\n  statusLine(F(\"COMPLETE \"), 0, false);\n  delay(1100);\n}\n",
+  "circuit": {
+    "parts": {
+      "uno": {
+        "x": 20,
+        "z": 144
+      },
+      "breadboard": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "resistor": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "led": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "halfboard": {
+        "x": 115,
+        "z": 144
+      },
+      "servo": {
+        "x": 150.67000000000002,
+        "z": 80,
+        "armJoint": 0
+      },
+      "servo2": {
+        "x": 132.89,
+        "z": 80,
+        "armJoint": 1
+      },
+      "servo3": {
+        "x": 115.11,
+        "z": 80,
+        "armJoint": 2
+      },
+      "servo4": {
+        "x": 97.33,
+        "z": 80,
+        "armJoint": 3
+      },
+      "armBase": {
+        "x": 135,
+        "z": -10
+      },
+      "batteryPair": {
+        "x": 253,
+        "z": 62,
+        "turn": 0
+      },
+      "buck": {
+        "x": 207,
+        "z": 141,
+        "turn": 0,
+        "setpoint": 5
+      },
+      "conveyor": {
+        "x": -152,
+        "z": -10,
+        "motorStop": true,
+        "idlerStop": true
+      },
+      "driver": {
+        "x": -47,
+        "z": 101
+      },
+      "tft": {
+        "x": -51,
+        "z": 149
+      },
+      "parcel": {
+        "x": -92,
+        "z": -10,
+        "turn": 0,
+        "support": "conveyor",
+        "rise": 60
+      },
+      "parcel2": {
+        "x": -175,
+        "z": -10,
+        "turn": 0,
+        "support": "conveyor",
+        "rise": 60
+      },
+      "parcel3": {
+        "x": -258,
+        "z": -10,
+        "turn": 0,
+        "support": "conveyor",
+        "rise": 60
+      }
+    },
+    "wires": [
+      {
+        "a": "BUCK OUT+",
+        "b": "BBH T+25",
+        "color": "#e43738"
+      },
+      {
+        "a": "GND 1",
+        "b": "BBH T-1",
+        "color": "#303239"
+      },
+      {
+        "a": "D3",
+        "b": "SERVO SIG",
+        "color": "#f97416"
+      },
+      {
+        "a": "BBH T+22",
+        "b": "SERVO VCC",
+        "color": "#e43738"
+      },
+      {
+        "a": "BBH T-21",
+        "b": "SERVO GND",
+        "color": "#303239"
+      },
+      {
+        "a": "D5",
+        "b": "SERVO2 SIG",
+        "color": "#f97416"
+      },
+      {
+        "a": "BBH T+16",
+        "b": "SERVO2 VCC",
+        "color": "#e43738"
+      },
+      {
+        "a": "BBH T-15",
+        "b": "SERVO2 GND",
+        "color": "#303239"
+      },
+      {
+        "a": "D6",
+        "b": "SERVO3 SIG",
+        "color": "#f97416"
+      },
+      {
+        "a": "BBH T+10",
+        "b": "SERVO3 VCC",
+        "color": "#e43738"
+      },
+      {
+        "a": "BBH T-9",
+        "b": "SERVO3 GND",
+        "color": "#303239"
+      },
+      {
+        "a": "D9",
+        "b": "SERVO4 SIG",
+        "color": "#f97416"
+      },
+      {
+        "a": "BBH T+4",
+        "b": "SERVO4 VCC",
+        "color": "#e43738"
+      },
+      {
+        "a": "BBH T-3",
+        "b": "SERVO4 GND",
+        "color": "#303239"
+      },
+      {
+        "a": "BUCK OUT−",
+        "b": "BBH T-25",
+        "color": "#303239"
+      },
+      {
+        "a": "PAIR +",
+        "b": "BUCK IN+",
+        "color": "#e43738"
+      },
+      {
+        "a": "PAIR −",
+        "b": "BUCK IN−",
+        "color": "#303239"
+      },
+      {
+        "a": "BBH T+2",
+        "b": "DRV VCC",
+        "color": "#e43738"
+      },
+      {
+        "a": "BBH T-2",
+        "b": "DRV GND",
+        "color": "#303239"
+      },
+      {
+        "a": "D4",
+        "b": "DRV A-IA",
+        "color": "#30a985"
+      },
+      {
+        "a": "D2",
+        "b": "DRV A-IB",
+        "color": "#bb77f0"
+      },
+      {
+        "a": "DRV A1",
+        "b": "BELT +",
+        "color": "#e43738"
+      },
+      {
+        "a": "DRV A2",
+        "b": "BELT −",
+        "color": "#303239"
+      },
+      {
+        "a": "GND",
+        "b": "TFT GND",
+        "color": "#303239"
+      },
+      {
+        "a": "5V",
+        "b": "TFT VCC",
+        "color": "#e43738"
+      },
+      {
+        "a": "3V3",
+        "b": "TFT BL",
+        "color": "#e458a1"
+      },
+      {
+        "a": "D13",
+        "b": "TFT SCK",
+        "color": "#eaa615"
+      },
+      {
+        "a": "D11",
+        "b": "TFT SDA",
+        "color": "#159569"
+      },
+      {
+        "a": "D8",
+        "b": "TFT RES",
+        "color": "#8b5cf6"
+      },
+      {
+        "a": "D7",
+        "b": "TFT DC",
+        "color": "#2684e8"
+      },
+      {
+        "a": "D10",
+        "b": "TFT CS",
+        "color": "#e87924"
+      }
+    ],
+    "arm": true,
+    "flat": true
+  },
+  "view": "circuit"
+}

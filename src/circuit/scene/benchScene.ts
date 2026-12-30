@@ -9,8 +9,10 @@ import {irRemoteModel} from './irRemoteModel.ts';
 import {keypadModel} from './keypadModel.ts';
 import {routerModel,showRouter} from './routerModel.ts';
 import {routerDefaults,type RouterButton} from '../../preview/radio/router.ts';
-import {carrierLamp,indicatorColor,lampName,reverseLamp,statusLevels,type ModuleReading} from './indicatorLights.ts';
-import {isSensor,isProbeKit,tcrtSpec} from '../../electronics/sensors.ts';
+import {carrierLamp,relayLamp,ledBloom,shadeRelayLens,indicatorColor,lampName,reverseLamp,statusLevels,type ModuleReading} from './indicatorLights.ts';
+import {isSensor,isProbeKit,probeParts,tcrtSpec} from '../../electronics/sensors.ts';
+import {prepareServo,poseCable,cableHit,nearCable} from './deviceCable.ts';
+import {hasCable,maxCableBends} from '../bench.ts';
 import {probeHead,leadPair,cableHandle,poseProbe,probeObstacles} from './probeCable.ts';
 import {poseSensor,sensorModel} from './sensorModels.ts';
 import {scalePlateModel} from './scaleModels.ts';
@@ -25,6 +27,19 @@ import {onlyVehicle,syncShadow} from './vehicleShadow.ts';
 import {dialRotation,screwHit} from './vrefScrew.ts';
 import {wireClearance} from './wireClearance.ts';
 import {createPerf,syncSolder} from './perfModel.ts';
+import {basilModel} from './basil.ts';
+import {hoseModel,pumpModel,tankModel} from './irrigationModels.ts';
+import {spillLayer,openPumpJet} from './spills.ts';
+import {pumpState} from '../irrigation.ts';
+import {waterBottle,waterStream,bottleShadow} from './waterBottle.ts';
+import {waterLeft,waterSpot} from '../water.ts';
+import {rainModel} from './rain.ts';
+import {lineTrack} from '../../robotics/lineTrack.ts';
+import {lightOffset,roomLight} from './roomLight.ts';
+import {soilMoisture,sensorValues} from '../../electronics/sensors.ts';
+import {belt,beltSpeed,convey,type BeltDrive,type BeltLoad} from '../../robotics/conveyor.ts';
+import type {ConveyorDrops} from '../../robotics/conveyorDrops.ts';
+import {conveyorModel} from './conveyorModel.ts';
 import {parcelModel} from './parcel.ts';
 import { cameraPreview } from './cameraPreview';
 import {advanceDriveTime,fleetGeometry,casterStep,advanceVehicle,vehicleMass,initialPose,restartMotion,moveFleet,type Speed,type Pose} from '../../robotics/robotMotion.ts';
@@ -32,14 +47,14 @@ import {isCarrier} from '../../boards/esp/espPins.ts';
 import {boardIndicatorOn} from '../../boards/boardSignals.ts';
 import {driveSpeed} from '../../robotics/car.ts';
 import {connectCamera,poseCameraPart,poseFlex} from './onboardCamera';
-import {accessory,carParts,topOf,lift,isChassis,deckTop,espHeight,pirLift,dfHeight,worldPoint,isIcsp} from '../bench.ts';
+import {accessory,carParts,contactBoxes,topOf,lift,isChassis,deckTop,espHeight,pirLift,dfHeight,worldPoint,isIcsp} from '../bench.ts';
 import type {EspReading} from '../../boards/esp/espCircuit.ts';
 import {bandHex,defaultOhms,ledProfile,resistanceBands,resistorPackage,type ResistorWatts} from '../../electronics/componentValues.ts';
 import { rgbLight } from './rgbLight.ts';
 import { flatRouter,wireEnd,jumperPath,jumperCurve } from '../flatWires.ts';
 import {sweepArm,type Obstacle} from '../../robotics/armCollision.ts';
 import {makeArm} from '../../robotics/armRig.ts';
-import {armKeys,pedestal} from '../../robotics/robotArm.ts';
+import {mountedServos,armOrigin} from '../../robotics/armMount.ts';
 import { stepServo } from '../../electronics/servo.ts';
 import {oledModule,oledSurface} from './oled.ts';
 import {isOled,logicHeight} from '../bench.ts';
@@ -48,7 +63,7 @@ import type { LcdFrames,LcdBus } from '../../electronics/lcd.ts';
 import { createSelectionOutline } from './selectionOutline';
 import * as T from 'three';
 import {cuttingMat} from './cuttingMat.ts';
-import {sdMount,placementExtent,dhtMount,uprightHeader} from '../bench.ts';
+import {soilAnchor,sdMount,placementExtent,dhtMount,uprightHeader} from '../bench.ts';
 import {matSizes} from '../mat.ts';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
@@ -56,7 +71,7 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
 import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js';
 import {applyPrint} from './partMarkings';
 import type {PowerReading} from '../../electronics/powerParts';
-import { isHolder,installedCells,isBoard,boardSpecs,boardHoles,type BoardKind,net,available,byId,boundsOf,jumperSeat,socketPoint,lcdFlipHeight,getSockets,kindOf,type Layout, type Wire } from '../bench';
+import { isHolder,installedCells,isBoard,boardSpecs,boardHoles,type BoardKind,net,available,byId,isScrewTerminal,boundsOf,jumperSeat,socketPoint,lcdFlipHeight,getSockets,kindOf,type Layout, type Wire } from '../bench';
 import {hasLeads} from '../freeLeads.ts';
 import {fitFreeLeads} from './freeLeadMesh.ts';
 
@@ -485,7 +500,11 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
   Object.assign(light.shadow.camera,{left:-290,right:290,top:240,bottom:-240,near:1,far:420});
   light.shadow.normalBias=.09;
   light.shadow.bias=-.00015;
-  scene.add(light,light.target,new T.HemisphereLight(0xffffff,0xb5bcc7,1.1));
+  scene.add(light,light.target);
+  const lighting=roomLight(scene,light);
+  let lastLighting:import('../room.ts').Lighting|undefined;
+  let bloom=ledBloom();
+  let sunOffset=lightOffset();
   const room=new RoomEnvironment();
   const generator=new T.PMREMGenerator(renderer);
   const environment=generator.fromScene(room,.04);
@@ -495,8 +514,19 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
   room.dispose();
   const coverMat=cuttingMat(scene);
   const viewDirection=new T.Vector3();
+  // Make space for the environment panel without changing the orbit target,
+  // zoom, or the independently rendered ESP camera. All picks use this projection.
+  let roomPanel=false,offset=0;
   function frameGround(){
     const target=controls.target;
+    const desired=roomPanel?Math.min(175,Math.max(0,(width-520)*.5)):0;
+    // A pointer press can close the panel and begin a drag in the same event.
+    const space=controls.enabled?desired:offset;
+    if(space!==offset||(offset&&(camera.view?.fullWidth!==width||camera.view?.fullHeight!==height))){
+      offset=space;
+      if(space)camera.setViewOffset(width,height,space,0,width,height);
+      else camera.clearViewOffset();
+    }
     viewDirection.subVectors(camera.position,target).normalize();
     // Include the tilted projection, the camera preview overscan and the
     // offset between the orbit pivot and the floor. Keep all rays above it.
@@ -507,11 +537,117 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       camera.far=radius*2;
       camera.updateProjectionMatrix();
     }
-    coverMat(current.matSize??'full',target,span*.6+200,current.physics?.lineTrack);
+    const settings=current.physics?.room?.lighting;
+    if(lastLighting!==settings){
+      const next=lightOffset(settings);
+      if(!next.equals(sunOffset))renderer.shadowMap.needsUpdate=true;
+      sunOffset=next;lastLighting=settings;
+      bloom=ledBloom(settings);
+      light.shadow.radius=settings?.window?1.85:settings?(software?1.6:2.65):1;
+    }
+    coverMat(current.matSize??'full',target,span*.6+200,current.physics?.lineTrack,lighting(settings),settings,sunOffset,current.physics?.trackDesign);
   }
   const modules=['capacitor','diode','ldr','battery','batteryPair','batteryTriple','batteryQuad','buck','relay','espDev','nodeMcu','nano','ttMotor','wheel','driver',...carParts,'dfPlayer','speaker','sdModule','microSd','espCam','camMb','ovLens','mega','wroomU','stepStick','unoWifi'] as const;
   const dipTemplates:Record<number,T.Group>={};
   const groups:Record<string,T.Group>= {oled:oledModule("oled"),oledSpi:oledModule("oledSpi"),parcel:parcelModel(),...Object.fromEntries(modules.map(k=>[k,new T.Group()])),trimmer:new T.Group(),activeBuzzer:new T.Group(),passiveBuzzer:new T.Group(),button:new T.Group(),sonar:new T.Group(),rgb:new T.Group(),servo:new T.Group(),lcd:new T.Group(),halfboard:new T.Group(),fullboard:new T.Group(),breadboard:new T.Group(),uno:new T.Group(),led:new T.Group(),resistor:new T.Group()};
+  const tanks=new Map<string,ReturnType<typeof tankModel>>();
+  const hoses=new Map<string,ReturnType<typeof hoseModel>>();
+  const flowing=new Set<string>();
+  const spills=spillLayer(scene);
+  const openJets=new Map<string,ReturnType<typeof openPumpJet>>();
+  const bottles=new Map<string,ReturnType<typeof waterBottle> & {shadow:ReturnType<typeof bottleShadow>}>();
+  let stream:ReturnType<typeof waterStream>|undefined;
+  const conveyors=new Map<string,ReturnType<typeof conveyorModel>>();
+  const beltDrives=new Map<string,BeltDrive>();
+  const beltLoads:(BeltLoad&{id:string})[]=[];
+  let drops:ConveyorDrops|undefined,loadingDrops=false;
+  function configureDrops(next:Layout){
+    if(!drops){
+      if(loadingDrops||![...beltDrives.values()].some(d=>d.motorStop===false||d.idlerStop===false))return;
+      // Keep the physics engine out of the startup path for ordinary circuits.
+      loadingDrops=true;
+      void import('../../robotics/conveyorDrops.ts').then(m=>m.createDrops()).then(physics=>{
+        if(disposed){physics.dispose();return}
+        drops=physics;
+        configureDrops(current);
+        draw();
+      }).catch(error=>console.error('Could not start conveyor physics',error)).finally(()=>{loadingDrops=false});
+      return;
+    }
+    if(!beltDrives.size){drops.dispose();drops=undefined;return}
+    const obstacles=Object.entries(next.parts).flatMap(([id,p])=>{
+      if(p.hidden||beltDrives.has(id)||p.support&&beltDrives.has(p.support))return [];
+      if(next.arm&&(armKeys.includes(id)||kindOf(id)==='parcel'))return [];
+      const top=topOf(id,p);
+      return contactBoxes(id,p).map(b=>({...b,top,x:b.x-(next.arm?pedestal.x:0),z:b.z-(next.arm?pedestal.z:0)}));
+    });
+    drops.configure(beltDrives.values(),obstacles);
+  }
+  function showLoad(q:BeltLoad&{id:string}){
+    const group=groups[q.id],r=q.rotation;
+    group.position.set(q.x,q.y,q.z);
+    if(r)group.quaternion.set(r.x,r.y,r.z,r.w);
+    else group.rotation.set(0,q.yaw,0);
+  }
+  function resetBelts(){
+    drops?.reset();
+    for(const conveyor of conveyors.values())conveyor.reset();
+    for(const q of beltLoads){
+      const p=current.parts[q.id];
+      if(!p)continue;
+      q.x=p.x;q.z=p.z;q.y=belt.height;
+      showLoad(q);
+    }
+    geometryChanged();
+  }
+  function syncBelts(next:Layout){
+    if(!conveyors.size)return;
+    const active=new Set<string>();
+    for(const [key,model] of conveyors){
+      if(!model.group.visible)continue;
+      const p=next.parts[key];
+      active.add(key);
+      model.setStops(p.idlerStop,p.motorStop);
+      // The gripper physics uses coordinates relative to the arm pedestal.
+      beltDrives.set(key,{x:p.x-(next.arm?pedestal.x:0),z:p.z-(next.arm?pedestal.z:0),
+        top:belt.height,idlerStop:p.idlerStop,motorStop:p.motorStop,turn:p.turn??0,speed:beltDrives.get(key)?.speed??0});
+    }
+    for(const key of beltDrives.keys())if(!active.has(key))beltDrives.delete(key);
+    configureDrops(next);
+    const previous=new Map(beltLoads.map(q=>[q.id,q]));
+    beltLoads.length=0;
+    if(!active.size||next.arm)return;
+    for(const [id,p] of Object.entries(next.parts)){
+      if(p.hidden||!p.support||!active.has(p.support)||kindOf(id)!=='parcel')continue;
+      const last=previous.get(id),old=rendered?.parts[id];
+      const same=old&&old.support===p.support&&p.x===old.x&&p.z===old.z&&p.turn===old.turn;
+      const load=same&&last?last:{id,x:p.x,z:p.z,y:belt.height,yaw:-(p.turn??0)*Math.PI/2,massGrams:p.massGrams};
+      load.massGrams=p.massGrams;
+      beltLoads.push(load);
+      showLoad(load);
+    }
+  }
+  function animateBelts(ms:number){
+    if(!playbackRate||!beltDrives.size)return;
+    let moving=false,moved=false;
+    for(const [key,drive] of beltDrives){
+      if(!drive.speed)continue;
+      moving=true;
+      conveyors.get(key)!.advance(drive.speed*ms/1000);
+      if(!current.arm&&convey(beltLoads,drive,ms/1000,-1,drops))moved=true;
+    }
+    // Boxes in flight continue to fall even if the motor loses power.
+    if(!current.arm&&drops?.step(beltLoads,ms/1000))moved=true;
+    if(moved){
+      for(const p of beltLoads)showLoad(p);
+      renderer.shadowMap.needsUpdate=true;
+    }
+    if(moving||moved)draw();
+  }
+  const plants=new Map<string,ReturnType<typeof basilModel>>();
+  const rainHeads=new Map<string,ReturnType<typeof rainModel>>();
+  const reduced=window.matchMedia('(prefers-reduced-motion: reduce)');
+  let breezeTimer=0;
   const axles=new Map<string,{pivot:T.Object3D;rpm:number}>();
   const casters=new Map<string,{fork:T.Object3D;roller:T.Object3D}>();
   const discs=new Map<string,T.Object3D>();
@@ -655,22 +791,26 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
   }
   const servos=new Map<string,{horn:T.Object3D;angle:number;target:number;speed:number}>();
   let arm:ReturnType<typeof makeArm>|undefined;
+  let armKeys:string[]=[];
+  let pedestal=armOrigin(layout);
   let lastMotion=0;
   let lastRenderedPose:Pose|undefined;
   const surfaces=new Map<string,ReturnType<typeof lcdSurface>>();
   const matrices=new Map<string,(frame:string)=>void>();
-  const indicatorLights=new Map<string,{mesh:T.Mesh<T.BufferGeometry,T.MeshStandardMaterial>;halo:T.Sprite;reverse:boolean}[]>();
+  const indicatorLights=new Map<string,{mesh:T.Mesh<T.BufferGeometry,T.MeshStandardMaterial>;halo:T.Sprite;reverse:boolean;diameter:number;opacity:number}[]>();
   const lampNormal=new T.Vector3(),lampView=new T.Vector3();
   function registerLamp(key:string,mesh:T.Mesh<T.BufferGeometry,T.MeshStandardMaterial>,color:number,diameter=5.6){
     const m=mesh.material;
     m.emissive.setHex(color);m.emissiveIntensity=0;
     const reverse=m.name==='Backpack lamp'||m.name==='Camera status lamp';
-    const red=m.emissive.r>.85&&m.emissive.g<.07&&m.emissive.b<.07;
-    const halo=new T.Sprite(new T.SpriteMaterial({map:red?redFalloff:falloff,color:red?0xffffff:color,transparent:true,opacity:.72,
+    const relay=m.name.startsWith('Relay ');
+    if(relay)shadeRelayLens(mesh);
+    const red=!relay&&m.emissive.r>.85&&m.emissive.g<.07&&m.emissive.b<.07;
+    const halo=new T.Sprite(new T.SpriteMaterial({map:red?redFalloff:falloff,color:red?0xffffff:color,transparent:true,
       depthWrite:false,blending:T.AdditiveBlending,toneMapped:false}));
-    halo.visible=false;halo.scale.setScalar(diameter);scene.add(halo);
+    halo.visible=false;scene.add(halo);
     if(!indicatorLights.has(key))indicatorLights.set(key,[]);
-    indicatorLights.get(key)!.push({mesh,halo,reverse});
+    indicatorLights.get(key)!.push({mesh,halo,reverse,diameter,opacity:relay?.62:.72});
   }
   // Firmware reports arrive much faster than indicator states change.
   // Cache visible values per model, not full simulation packets.
@@ -797,6 +937,53 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
   }
   let boxesMoving=false;
   let cameraOnly=false;
+  const roomFrustum=new T.Frustum(),roomProjection=new T.Matrix4(),roomBounds=new T.Sphere();
+  function inView(root:T.Object3D,offset:number,radius:number){
+    roomBounds.center.set(0,offset,0);
+    root.localToWorld(roomBounds.center);
+    roomBounds.radius=radius;
+    return roomFrustum.intersectsSphere(roomBounds);
+  }
+  function animateRoom(now:number) {
+    camera.updateMatrixWorld();
+    roomFrustum.setFromProjectionMatrix(roomProjection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
+    let active=spills.frame(now,reduced.matches,current),phase=0;
+    const seconds=reduced.matches?0:now/1000;
+    for(const [id,spout] of openJets){
+      const on=groups[id].visible&&flowing.has(id);
+      spout.animate(seconds,on);
+      if(on)active=true;
+    }
+    for(const [id,hose] of hoses)if(hose.group.visible){
+      const on=flowing.has(id);
+      hose.animate(seconds,on);
+      if(on)active=true;
+    }
+    for(const [id,tank] of tanks)if(tank.group.visible){
+      const on=flowing.has(id);
+      tank.animate(seconds,on);
+      if(on)active=true;
+    }
+    for(const plant of plants.values()){
+      phase+=1.72;
+      if(!plant.root.visible||!inView(plant.root,130,72))continue;
+      plant.move(seconds,phase);
+      active=true;
+    }
+    for(const [id,water] of rainHeads){
+      if(!groups[id].visible||!water.root.visible||!water.spray.visible||!inView(water.root,26,41))continue;
+      water.move(seconds);
+      active=true;
+    }
+    // Piggyback on existing draws. A slow, independent wakeup keeps a still
+    // workspace alive without engaging vehicle motion quality or shadow redraws.
+    if(active&&!breezeTimer&&!reduced.matches&&!document.hidden){
+      breezeTimer=window.setTimeout(()=>{
+        breezeTimer=0;
+        if(!disposed&&!hiddenCanvas&&!document.hidden&&!queued)draw();
+      },software?105:38);
+    }
+  }
   function draw(viewChange=false) {
     if (!viewChange)previewFrame.invalidate();
     if (disposed) return;
@@ -822,7 +1009,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
           const m=servos.get(key);
           return m&&m.speed?stepServo(m.angle,m.target,ms*m.speed):from[i];
         });
-        const sweep=sweepArm(from,next,obstacles);
+        const sweep=sweepArm(from,next,obstacles,pedestal);
         safe=sweep.angles;
         if(ms)armContacts=sweep.blocked;
       }
@@ -838,6 +1025,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       }
       // Preserve full detail at rest. Keep a short moving shadow cadence on
       // hardware GL instead of redrawing a 2048² map on every axle update.
+      animateBelts(ms);
       const moving=driving();
       if(motionQuality||queued||boxesMoving||moving){
         motionQuality=!!queued||moving;
@@ -849,15 +1037,23 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
         // Sub-pixel motor internals need no extra refractive scene pass.
         if(arm.detail(!motionQuality&&camera.zoom*renderer.getPixelRatio()>=4))renderer.shadowMap.needsUpdate=true;
         if(boxesMoving)renderer.shadowMap.needsUpdate=true;
-        boxesMoving=arm.update(armKeys.map(k=>servos.get(k)?.angle??90),current,ms,groups);
+        boxesMoving=arm.update(armKeys.map(k=>servos.get(k)?.angle??90),current,ms,groups,beltDrives.values(),drops);
         if(playbackRate&&boxesMoving)geometryChanged();
       }
       // Keep physics and world transforms alive while Code or Blocks is visible.
       // ResizeObserver requests a fresh frame on return to Circuit.
       if(hiddenCanvas){sceneRevision++;return;}
+      if(stream?.active){
+        if(reduced.matches)stream.stop();else stream.frame(now);
+        renderer.shadowMap.needsUpdate=true;
+        if(stream.active)draw();
+      }
+      if(plants.size||rainHeads.size||tanks.size||hoses.size||bottles.size)animateRoom(now);
       frameGround();
+      for(const [key,bottle] of bottles)
+        bottle.shadow(groups[key].visible,sunOffset,light,matSizes[current.matSize??'full']);
       const pose=solo()?.pose;
-      const freshShadow=syncShadow(light,controls.target,lastRenderedPose,pose,isolatedVehicle);
+      const freshShadow=syncShadow(light,controls.target,lastRenderedPose,pose,isolatedVehicle,sunOffset);
       lastRenderedPose=pose;
       if(freshShadow)renderer.shadowMap.needsUpdate=true;
       positionLabels();
@@ -867,19 +1063,23 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
         if(!halo.visible) continue;
         group.getWorldPosition(halo.position).y+=group.children[0].position.y+5.7;
         halo.quaternion.copy(camera.quaternion);
+        halo.scale.setScalar(bloom.size);
+        spill.scale.setScalar(bloom.size);
         group.getWorldPosition(spill.position).y+=current.parts[key].holes?8.04:6.52;
       }
       camera.getWorldDirection(lampView);
-      for(const [key,lights] of indicatorLights)for(const {mesh,halo,reverse} of lights){
+      for(const [key,lights] of indicatorLights)for(const {mesh,halo,reverse,diameter,opacity} of lights){
         const group=groups[key];
         halo.visible=group.visible&&mesh.material.emissiveIntensity>0;
         if(!halo.visible)continue;
         group.updateWorldMatrix(true,false);
         lampNormal.set(0,reverse?-1:1,0).transformDirection(group.matrixWorld);
         if(lampNormal.dot(lampView)>-.025){halo.visible=false;continue;}
+        halo.scale.setScalar(diameter*bloom.size);
+        halo.material.opacity=Math.min(1,opacity*bloom.gain);
         if(!mesh.geometry.boundingBox)mesh.geometry.computeBoundingBox();
         mesh.localToWorld(mesh.geometry.boundingBox!.getCenter(halo.position));
-        halo.position.addScaledVector(lampNormal,mesh.material.name.startsWith('Relay ')?2.35:.43);
+        halo.position.addScaledVector(lampNormal,mesh.material.name.startsWith('Relay ')?2.19:.43);
       }
       if(reuseView && !queued && !renderer.shadowMap.needsUpdate) {
         previewFrame.draw(scene,camera);
@@ -974,12 +1174,20 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       const deck=current.parts[byId.get(wire.a)?.part??'']?.deck??'';
       for(const p of wire.bends??[])include(new T.Vector3(p.x,(wire.flat??current.flat??wire.solid)?12:32+i*2.5,p.z),deck);
     });
-    if(current.arm&&!only&&!vehiclesOnly){
+    if(current.arm&&(!only||only==='armBase')&&!vehiclesOnly){
       // Frame the whole half-turn, including the rearward swing when the
       // shoulder leans back. Keep the camera stationary while servos move.
       const reach=35+104+86;
-      bounds.expandByPoint(new T.Vector3(pedestal.x-reach,0,pedestal.z-reach));
-      bounds.expandByPoint(new T.Vector3(pedestal.x+61,217,pedestal.z+reach));
+      for(const x of [-reach,61])for(const z of [-reach,reach]){
+        const at=worldPoint(pedestal,{x,z});
+        bounds.expandByPoint(new T.Vector3(at.x,217,at.z));
+      }
+    }
+    if(!only&&!vehiclesOnly&&current.physics?.lineTrack&&(top||bounds.isEmpty())){
+      const {path,verge}=lineTrack(current.matSize,current.physics.trackDesign);
+      const lane=new T.Box3(),point=new T.Vector3();
+      for(const p of path)lane.expandByPoint(point.set(p.x,0,p.z));
+      bounds.union(lane.expandByVector(point.set(verge+12,0,verge+12)));
     }
     if(bounds.isEmpty()) bounds.setFromCenterAndSize(new T.Vector3(),new T.Vector3(128,30,78));
     bounds.getCenter(controls.target);
@@ -988,16 +1196,17 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     const tracking=trackedVehicle();
     if(tracking)followed.set(tracking.pose.x-tracking.start.x,0,tracking.pose.z-tracking.start.z);
     const car=Object.keys(current.parts).some(key=>isChassis(key)&&!current.parts[key].hidden);
+    const garden=Object.keys(current.parts).some(key=>['basil','waterBottle','waterHose','waterTank','waterPump'].includes(kindOf(key))&&!current.parts[key].hidden);
     const router=Object.keys(current.parts).some(key=>kindOf(key)==='router'&&!current.parts[key].hidden);
     // Keep tall antenna tips in frame, including when Web Preview leaves a narrow mat.
-    maxTargetHeight=router?Math.max(60,controls.target.y):60;
+    maxTargetHeight=router||garden?Math.max(60,controls.target.y):60;
     const upright=Object.entries(current.parts).some(([key,p])=>!p.hidden&&(kindOf(key)==='sonar'||(uprightHeader(kindOf(key))&&p.holes)));
     camera.position.copy(controls.target).add(top?new T.Vector3(0,400,.5):
-      router?new T.Vector3(-58,166,410):car?new T.Vector3(-220,270,370):current.arm?new T.Vector3(-112,214,390):upright?new T.Vector3(-105,186,340):new T.Vector3(-75,330,193));
+      router?new T.Vector3(-58,166,410):garden?new T.Vector3(94,300,403):car?new T.Vector3(-220,270,370):current.arm?new T.Vector3(-112,214,390):upright?new T.Vector3(-105,186,340):new T.Vector3(-75,330,193));
     controls.update();
     camera.updateMatrixWorld();
     const size=bounds.applyMatrix4(camera.matrixWorldInverse).getSize(new T.Vector3());
-    camera.zoom=Math.min(canvas.clientWidth/(size.x+(router?70:12)),canvas.clientHeight/(size.y+(router?54:current.arm?26:12)));
+    camera.zoom=Math.min(canvas.clientWidth/(size.x+(router?70:12)),canvas.clientHeight/(size.y+(router?54:garden?48:current.arm?26:12)));
     fitZoom=camera.zoom;
     limitView();
     controls.maxZoom=Math.max(32,camera.zoom*4);
@@ -1029,6 +1238,8 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
   }
   const observer=new ResizeObserver(resize);
   observer.observe(canvas);
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)draw();},{signal:abort.signal});
+  reduced.addEventListener('change',()=>update(current),{signal:abort.signal});
   controls.addEventListener('change',()=>{
     limitView();
     cameraMoved();
@@ -1051,8 +1262,48 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       if(socket) wired.add(socket.part);
     }
     for(const group of Object.values(groups)) group.visible=false;
+    armKeys=next.arm?mountedServos(next):[];
+    pedestal=armOrigin(next);
+    if(next.arm&&!arm){
+      arm=makeArm(groups.servo.children[0]);
+      scene.add(arm.root);
+    }
+    if(arm){
+      arm.root.visible=!!next.arm;
+      arm.root.position.set(pedestal.x,0,pedestal.z);
+      arm.root.rotation.y=-(pedestal.turn??0)*Math.PI/2;
+      if(next.parts.armBase)groups.armBase=arm.root;
+      else delete groups.armBase;
+    }
     for(const [key,p] of Object.entries(next.parts)) {
       const part=kindOf(key);
+      if(!groups[key]&&part==='conveyor'){
+        const model=conveyorModel();conveyors.set(key,model);
+        groups[key]=model.group;register(key,model.group,false);
+      }
+      if(!groups[key]&&part==='waterPump'){
+        const spout=openPumpJet();
+        openJets.set(key,spout);
+        groups[key]=pumpModel().add(spout.jet);register(key,groups[key],false);
+      }
+      if(!groups[key]&&part==='waterTank'){
+        const tank=tankModel();tanks.set(key,tank);
+        groups[key]=tank.group;register(key,tank.group,false);
+      }
+      if(!groups[key]&&part==='waterHose'){
+        const hose=hoseModel();hoses.set(key,hose);
+        hose.shape(next,p);
+        groups[key]=hose.group;register(key,hose.group,false);
+      }
+      if(part==='waterBottle'&&!groups[key]){
+        const bottle=waterBottle();
+        bottles.set(key,{...bottle,shadow:bottleShadow(scene,bottle)});
+        groups[key]=new T.Group().add(bottle.root);register(key,groups[key],false);
+      }
+      if(part==='basil'&&!groups[key]){
+        const plant=basilModel(plants.values().next().value?.root);plants.set(key,plant);
+        groups[key]=plant.root;register(key,plant.root,false);
+      }
       if(isControllerModule(part)&&!groups[part]){
         groups[part]=controllerModel(part);
         groups[part].visible=false;
@@ -1101,7 +1352,9 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
         syncSolder(groups[key],perf,p.solder??[]);
       }
       if(!groups[key]) {
-        groups[key]=groups[part].clone(true);
+        // Each wettable probe owns its droplets and cable geometry.
+        if(isProbeKit(part))groups[key]=new T.Group().add(sensorModel(part));
+        else groups[key]=groups[part].clone(true);
         // A duplicated converter owns a separate live texture.
         groups[key].getObjectByName('Voltmeter')?.removeFromParent();
         register(key,groups[key],true);
@@ -1109,11 +1362,18 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       const group=groups[key];
       if(part==='router'&&!p.hidden)showRouter(group,p.router??routerDefaults(key),group.userData.uplink??false,group.userData.wps??false);
       prints.get(key)?.(p);
-      if(isProbeKit(part)&&!p.hidden)poseProbe(group,part,p,probeObstacles(next,key));
+      if(isProbeKit(part)&&!p.hidden)poseProbe(group,part,p,probeObstacles(next,key),soilAnchor(next,key));
       if(isSensor(part))poseSensor(group,part,p);
+      if(part==='waterTank')tanks.get(key)!.level(p);
+      if(part==='waterHose'&&!p.hidden)hoses.get(key)!.shape(next,p);
+      if(part==='waterBottle')bottles.get(key)!.level(waterLeft(p));
+      if(part==='basil')plants.get(key)!.moisture(soilMoisture(p),p.saucerMl);
+      if(isProbeKit(part)&&!p.hidden&&!rainHeads.has(key)){
+        rainHeads.set(key,rainModel(group.getObjectByName(probeHead)!,part==='soilProbe'));
+      }
       if(part==='resistor') resistorPaint.get(key)?.(p.resistance??defaultOhms,p.resistorWatts);
       group.visible=!p.hidden;
-      if(part==='servo'&&!armKeys.includes(key)) group.children[0].children.forEach(n=>n.visible=true);
+      if(hasCable(part)&&!p.hidden)poseCable(group,next,key);
       const flip=(part==='lcd'||part==='tcrt'||isCarrier(part)) && p.flipped;
       const player=part==='tbBridge'||part==='dfPlayer'||part==='stepStick'?key:p.reader&&kindOf(p.reader)==='dfPlayer'?p.reader:undefined;
       const playerY=player?dfHeight(next.parts[player],wired.has(player)):0;
@@ -1176,20 +1436,11 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       if(part==='sonar') group.children[0].position.y=p.holes?2.35:0;
       if(!p.hidden&&hasLeads(part))fitFreeLeads(group,part,p,wired.has(key));
     }
-    if(next.arm&&!arm){
-      arm=makeArm(groups.servo.children[0]);
-      arm.root.position.set(pedestal.x,0,pedestal.z);
-      scene.add(arm.root);
-    }
-    if(arm){
-      arm.root.visible=!!next.arm;
-      for(const key of armKeys){
-        const group=groups[key];
-        if(!group)continue;
-        for(const child of group.children[0].children){
-          child.visible=!next.arm||child.name.startsWith('Female');
-        }
-      }
+    syncBelts(next);
+    // Leave the cable and plug in the scene. The rig owns the SG90 bodies.
+    if(arm)for(const key of servos.keys()){
+      const integrated=armKeys.includes(key);
+      for(const child of groups[key].children[0].children)child.visible=!integrated;
     }
   }
   let rendered:Layout|undefined;
@@ -1201,7 +1452,10 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
   const lanes=new Map<number,T.Vector3[]>();
   const samplesByTube=new WeakMap<T.TubeGeometry,T.Vector3[]>();
   function update(next:Layout,preview?:{wire:Wire;point:T.Vector3}) {
-    if(current.parts!==next.parts) activeSockets=getSockets(next);
+    if(current.parts!==next.parts){
+      stream?.stop();
+      activeSockets=getSockets(next);
+    }
     const resized=current.matSize!==next.matSize;
     const edited=current.parts!==next.parts||resized;
     const previewId=preview?.wire.a??'';
@@ -1210,7 +1464,8 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     // if its source part was already wired at the same height.
     const stablePlug=previousPreview===previewId||!!(startPart&&(!previousPreview||!previewId)&&
       next.wires.some(w=>byId.get(w.a)?.part===startPart||byId.get(w.b)?.part===startPart));
-    const sameRouteInputs=rendered?.parts===next.parts && next.flat===rendered.flat && next.arm===rendered.arm &&
+    const clampChanged=(a:string,b:string)=>a!==b&&(isScrewTerminal(a)||isScrewTerminal(b));
+    const sameRouteInputs=!clampChanged(previewId,previousPreview)&&!clampChanged(preview?.wire.b??'',previewSocket)&&rendered?.parts===next.parts && next.flat===rendered.flat && next.arm===rendered.arm &&
       stablePlug && previousWires.length===next.wires.length &&
       next.wires.every((w,i)=>previousWires[i].a===w.a && previousWires[i].b===w.b && previousWires[i].solid===w.solid);
     const previous=current;
@@ -1225,7 +1480,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       armContacts.clear();
       obstacles=[];
       if(next.arm)for(const [key,p] of Object.entries(next.parts)){
-        if(p.hidden||armKeys.includes(key)||kindOf(key)==='parcel'||!groups[key]?.visible)continue;
+        if(p.hidden||key==='armBase'||armKeys.includes(key)||kindOf(key)==='parcel'||!groups[key]?.visible)continue;
         const b=new T.Box3().setFromObject(groups[key]);
         // The linkage stops keep the lowest finger above 42 mm.
         if(!b.isEmpty()&&b.max.y>=42)obstacles.push({key,min:[b.min.x,b.min.y,b.min.z],max:[b.max.x,b.max.y,b.max.z]});
@@ -1247,7 +1502,8 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       first++;
     }
     const reuse=preview&&previewSocket===preview.wire.b&&previousPreview===previewId&&first===next.wires.length&&sameRouteInputs&&dragRouter;
-    const route=reuse||(first<wires.length?flatRouter({...next,wires}):undefined);
+    const routing=preview?{...next,wires}:next;
+    const route=reuse||(first<wires.length?flatRouter(routing):undefined);
     dragRouter=preview?route:undefined;
     for(let i=0;!reuse&&route&&i<first;i++){
       const path=lanes.get(i);
@@ -1275,7 +1531,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       if(lines[i].parent!==parent)parent.add(lines[i],connectors[i*2],connectors[i*2+1]);
       const exit=(end:T.Group,id:string,point:T.Vector3)=>{
         const socket=byId.get(id);
-        const profile=wireEnd(next,wire,id);
+        const profile=wireEnd(routing,wire,id);
         const seat=profile?.seat;
         const dir=seat?new T.Vector3(seat.direction.x,seat.direction.y,seat.direction.z):new T.Vector3(0,1,0);
         end.quaternion.setFromUnitVectors(new T.Vector3(0,1,0),dir);
@@ -1298,7 +1554,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       const floating=!!preview&&i===next.wires.length;
       if(floating)route.preview();
       lines[i].castShadow=!floating;
-      const {points,lanes:lane,knots,motorLead}=jumperPath(next,wire,route,b);
+      const {points,lanes:lane,knots,motorLead}=jumperPath(routing,wire,route,b);
       connectors[i*2].visible=true;
       connectors[i*2+1].visible=!!wire.b&&!motorLead;
       if(!reuse)exit(connectors[i*2],wire.a,a);
@@ -1312,11 +1568,18 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       line.geometry.userData.knots=knots;
       if(parent!==scene&&!floating)driveTube(line.geometry);
     });
+    for(const [id,water] of rainHeads){
+      const p=next.parts[id],room=next.physics?.room;
+      if(!p||p.hidden)continue;
+      const fork=kindOf(id)==='soilProbe';
+      water.set(fork?(p.soilSeat?0:sensorValues('soilProbe',p)[0]):sensorValues('rainPlate',p,room)[0],
+        !fork&&!!room?.rain&&!reduced.matches);
+    }
     rendered=next;
     previousWires=next.wires;
     const transientOnly=first===next.wires.length&&sameRouteInputs&&!!(preview||previousPreview);
     previousPreview=previewId;previewSocket=preview?.wire.b??'';
-    if(transientOnly)draw();
+    if(transientOnly||sameRouteInputs&&previous.wires===next.wires&&!preview&&previous.physics!==next.physics)draw();
     else geometryChanged();
   }
 
@@ -1345,6 +1608,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     groups.sonar.add(sonar);
     groups.rgb.add(rgb);
     groups.servo.add(servo);
+    prepareServo(groups.servo);
     groups.lcd.add(lcd);
     for(const kind of Object.keys(boardSpecs) as BoardKind[]) buildBoard(groups[kind],kind);
     groups.mega.children[0].position.set(-50.8,3.6,26.67);
@@ -1450,7 +1714,14 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       if(kindOf(key)==='resistor') resistorPaint.set(key,resistorStripes(group.children[0],resistorLeads));
       group.traverse(node=>{
         if(!(node instanceof T.Mesh)) return;
+        if(part==='waterPump'||part==='waterTank'||part==='waterHose')return;
         node.castShadow=node.name!=='Router print'&&node.name!=='IC marking'&&node.name!=='LCD pixels'&&node.name!=='TFT pixels'&&node.name!=='OLED pixels'&&node.name!=='Header legend';
+        if(part==='basil'&&node.material.transparent){node.castShadow=false;return;}
+        if(part==='waterBottle'){
+          node.castShadow=!node.material.transparent;
+          node.receiveShadow=!node.material.transparent;
+          return;
+        }
         if(/^(Cast acrylic|Polished acrylic edge)/.test(node.material.name)){
           const edge=node.material.name.startsWith('Polished');
           node.castShadow=false;
@@ -1483,7 +1754,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
           if(copy)node.material=node.material.clone();
           node.material.name=name;
           const size=name==='Flash lamp'?8.8:name==='Blue indicator'?3.65:
-            name.startsWith('Relay ')?7.9:name.startsWith('Sensor')?4.85:5.6;
+            name.startsWith('Relay ')?10.4:name.startsWith('Sensor')?4.85:5.6;
           registerLamp(key,node,color,size);
         }
         if(kindOf(key)==='buck'||kindOf(key)==='relay'||isHolder(kindOf(key))) node.receiveShadow=true;
@@ -1598,8 +1869,22 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     const {direction}=jumperSeat(current.parts[s.part],s);
     point.x-=direction.x*3.78;
     point.z-=direction.z*3.78;
-    point.y=11.94;
+    point.y=lift(s.part,current.parts[s.part])+11.94;
     return Math.min(d,cursor.distanceTo(screen(point)));
+  }
+  // Treat the small gap between tines as part of the grab area. No invisible
+  // mesh, and a real hit on another object or on a wire always takes priority.
+  const forkRay=new T.Ray(),forkInverse=new T.Matrix4(),forkHit=new T.Vector3();
+  const forkPlane=new T.Plane(new T.Vector3(0,1,0),-1.8);
+  const forkOrigin=probeParts('soilProbe',{});
+  function betweenTines(key:string){
+    if(kindOf(key)!=='soilProbe'||current.parts[key].soilSeat)return;
+    const head=groups[key].getObjectByName(probeHead);
+    if(!head)return;
+    forkRay.copy(ray.ray).applyMatrix4(forkInverse.copy(head.matrixWorld).invert());
+    if(forkRay.intersectPlane(forkPlane,forkHit)&&Math.abs(forkHit.x-forkOrigin.x)<=4.1&&
+      forkHit.z>=forkOrigin.z+14&&forkHit.z<=forkOrigin.z+59)
+      return {probe:key,height:forkHit.applyMatrix4(head.matrixWorld).y,bend:undefined};
   }
   function nearest(e:PointerEvent) {
     const p=pointer(e);
@@ -1619,9 +1904,16 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       }
     }
     for(const [key,p] of Object.entries(current.parts)){
-      if(p.hidden||!isProbeKit(kindOf(key))||!groups[key]?.visible)continue;
+      const kind=kindOf(key);
+      if(p.hidden||!groups[key]?.visible)continue;
+      if(hasCable(kind)){
+        const front=ray.intersectObject(groups[key],true).find(h=>h.object.visible&&h.object.parent?.visible);
+        if(front&&cableHit(front.object)){canvas.style.cursor='grab';break;}
+        continue;
+      }
+      if(!isProbeKit(kind))continue;
       const hit=ray.intersectObject(groups[key],true)[0];
-      if(hit&&(hit.object.parent?.name===leadPair||hit.object.parent?.name===probeHead)){
+      if(hit?(hit.object.parent?.name===leadPair||hit.object.parent?.name===probeHead):betweenTines(key)){
         canvas.style.cursor='grab';
         break;
       }
@@ -1640,7 +1932,9 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     const radius=T.MathUtils.clamp(camera.zoom*1.85,14,34);
     const used=new Set<string>([start]);
     layout.wires.forEach((wire,i)=>{
-      if(i!==index) {used.add(wire.a);used.add(wire.b);}
+      if(i===index)return;
+      if(!isScrewTerminal(wire.a))used.add(wire.a);
+      if(!isScrewTerminal(wire.b))used.add(wire.b);
     });
     let closest='',distance=radius;
     for(const socket of candidates(radius)) {
@@ -1668,7 +1962,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     pointer(e);
     const hits=ray.intersectObjects(Object.values(groups).filter(g=>g.visible&&g!==groups[except??""]),true)
       .filter(h=>h.object.visible&&h.object.parent?.visible);
-    const hit=hits.find(h=>!(h.object instanceof T.Mesh)||!/^(Cast acrylic|Polished acrylic edge)/.test(h.object.material.name))??hits[0];
+    const hit=hits.find(h=>!(h.object instanceof T.Mesh)||!/^(Cast acrylic|Polished acrylic edge|Reservoir )/.test(h.object.material.name))??hits[0];
     return hit&&Object.keys(groups).find(k=>groups[k].getObjectById(hit.object.id));
   }
   function uprightReaderAt(e:PointerEvent){
@@ -1687,7 +1981,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       .filter(hit=>hit.object.visible && hit.object.parent?.visible);
     // Let users grab the motor through the transparent top sheet.
     const body=hits.find(hit=>!(hit.object instanceof T.Mesh)||
-      !/^(Cast acrylic|Polished acrylic edge)/.test(hit.object.material.name))??hits[0];
+      !/^(Cast acrylic|Polished acrylic edge|Reservoir )/.test(hit.object.material.name))??hits[0];
     const part=body && Object.keys(groups).find(key=>groups[key].getObjectById(body.object.id));
     if(part&&(kindOf(part)==='keypad'||kindOf(part)==='irRemote')&&body?.object.userData.keycap){
       return {button:part+':'+body.object.userData.keycap};
@@ -1706,7 +2000,17 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       .find(h=>h.object.visible&&h.object.parent?.visible);
     if(hit && lines.length===current.wires.length && (!body || hit.distance<body.distance)) {
       const endpoint=connectors.findIndex(c=>c===hit.object.parent);
-      if(endpoint>=0) return endpoint%2?current.wires[endpoint>>1]?.b:current.wires[endpoint>>1]?.a;
+      if(endpoint>=0){
+        const index=endpoint>>1,w=current.wires[index];
+        const id=endpoint%2?w.b:w.a;
+        // Drag an individual conductor to reroute it. Picking the screw
+        // itself starts another lead, even when the terminal is in use.
+        if(isScrewTerminal(id)){
+          if(nearby===id&&socketDistance(pointer(e),byId.get(id)!)<Math.min(7,camera.zoom*1.05))return id;
+          return {index,start:endpoint%2?w.a:w.b};
+        }
+        return id;
+      }
       const index=lines.findIndex(l=>l===hit.object);
       if(index>=0) {
         const wire=current.wires[index];
@@ -1740,10 +2044,36 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
         return {index,height,slot,replace};
       }
     }
+    if(!body&&!nearby)for(const [key,p] of Object.entries(current.parts)){
+      if(p.hidden||!groups[key]?.visible)continue;
+      const grab=betweenTines(key);
+      if(grab)return grab;
+    }
+    if(!nearby&&(!body||part&&kindOf(part)==='waterTank')){
+      for(const [id,p] of Object.entries(current.parts)){
+        if(p.hidden||!hasCable(kindOf(id))||!groups[id]?.visible)continue;
+        const close=nearCable(groups[id],ray.ray,Math.min(4,5/camera.zoom));
+        if(close){
+          const bend=cableHandle(close.object,close.point,camera.zoom,maxCableBends);
+          return {cable:id,bend,height:close.point.y};
+        }
+      }
+    }
+    if(part&&body&&hasCable(kindOf(part))){
+      const grip=cableHit(body.object);
+      if(grip){
+        // Keep the contacts available for wiring. The back of the housing
+        // moves the entire plug, while dragging the jacket edits the path.
+        if(grip==='end'&&nearby&&byId.get(nearby)?.part===part&&
+          socketDistance(pointer(e),byId.get(nearby)!)<Math.min(7,camera.zoom*2.4))return nearby;
+        const bend=grip==='bend'?cableHandle(body.object as T.Mesh<T.TubeGeometry>,body.point,camera.zoom,maxCableBends):undefined;
+        return {cable:part,bend,height:body.point.y};
+      }
+    }
     if(part&&body&&isProbeKit(kindOf(part))){
       const parent=body.object.parent?.name;
       if(parent===probeHead||parent===leadPair){
-        const bend=parent===leadPair?cableHandle(body.object as T.Mesh<T.TubeGeometry>,body.point,current.parts[part],camera.zoom):undefined;
+        const bend=parent===leadPair?cableHandle(body.object as T.Mesh<T.TubeGeometry>,body.point,camera.zoom):undefined;
         return {probe:part,bend,height:body.point.y};
       }
     }
@@ -1769,7 +2099,63 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     }
     return nearby || part;
   }
-  return {controls,fit,showMat,update,positionLabels,nearest,snapSocket,pick,pickPart,uprightReaderAt,ground,position,
+  return {controls,fit,showMat,update,positionLabels,
+    environmentPanel(open:boolean){
+      if(roomPanel!==open||(!open&&offset)){roomPanel=open;draw()}
+    },
+    nearest,snapSocket,pick,pickPart,uprightReaderAt,ground,position,
+    waterTarget(e:PointerEvent,source:string){
+      const hit=pickPart(e,source);
+      if(hit&&['basil','waterTank'].includes(kindOf(hit)))return hit;
+      for(const [key,p] of Object.entries(current.parts)){
+        if(p.hidden||p.soilSeat||!groups[key]?.visible)continue;
+        const spot=waterSpot(key,p);
+        if(!spot)continue;
+        const model=groups[key];
+        model.updateWorldMatrix(true,false);
+        const localRay=ray.ray.clone().applyMatrix4(new T.Matrix4().copy(model.matrixWorld).invert());
+        const pt=localRay.intersectPlane(new T.Plane(new T.Vector3(0,1,0),-spot.y),new T.Vector3());
+        if(!pt)continue;
+        const dx=Math.abs(pt.x-spot.x),dz=Math.abs(pt.z-spot.z);
+        if(kindOf(key)==='basil'?Math.hypot(dx,dz)<=spot.w:dx<=spot.w&&dz<=spot.d)return key;
+      }
+    },
+    // Level changes leave the wire routes, firmware and mechanical state intact.
+    updateWater(next:Layout){
+      if(!loaded||current.parts===next.parts)return;
+      current=next;
+      if(rendered)rendered=next;
+      for(const [id,tank] of tanks)if(tank.group.visible)tank.level(next.parts[id]);
+      for(const [id,hose] of hoses)if(hose.group.visible)hose.shape(next,next.parts[id]);
+      for(const [id,plant] of plants)if(plant.root.visible)plant.moisture(soilMoisture(next.parts[id]),next.parts[id].saucerMl);
+      for(const [id,water] of rainHeads){
+        const p=next.parts[id],room=next.physics?.room;
+        if(!p||p.hidden)continue;
+        const fork=kindOf(id)==='soilProbe';
+        water.set(fork?(p.soilSeat?0:sensorValues('soilProbe',p)[0]):sensorValues('rainPlate',p,room)[0],
+          !fork&&!!room?.rain&&!reduced.matches);
+      }
+      draw();
+    },
+    spill(id:string,ml:number,bottle=false){
+      spills.add(current,id,ml,bottle&&!reduced.matches?700:0);
+      draw();
+    },
+    pour(source:string,target:string,ml:number){
+      const mat=target==='mat';
+      if(mat)target=source;
+      const bottle=bottles.get(source),p=current.parts[target];
+      if(!bottle||!p||!groups[target]?.visible||reduced.matches)return;
+      const spot=mat?{x:46,z:0,y:0}:waterSpot(target,p);
+      if(!spot)return;
+      const kind=kindOf(target);
+      // Aim at the FC-28 electrode, clear of the gap between the tines.
+      const end=groups[target].localToWorld(new T.Vector3(spot.x+(kind==='soilProbe'?7.18:0),spot.y,spot.z));
+      stream??=waterStream(scene);
+      const view=kind==='basil'?camera.getWorldDirection(new T.Vector3()):undefined;
+      stream.play(groups[source],bottle,end,view,waterLeft(current.parts[source]),ml);
+      draw();
+    },
     routerLights(key:string,uplink:boolean,wps:boolean){
       const g=groups[key];
       if(!g?.visible||!current.parts[key]||(g.userData.uplink===uplink&&g.userData.wps===wps))return;
@@ -1777,11 +2163,15 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       showRouter(g,current.parts[key].router??routerDefaults(key),uplink,wps);
       draw();
     },
+    previewCable(next:Layout,key:string){
+      poseCable(groups[key],next,key);
+      geometryChanged();
+    },
     previewProbe(next:Layout,key:string){
       const kind=kindOf(key);
       if(!isProbeKit(kind))return;
       // Preview locally without rebuilding external wires or resetting a vehicle.
-      poseProbe(groups[key],kind,next.parts[key],probeObstacles(next,key));
+      poseProbe(groups[key],kind,next.parts[key],probeObstacles(next,key),soilAnchor(next,key));
       geometryChanged();
     },
     adjustTilt(next:Layout,key:string) {
@@ -1830,7 +2220,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     },
     resetMotion(key?:string){
       if(!key||key===trackedVehicle()?.key)resetFollow();
-      if(!key){driveTime=performance.now();}
+      if(!key){driveTime=performance.now();if(beltDrives.size){resetBelts();arm?.reset()}}
       for(const car of fleet.values()){
         if(key&&car.key!==key)continue;
         const drive=car.drive;
@@ -1948,12 +2338,12 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
         const lights=indicatorLights.get(s.key);
         if(!lights)continue;
         const {power,signal}=statusLevels(s,powered);
-        for(const {mesh,halo} of lights){
-          const m=mesh.material;
+        for(const lamp of lights){
+          const m=lamp.mesh.material;
           const level=Math.round(100*(m.name==='SensorPower'?power:signal))/100;
           if(m.emissiveIntensity===level*4)continue;
           m.emissiveIntensity=level*4;
-          halo.material.opacity=level*.78;
+          lamp.opacity=level*.78;
           draw();
         }
       }
@@ -1968,8 +2358,29 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       for(const d of displays)update(d.key,running&&d.power);
       for(const player of players)update(player.key,running&&player.powered&&player.busy);
     },
-    powerDevices(readings:PowerReading[],powered:boolean) {
+    powerDevices(readings:PowerReading[],powered:boolean,waterEnabled=powered) {
       readDrive(readings,powered);
+      if(beltDrives.size){
+        if(!powered&&changed('belts',0)){resetBelts();if(current.arm)arm?.reset()}
+        if(powered)changed('belts',1);
+        for(const [key,drive] of beltDrives){
+          const reading=readings.find(r=>r.key===key);
+          const speed=powered?beltSpeed(reading?.rpm??0):0;
+          if(drive.speed!==speed){drive.speed=speed;draw()}
+        }
+      }
+      if(openJets.size||flowing.size){
+        const before=[...flowing].join('/');
+        flowing.clear();
+        if(waterEnabled)for(const r of readings)if(r.kind==='waterPump'){
+          const route=pumpState(current,r.key,r);
+          if(route.flow&&route.source){
+            flowing.add(route.hose??r.key);flowing.add(route.source);
+            if(route.target)flowing.add(route.target);
+          }
+        }
+        if(before!==[...flowing].join('/'))draw();
+      }
       for(const [key,shaft] of axles)if(shaft.rpm&&(!powered||!readings.some(r=>r.key===key)))shaft.rpm=0;
       if(driving())draw();
       if(fleet.size&&changed('vehicle',Number(powered))&&!powered){
@@ -1992,10 +2403,10 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
           const light=powered?Math.min(1,Math.sqrt((r.indicatorMa??0)/3.15)):0;
           if(!changed('driver:'+r.key,Math.round(light*1000)))continue;
           draw();
-          for(const {mesh,halo} of indicatorLights.get(r.key)??[]){
-            mesh.material.emissiveIntensity=light*5;
-            halo.material.opacity=light*.94;
-            halo.scale.setScalar(4+light*3);
+          for(const lamp of indicatorLights.get(r.key)??[]){
+            lamp.mesh.material.emissiveIntensity=light*5;
+            lamp.opacity=light*.94;
+            lamp.diameter=4+light*3;
           }
         }
         if(r.kind==='buck') {
@@ -2014,7 +2425,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
           draw();
           for(const {mesh} of indicatorLights.get(r.key)??[]){
             const m=mesh.material;
-            m.emissiveIntensity=powered&&r.power&&(m.name==='Relay power lens'||r.enabled)?3.4:0;
+            m.emissiveIntensity=Number(relayLamp(m.name,powered,r.power,r.enabled));
           }
         }
       }
@@ -2041,7 +2452,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
         glow.spill.material.opacity=power*.20;
       }
     },
-    resetBoxes(){arm?.reset();geometryChanged();},
+    resetBoxes(){arm?.reset();resetBelts();},
     servoAngle(key:string) {
       return Math.round(servos.get(key)?.angle??90);
     },
@@ -2090,10 +2501,12 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     },
     dispose() {
       disposed=true;
+      drops?.dispose();
       abort.abort();
       clearTimeout(settling);
       cancelAnimationFrame(restoreFrame);
       cancelAnimationFrame(queued);
+      clearTimeout(breezeTimer);
       observer.disconnect();
       controls.dispose();
       arm?.dispose();

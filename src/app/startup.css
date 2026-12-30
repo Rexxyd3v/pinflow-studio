@@ -1,71 +1,136 @@
-.pf-intro {
+@import '@fontsource/ibm-plex-sans/latin-600.css';
+@import '@fontsource/ibm-plex-sans/latin-400.css';
+
+/* This is the only stylesheet on the initial navigation. */
+html:has(#launch), html:has(#opening) { background: #061315; }
+#opening { padding: 2rem; font: 16px 'IBM Plex Sans', sans-serif; color: #c2d9d6; }
+body { margin: 0; }
+#launch {
+  --inset: 9vw;
+  --mark: clamp(54px, 7.1vw, 132px);
+  --arrive: 650ms 110ms cubic-bezier(.62, 0, .13, 1) both;
   position: fixed;
   inset: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  width: 100%;
-  height: 100%;
-  max-width: none;
-  max-height: none;
+  z-index: 10000;
   overflow: hidden;
-  background: var(--nav);
-  color: var(--hi);
+  isolation: isolate;
+  background: #061315;
+  color: #f6fffb;
+  font: 400 16px/1.4 'IBM Plex Sans', sans-serif;
   user-select: none;
-  animation: pf-dismiss 200ms 1300ms ease-out both;
 }
-.pf-intro[open] { display: grid; place-items: center; }
-.pf-intro:focus-visible { outline: none; }
-.pf-intro::backdrop { background: transparent; }
-
-.pf-brand {
-  --logo-size: 1.38em;
-  --unfold: 540ms 420ms cubic-bezier(.72, 0, .14, 1) both;
-  display: flex;
-  align-items: center;
-  gap: .32em;
-  font: 600 clamp(26px, 6vw, 54px)/1.24 'IBM Plex Sans', 'Segoe UI', sans-serif;
-  letter-spacing: -.035em;
-  white-space: nowrap;
-  animation: pf-slide var(--unfold);
-}
-.pf-mark {
-  position: relative;
-  width: var(--logo-size);
-  height: var(--logo-size);
-  background: #103632;
-  border-radius: 23%;
-  color: #5ae5a3;
-}
-.pf-mark img, .pf-mark svg {
+#launch.leaving { animation: reveal-editor 180ms ease-out forwards; }
+@keyframes reveal-editor { to { opacity: 0; } }
+.launch-photo, .launch-photo img, .launch-photo::after {
   position: absolute;
   inset: 0;
   width: 100%;
   height: 100%;
 }
-.pf-mark img { opacity: .24; }
-.pf-mark path {
-  stroke-dasharray: 1;
-  animation: pf-trace 410ms cubic-bezier(.35, 0, .22, 1) both;
+.launch-photo {
+  transform-origin: 72% 50%;
+  animation: studio-push 1700ms cubic-bezier(.18,.6,.25,1) both;
 }
-.pf-mark path + path { animation-duration: 310ms; animation-delay: 100ms; }
-.pf-mark circle { animation: pf-contact 200ms 320ms ease-out both; }
-.pf-name { overflow: hidden; }
-.pf-name span { display: block; padding-right: .035em; animation: pf-reveal var(--unfold); }
-
-@keyframes pf-trace { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
-@keyframes pf-contact {
-  from { opacity: 0; }
-  35% { opacity: 1; fill: #e1fff1; }
-  to { fill: currentColor; }
+.launch-photo img { object-fit: cover; object-position: 72% 50%; }
+.launch-photo img + img { animation: power-on 1080ms 240ms ease-in-out both; }
+.launch-photo::after {
+  content: "";
+  background: linear-gradient(90deg, #061315fa 1%, #061315de 27%, #06131585 43%, transparent 61%),
+              linear-gradient(0deg, #030e10cb, transparent 28%);
 }
-/* Keep the mark centered at rest, then unfold the name from its right edge. */
-@keyframes pf-slide {
-  from { transform: translateX(calc(50% - var(--logo-size) / 2)); }
-  to { transform: translateX(0); }
+.launch-signature {
+  position: absolute;
+  left: var(--inset);
+  top: 50%;
+  transform: translateY(-50%);
+  display: grid;
+  grid-template-columns: var(--mark) auto;
+  align-items: center;
+  column-gap: calc(var(--mark) * .21);
+  animation: connect var(--arrive);
 }
-@keyframes pf-reveal {
-  from { transform: translateX(-100%); }
-  to { transform: translateX(0); }
+.launch-mark {
+  width: var(--mark);
+  height: var(--mark);
+  color: #5ae5a3;
 }
-@keyframes pf-dismiss { to { opacity: 0; } }
+.launch-word {
+  font-size: calc(var(--mark) * .94);
+  line-height: 1.1;
+  letter-spacing: -.035em;
+  font-weight: 600;
+  animation: word 450ms 365ms cubic-bezier(.33,0,.15,1) both;
+}
+.launch-caption {
+  grid-column: 1 / -1;
+  margin: .86em 0 0 .08em;
+  color: #c2d9d6;
+  font-size: clamp(17px, 1.82vw, 34px);
+  line-height: 1.25;
+  animation: subtitle 380ms 590ms cubic-bezier(.15,.7,.3,1) both;
+}
+.launch-controls {
+  position: absolute;
+  bottom: 5vh;
+  left: var(--inset);
+  right: 4vw;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  color: #bad2ce;
+  font-size: 14px;
+}
+.launch-controls [role=status] { animation: subtitle 220ms 1580ms both; }
+#launch button {
+  display: inline-flex;
+  align-items: center;
+  gap: .7em;
+  padding: 10px;
+  font: inherit;
+  color: inherit;
+  border: none;
+  background: none;
+  cursor: pointer;
+}
+#launch button:hover, #launch button:focus-visible { color: white; }
+#launch button:focus-visible { outline: 2px solid #5ae5a3; }
+#launch kbd { font: inherit; font-size: .9em; border: 1px solid #698481; padding: 1px 6px; border-radius: 4px; }
+@keyframes studio-push {
+  from { transform: scale(1.08); opacity: .38; }
+  48%, to { opacity: 1; }
+  to { transform: scale(1); }
+}
+@keyframes power-on {
+  0% { opacity: 0; }
+  23% { opacity: .96; }
+  40% { opacity: .52; }
+  59% { opacity: 1; }
+  100% { opacity: .9; }
+}
+@keyframes connect {
+  from { translate: calc(50vw - var(--inset) - var(--mark) / 2) calc(var(--mark) * .26); }
+  to { translate: 0 0; }
+}
+@keyframes word {
+  from { clip-path: inset(0 100% 0 0); opacity: .1; }
+  to { clip-path: inset(0); opacity: 1; }
+}
+@keyframes subtitle {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+@media (max-aspect-ratio: 5/4) {
+  #launch { --inset: 7vw; }
+  .launch-signature { top: 23%; animation: none; }
+  .launch-photo img { object-position: 76% 40%; }
+  .launch-photo::after { background: linear-gradient(#061315 5%, #061315c9 29%, transparent 50%, #06131582 88%); }
+}
+@media (max-width: 550px) {
+  #launch { --mark: 14vw; }
+  .launch-photo { top: 11%; height: 89%; }
+  .launch-photo img { object-position: 80% 50%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #launch { display: none; }
+  #launch * { animation: none !important; }
+}

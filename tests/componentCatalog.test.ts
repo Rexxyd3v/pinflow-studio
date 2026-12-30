@@ -35,6 +35,8 @@ test('Search includes group names, part numbers, and common aliases',()=>{
   const search=(s:string)=>allParts.filter(id=>matches(id,s));
   assert.deepEqual(search(' MICROCONTROLLER '),['uno','unoWifi','nano','mega','espDev','nodeMcu','wroomU','espCam','camMb','ovLens']);
   assert.deepEqual(search('servo'),['servo','pcaPwm']);
+  assert.deepEqual(search('irrigation'),['waterPump','waterBottle','waterTank','waterHose']);
+  assert.deepEqual(search('rectangular container'),['waterTank']);
   assert.deepEqual(search('ST7735'),['tft']);
   assert.deepEqual(search('L298N'),['lBridge']);
   assert.deepEqual(search('TB6612FNG'),['tbBridge']);

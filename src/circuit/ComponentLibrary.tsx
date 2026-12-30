@@ -70,9 +70,9 @@ export function ComponentLibrary({catalog,close,adding,startAdding,drag,clearGho
   function entry(item:Item){
     const name=partName(item);
     return <div className="part-row" key={item}>
-      <button className="part-pick" disabled={disabled} aria-label={name} title={name+(pinHints.has(item)?'\n'+pinHints.get(item):'')+'\nDrag or click to place'} aria-pressed={adding===item}
+      <button className="part-pick" disabled={disabled} aria-label={name} title={item==='lineTrack'?'Open the line tracer track editor':name+(pinHints.has(item)?'\n'+pinHints.get(item):'')+'\nDrag or click to place'} aria-pressed={adding===item}
           onPointerDown={e=>{
-            if(e.button!==0)return;
+            if(e.button!==0||item==='lineTrack')return;
             e.currentTarget.setPointerCapture(e.pointerId);
             startAdding(item);
           }}
@@ -86,7 +86,7 @@ export function ComponentLibrary({catalog,close,adding,startAdding,drag,clearGho
             const r=bounds();
             if(adding && e.clientX>=r.left && e.clientX<=r.right && e.clientY>=r.top && e.clientY<=r.bottom)drop(item,e);
           }}
-          onClick={e=>{if(!e.detail)startAdding(item)}}>
+          onClick={e=>{if(item==='lineTrack'||!e.detail)startAdding(item)}}>
         {item==='wire'?<Cable/>:<img src={thumbnail(item)} draggable={false} alt=""/>}
         <span>{name}{pinHints.has(item)&&<small>{pinHints.get(item)!.split(' · ')[0]}</small>}</span>
       </button>

@@ -15,6 +15,17 @@ for(const kind of Object.keys(sizes).filter(k=>!['espDev','nodeMcu'].includes(k)
     const rotated=rotatePart(initial,kind);
     assert.ok(rotated);
     const copy=duplicateSelection(rotated,[kind]);
+    if(kind==='armBase'){
+      assert.equal(copy,undefined);
+      const saved=parseBench(JSON.parse(JSON.stringify(rotated)));
+      assert.equal(saved.parts.armBase.turn,1);
+      for(const id of ['servo','servo2','servo3','servo4'])assert.equal(saved.parts[id].turn,1);
+      const removed=removePart(saved,kind);
+      assert.equal(removed.arm,undefined);
+      assert.ok(Object.values(removed.parts).every(p=>p.armJoint===undefined));
+      assert.ok(place(parseBench(removed),kind,{x:0,z:0}));
+      return;
+    }
     assert.ok(copy);
     const saved=parseBench(JSON.parse(JSON.stringify(copy.layout)));
     const id=copy.keys[0];

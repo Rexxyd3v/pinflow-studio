@@ -1,3 +1,4 @@
+import {roomLux} from '../circuit/room.ts';
 import {stampBridge,readBridge} from './dualBridge.ts';
 import {boostSpec} from '../circuit/controllerModules.ts';
 import {spread} from './physicalEffects.ts';
@@ -39,7 +40,10 @@ export function stampPart(key:string,kind:PowerPart,layout:Layout,controls:Contr
   }
   const [a,b,c,d,common,no]=(p.holes??terminals[kind].map(id=>pin(key,id))).map(net);
   const load=(a:string,b:string,ohms:number,suffix='')=>add({key:key+suffix,a,b,kind:'load',ohms,knee:0});
-  if(kind==='ttMotor'){
+  if(kind==='waterPump'){
+    // Approximate steady-state load for the 5–12 V pump, 200 mA at 5 V.
+    load(a,b,25);
+  } else if(kind==='ttMotor'||kind==='conveyor'){
     // Winding and back EMF, 6 V / 1.5 A at stall, 200 rpm nominal.
     const hot=charge[key+':burned']===1;
     const resistance=4*(1+.00393*((charge[key+':temperature']??25)-25));
@@ -71,7 +75,9 @@ export function stampPart(key:string,kind:PowerPart,layout:Layout,controls:Contr
       else add({key:key+':recover',a,b,kind:'diode',ohms:resistance,knee:3*count});
     }
   } else if(kind==='ldr') {
-    add({key,a,b,kind:'resistor',ohms:lightOhms(charge[key+':lux']??layout.physics?.light??p.lux??100),knee:0});
+    const light=roomLux(layout.physics);
+    const lux=light===undefined?p.lux??100:charge[key+':lux']??light;
+    add({key,a,b,kind:'resistor',ohms:lightOhms(lux),knee:0});
   } else if(kind==='diode') {
     const {ohms,knee}=diodeProfiles[p.diode??'1N5822'];
     add({key,a,b,kind,ohms,knee});
@@ -117,7 +123,10 @@ export function readPart(key:string,kind:PowerPart,layout:Layout,fault:string,
   const ma=current(key);
   const reading:PowerReading={key,kind,volts:v,ma,issue:''};
   if(kind==='lBridge'||kind==='tbBridge'){readBridge(kind,reading,p,next,diff,logic,current);return reading;}
-  if(kind==='ttMotor'){
+  if(kind==='waterPump'){
+    reading.issue=v<-.1?'Reversed pump leads':v>12.0001?'Above 12 V pump rating':v>.1&&v<4.9999?'Pump needs 5–12 V':'';
+    reading.enabled=!fault&&!reading.issue&&v>=4.9999&&ma>0;
+  } else if(kind==='ttMotor'||kind==='conveyor'){
     reading.issue=Math.abs(v)>6.01?'Above 6 V motor rating':'';
   } else if(kind==='driver'){
     const rail=diff(c,d);

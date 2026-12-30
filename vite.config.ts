@@ -2,6 +2,7 @@ import {defineConfig} from 'vite';
 import {packModel} from './scripts/pack-models.mjs';
 
 export default defineConfig({
+  optimizeDeps:{include:['@dimforge/rapier3d-compat']},
   plugins:[{
     name:'pinflow-models',apply:'build',
     async generateBundle(_,bundle){

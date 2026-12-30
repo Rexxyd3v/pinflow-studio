@@ -1,0 +1,78 @@
+.room-tool[data-narrow=true]>button span {display:none}
+.room-tool {display:flex}
+.room-panel {
+  position:absolute;bottom:calc(100% + 9px);right:0;width:min(354px,var(--room-width));max-height:var(--room-height);
+  container-type:inline-size;overflow:auto;overscroll-behavior:contain;border:1px solid var(--edge);border-radius:12px;
+  background:var(--panel);color:var(--text);box-shadow:var(--float-shadow);padding:0;
+  font-size:13px;font-weight:400;line-height:1.4;text-align:left;white-space:normal;
+}
+.room-panel header,.room-line,.room-line label,.plate-live>div {display:flex;align-items:center;gap:6px}
+.room-panel header {position:sticky;top:0;z-index:1;height:46px;background:var(--panel);padding:0 9px 0 14px}
+.room-panel header strong {font-size:15px;color:var(--hi)}
+.room-panel small {font-size:12px;color:var(--muted)}
+.room-panel header small {margin-right:auto}
+.room-panel .room-group {border-top:1px solid var(--line);padding:10px 14px;display:grid;gap:4px}
+.room-line>:first-child {margin-right:auto}
+.bench .room-panel button {font-size:13px;height:30px;min-width:30px;padding:0 7px;gap:5px}
+.bench .room-line button {min-width:73px;border:1px solid var(--line)}
+.room-panel button svg {width:15px;height:15px}
+.room-dial {display:grid;grid-template-columns:auto minmax(52px,1fr) 56px;align-items:center;gap:8px;min-height:31px}
+.room-group:has(.room-presets) .room-dial {grid-template-columns:min(36%,94px) minmax(40px,1fr) 56px}
+.room-presets {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:3px 0 5px}
+.bench .room-panel .room-presets button {
+  display:flex;flex-direction:column;height:auto;padding:3px 3px 4px;gap:4px;
+  border-radius:8px;border:1px solid transparent;font-size:12px;line-height:17px;
+}
+.bench .room-panel .room-presets button[aria-pressed=true] {border-color:var(--mint)}
+.room-presets span {
+  width:100%;height:43px;display:block;border-radius:5px;position:relative;overflow:hidden;
+  background:linear-gradient(155deg,#afccd4,#537c7f);
+  --orb:radial-gradient(circle at 36% 28%,white 2%,#dce6e6 28%,#7a939e 70%,#acbfbb);
+  --cast:7px;--spread:34px;
+}
+.room-presets span::before,.room-presets span::after {content:"";position:absolute;left:50%}
+.room-presets span::before {
+  width:var(--spread);height:11px;bottom:4px;transform:translateX(calc(-50% + var(--cast)));
+  background:radial-gradient(ellipse,#031626d9,transparent 70%);
+}
+.room-presets span::after {
+  width:25px;height:25px;bottom:9px;margin-left:-13px;border-radius:50%;
+  background:var(--orb);box-shadow:0 3px 3px -2px #0d172781;
+}
+.room-presets [data-light=Sunlight] span {
+  background:repeating-linear-gradient(120deg,#20384b70 0 4px,transparent 6px 27px,#20384b70 30px),
+    linear-gradient(155deg,#fff4c9,#73a99c 78%,#538887);
+  --orb:radial-gradient(circle at 24% 22%,white 4%,#fff4cc 34%,#84938c 61%,#345362 76%,#a4beb3);
+  --spread:54px;--cast:15px;
+}
+.room-presets [data-light=Sunset] span {
+  background:linear-gradient(30deg,#4e3754 12%,#bd6553 44%,#ffab61 69%,#ffe6bc);
+  --orb:radial-gradient(circle at 89% 33%,#fff3c6 0,#ffb869 20%,#c2684c 39%,#593755 66%,#946378);
+  --spread:56px;--cast:-16px;
+}
+.room-presets [data-light=Night] span {
+  background:linear-gradient(150deg,#245468,#051728 68%,#0c464b);
+  --orb:radial-gradient(circle at 34% 24%,#96e8ec,#408499 25%,#051a2b 64%,#05323f 76%,#6ffaff 84%);
+}
+@container (max-width:290px){.room-presets {grid-template-columns:repeat(2,minmax(0,1fr))}}
+.room-dial input {width:100%;margin:0;min-width:0;cursor:pointer;accent-color:var(--mint)}
+.room-dial input[aria-label="Light warmth"] {accent-color:#6186af}
+.room-dial input[aria-label="Light warmth"]::-webkit-slider-runnable-track {
+  height:7px;border-radius:6px;background:linear-gradient(to right,#e99549,#f3edcf,#6998cc);
+}
+.room-dial input[aria-label="Light warmth"]::-webkit-slider-thumb {margin-top:-4px}
+.room-panel .room-dial output {text-align:right;font-size:12px;color:var(--hi)}
+.room-line input[type=color] {width:39px;height:26px;padding:0 2px;background:var(--tile);border:1px solid var(--edge);border-radius:5px;cursor:pointer}
+.plate-live {padding:7px 10px;border-radius:6px;background:var(--tile);color:var(--text);font:12px var(--mono)}
+.plate-live>div {justify-content:space-between;min-height:23px}
+.plate-live strong[data-active=true] {color:var(--mint)}
+@media(max-height:680px) {
+  .room-panel header {height:38px}
+  .room-panel .room-group {gap:2px;padding-block:6px}
+  .room-panel .room-dial {min-height:28px}
+}
+.room-tool[data-narrow=true] .room-panel header small {display:none}
+.room-tool[data-narrow=true] .room-panel header strong {margin-right:auto}
+.room-tool[data-narrow=true] .room-dial {gap:4px}
+.room-tool[data-narrow=true] .room-panel .room-group {padding-inline:9px}
+.room-tool[data-narrow=true] .room-line {flex-wrap:wrap}

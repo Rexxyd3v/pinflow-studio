@@ -1,6 +1,7 @@
 import {kindOf,localPoint,worldPoint,type Layout,type Point} from '../circuit/bench.ts';
 import {sensorValues,tcrtSpec} from '../electronics/sensors.ts';
 import type {Pose} from './robotMotion.ts';
+import {customCourse,type TrackDesign,type Course,type TrackSample} from './trackDesign.ts';
 import type {MatSize} from '../circuit/mat.ts';
 
 // Tangent points of the straights are derived from the bend radii, in mm.
@@ -17,12 +18,19 @@ const compact:Corner[]=[
   [-458,248,170],[-458,-248,150],[-225,-248,164],
   [0,6,170],[222,-248,168],[458,-248,150],[458,40,155],[232,248,168]
 ];
-type Sample={x:number;z:number;nx:number;nz:number;bend:number};
-function course(size:MatSize){
+function layoutCorners(size:MatSize){
   const small=size==='60x40'||size==='90x60'||size==='120x80';
   const scale=size==='60x40' ? .39 : size==='90x60' ? .68 : 1;
   const corners=small?compact:circuit;
-  const path:Sample[]=[];
+  return {corners,scale,small};
+}
+export function templateTrack(size:MatSize):TrackDesign{
+  const {corners,scale}=layoutCorners(size);
+  return {points:corners.map(([x,z])=>({x:x*scale,z:z*scale})),closed:true,width:16.6};
+}
+function course(size:MatSize):Course{
+  const {corners,scale,small}=layoutCorners(size);
+  const path:TrackSample[]=[];
   corners.forEach(([x,z,r],i)=>{
     const [ax,az]=corners[(i+corners.length-1)%corners.length], [bx,bz]=corners[(i+1)%corners.length];
     const a=Math.atan2(z-az,x-ax),b=Math.atan2(bz-z,bx-x);
@@ -39,20 +47,34 @@ function course(size:MatSize){
     }
   });
   const start={x:small?0:-286,z:corners[0][1]*scale};
-  return {path,start,line:8.3,verge:Math.min(80,108*scale)};
+  return {path,start,closed:true,line:8.3,verge:Math.min(80,108*scale)};
 }
 const courses=new Map<MatSize,ReturnType<typeof course>>();
-export function lineTrack(size:MatSize='full'){
+const variants=new WeakMap<TrackDesign,Map<MatSize,Course>>();
+export function lineTrack(size:MatSize='full',design?:TrackDesign):Course{
   if(!courses.has(size))courses.set(size,course(size));
-  return courses.get(size)!;
+  const preset=courses.get(size)!;
+  if(!design)return preset;
+  let sizes=variants.get(design);
+  if(!sizes){sizes=new Map();variants.set(design,sizes)}
+  const cached=sizes.get(size);
+  if(cached)return cached;
+  // Editing just the width must preserve the precisely tuned example turns.
+  const original=templateTrack(size).points;
+  const matches=design.closed&&design.points.length===original.length&&
+    original.every(({x,z},i)=>x===design.points[i].x&&z===design.points[i].z);
+  const result=matches?{...preset,line:design.width/2}:customCourse(size,design);
+  sizes.set(size,result);
+  return result;
 }
 
-export function surfaceReflection(at:Pick<Point,'x'|'z'>,size?:MatSize){
-  const {path,line,verge}=lineTrack(size);
-  let best=(verge+4)**2,prev=path[path.length-1];
-  for(const end of path){
+export function surfaceReflection(at:Pick<Point,'x'|'z'>,size?:MatSize,design?:TrackDesign){
+  const {path,line,verge,closed}=lineTrack(size,design);
+  let best=(verge+4)**2,prev=closed?path[path.length-1]:path[0];
+  for(let i=closed?0:1;i<path.length;i++){
+    const end=path[i];
     const dx=end.x-prev.x,dz=end.z-prev.z,x=at.x-prev.x,z=at.z-prev.z;
-    const t=Math.max(0,Math.min(1,(x*dx+z*dz)/(dx*dx+dz*dz)));
+    const t=Math.max(0,Math.min(1,(x*dx+z*dz)/(dx*dx+dz*dz||1)));
     best=Math.min(best,(x-t*dx)**2+(z-t*dz)**2);
     prev=end;
   }
@@ -65,10 +87,10 @@ export function surfaceReflection(at:Pick<Point,'x'|'z'>,size?:MatSize){
 export function sampleTrack(layout:Layout,p:Point,pose?:Pose){
   if(p.flipped||p.support)return 0;
   const eye=worldPoint(p,{x:0,z:tcrtSpec.eyeZ});
-  if(!pose||!p.deck)return surfaceReflection(eye,layout.matSize);
+  if(!pose||!p.deck)return surfaceReflection(eye,layout.matSize,layout.physics?.trackDesign);
   const {x,z}=localPoint(layout.parts[p.deck],eye);
   const c=Math.cos(pose.angle),s=Math.sin(pose.angle);
-  return surfaceReflection({x:pose.x+c*x-s*z,z:pose.z+s*x+c*z},layout.matSize);
+  return surfaceReflection({x:pose.x+c*x-s*z,z:pose.z+s*x+c*z},layout.matSize,layout.physics?.trackDesign);
 }
 
 export function trackFeedback(layout:Layout,deck:string,pose:Pose,state:Record<string,number>){

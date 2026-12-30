@@ -1,13 +1,15 @@
+import {roomInput,type Room} from './room';
 import {useRef} from 'react';
 import {isProbeKit,scaleRatings,sensors,sensorValues,type SensorOptions,type SensorKind} from '../electronics/sensors';
 import type {solveDC} from '../electronics/dc';
 
-export function SensorMonitor({kind,point,reading,change,powered,onTrack}:{
+export function SensorMonitor({kind,point,reading,change,powered,onTrack,room}:{
+  room?:Room;
   onTrack?:boolean;
   kind:SensorKind;point:SensorOptions & {holes?:string[]};reading?:ReturnType<typeof solveDC>['sensorReadings'][number];
   change:(patch:SensorOptions,remember?:boolean)=>void;powered:boolean;
 }){
-  const s=sensors[kind],values=sensorValues(kind,point),editing=useRef(false);
+  const s=sensors[kind],values=sensorValues(kind,{...point,waterFilm:undefined}),editing=useRef(false);
   function update(index:number,value:number,remember=true){
     const sense=values.slice();sense[index]=value;change({sense},remember);
   }
@@ -29,6 +31,13 @@ export function SensorMonitor({kind,point,reading,change,powered,onTrack}:{
     {kind==='hxAmp'&&powered&&reading?.enabled&&reading.outputs.length===1&&<strong>Check excitation and the A or B signal pair.</strong>}
     {s.fields.map(({name,min,max,step,unit},i)=>{
       if(kind==='tcrt'&&i===0&&onTrack)return <p key={name}>Track reflectance · {reading?.values[0]??0}%</p>;
+      if(kind==='soilProbe'&&point.soilSeat&&i===0)return null;
+      if(kind==='rainPlate'&&point.waterFilm!==undefined&&i===0)return <div key={name}>
+        <p>Wet surface · {sensorValues(kind,point,room)[0]}% · Simulated</p>
+        <button onClick={()=>change({waterFilm:undefined,sense:[0,values[1]]})}>Wipe plate</button>
+      </div>;
+      const shared=roomInput(kind,i,room);
+      if(shared!==undefined)return <p key={name}>{name} · {shared}{unit} · Environment</p>;
       const v=values[i];
       if(kind==='loadCell'){
         if(i===1)return null;
@@ -48,11 +57,14 @@ export function SensorMonitor({kind,point,reading,change,powered,onTrack}:{
           onChange={e=>{update(i,e.currentTarget.valueAsNumber,!editing.current);editing.current=e.currentTarget.matches(':active')}}/>
       </label>;
     })}
+    {kind==='rainPlate'&&<p>Adjust weather in Environment. DO goes LOW at the trip point.</p>}
     {kind==='joystick'&&<button onClick={()=>change({sense:[0,0,0]})}>Center stick</button>}
+    {kind==='soilProbe'&&<p>AO drops as moisture rises. On Uno R3 and Nano, A0 reads 1023 when dry and 0 when saturated at 5 V.</p>}
+    {kind==='soilProbe'&&!point.soilSeat&&<p>Drag the fork onto the soil in a potted basil plant to read its moisture.</p>}
     {isProbeKit(kind)&&<>
       <p>Drag either wire to bend the pair. Drag the probe to move it, or the blue board to move the whole kit.</p>
       <button disabled={!point.probeBends} onClick={()=>change({probeBends:undefined})}>Reset cable</button>
-      <button disabled={!point.probeOffset} onClick={()=>change({probeOffset:undefined,probeBends:undefined})}>Reset probe position</button>
+      <button disabled={!point.probeOffset&&!point.soilSeat} onClick={()=>change({probeOffset:undefined,probeBends:undefined})}>{point.soilSeat?'Remove from soil':'Reset probe position'}</button>
     </>}
     {kind==='infrared'&&<button disabled={!powered||!reading?.enabled} onClick={()=>change({remotePress:(point.remotePress??0)+1})}>Send NEC signal</button>}
     {kind==='motionImu'&&<p>I²C · 0x68 or 0x69 with AD0 high. Roll and pitch tilt the gravity vector.</p>}

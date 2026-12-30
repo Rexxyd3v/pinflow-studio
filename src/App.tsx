@@ -1,5 +1,7 @@
 import keypadSketch from '../examples/Uno-Keypad/Uno-Keypad.ino?raw';
-import {keypadExample,scaleExample} from './circuit/bench.ts';
+import {irrigationExample} from './circuit/irrigation.ts';
+import rainSketch from '../examples/Uno-Rain.ino?raw';
+import {keypadExample,scaleExample,rainExample} from './circuit/bench.ts';
 import scaleSketch from '../examples/Uno-HX711/Uno-HX711.ino?raw';
 import routerSketch from '../examples/ESP32-Router/ESP32-Router.ino?raw';
 import {routerDefaults} from './preview/radio/router.ts';
@@ -26,7 +28,8 @@ import gestureSketch from '../examples/ESP32-CAM-Gestures/ESP32-CAM-Gestures.ino
 import gestureLcdSketch from '../examples/ESP32-CAM-Gestures-LCD/ESP32-CAM-Gestures-LCD.ino?raw';
 import cameraSketch from '../examples/ESP32-CAM/ESP32-CAM.ino?raw';
 import {cameraKit,gestureLcdKit,place as placePart} from './circuit/bench';
-import {armCircuit,armSketch,armKeys,jointNames} from './robotics/robotArm';
+import {mountedServos} from './robotics/armMount';
+import {armCircuit,armSketch,jointNames} from './robotics/robotArm';
 import {useConfirmation} from './app/ConfirmAction';
 import {ReleaseNotice} from './app/ReleaseNotice';
 
@@ -461,6 +464,17 @@ export function App() {
     if(example==='spi') return openHybridExample('SPI');
     if(example==='wireless') return openWirelessExample();
     try {
+      if(example==='irrigation'){
+        load({...blankProject('uno'),name:'Plant irrigation',circuit:irrigationExample(),view:'circuit'},
+          null,'Run simulation to water the basil. Select the tank to refill or the hose to change its outlet.');
+        return true;
+      }
+      if(example==='rain'){
+        load({...createProject('Rain garden','uno',cppWorkspace(rainSketch)),code:rainSketch,
+          circuit:rainExample(),view:'circuit',activePart:'uno'},
+          null,'Drag the bottle onto the soil or FC-37. Run simulation to see the plate reading.');
+        return true;
+      }
       if(example==='scale'){
         load({...createProject('HX711 · 5 kg scale','uno',cppWorkspace(scaleSketch)),code:scaleSketch,
           circuit:scaleExample(),view:'circuit',activePart:'uno',requiredLibraries:['HX711 Arduino Library']},
@@ -1105,7 +1119,7 @@ void loop() {
             {snapshot?.epoch===projectEpoch&&snapshot.image?<img src={snapshot.image} alt="Return to circuit"/>:<><CircuitBoard/>{partCount(layout)} parts · {layout.wires.length} wires</>}
           </button>
           {layout.arm&&<section className="servo-links"><h3>Servo connections</h3>
-            {armKeys.map((id,i)=>{
+            {mountedServos(layout).map((id,i)=>{
               const sig=socketId(id,'SERVO SIG');
               const link=layout.wires.find(w=>w.a===sig||w.b===sig);
               return <div key={id}><Gauge/>{jointNames[i]}<code>{link?(link.a===sig?link.b:link.a):'Open'}</code></div>

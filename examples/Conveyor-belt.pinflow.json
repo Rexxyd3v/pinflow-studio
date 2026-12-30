@@ -1,0 +1,84 @@
+{
+  "formatVersion": 1,
+  "name": "Conveyor belt",
+  "board": "uno",
+  "boardConfiguration": {
+    "fqbn": "arduino:avr:uno"
+  },
+  "view": "circuit",
+  "workspace": {},
+  "code": "// DC power example. Reverse the motor leads to reverse the belt.\nvoid setup() {}\nvoid loop() {}\n",
+  "pinConfiguration": {},
+  "requiredLibraries": [],
+  "metadata": {
+    "createdAt": "2026-12-30T10:21:15.492Z",
+    "updatedAt": "2026-12-30T10:21:15.492Z"
+  },
+  "circuit": {
+    "parts": {
+      "uno": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "breadboard": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "resistor": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "led": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "conveyor": {
+        "motorStop": false,
+        "x": 0,
+        "z": -50
+      },
+      "battery": {
+        "x": 80,
+        "z": 83,
+        "turn": 2
+      },
+      "parcel": {
+        "x": -106,
+        "z": -50,
+        "turn": 0,
+        "support": "conveyor",
+        "rise": 60
+      },
+      "parcel2": {
+        "x": -56,
+        "z": -50,
+        "turn": 0,
+        "support": "conveyor",
+        "rise": 60
+      },
+      "parcel3": {
+        "x": -7,
+        "z": -50,
+        "turn": 0,
+        "support": "conveyor",
+        "rise": 60
+      }
+    },
+    "wires": [
+      {
+        "a": "BAT +",
+        "b": "BELT +",
+        "color": "#ed422e"
+      },
+      {
+        "a": "BAT −",
+        "b": "BELT −",
+        "color": "#24272c"
+      }
+    ]
+  }
+}

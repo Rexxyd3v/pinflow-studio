@@ -8,7 +8,7 @@ const exampleGroups = [
     ['blink','Blink example'], ['power','5V example'], ['nano','Arduino Nano Blink'],
     ['unoWifi','UNO R4 WiFi · Heartbeat'],
     ['keypad','Uno · 4×4 keypad'],
-    ['scale','Uno · HX711 scale'],
+    ['scale','Uno · HX711 scale'], ['rain','Uno · Rain garden'], ['irrigation','Water pump · Irrigation'],
     ['mega','Mega 2560 · Blink D53'], ['espDev','ESP32 DevKit Blink'], ['nodeMcu','NodeMCU Blink'],
   ]],
   ['LCD displays', [

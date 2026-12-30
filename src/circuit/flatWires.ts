@@ -37,10 +37,19 @@ function terrain(layout:Layout) {
       const back=worldPoint(p,{x:0,z:-60});
       surfaces.push({...back,w:(p.turn??0)%2?9:w,d:(p.turn??0)%2?d:9,top:194+lift(key,p),cost:90});
     }
+    else if(kind==='waterTank')add(w,d,56,60);
+    else if(kind==='waterHose'){
+      if(!p.pumpId&&!p.outletId)add(w,d,8.2,10);
+    }
+    else if(kind==='waterPump'){
+      contactBoxes(key,p).forEach((box,i)=>surfaces.push({...box,top:i?4:lift(key,p)+48,cost:20}));
+    }
     else if(kind==='irRemote')add(w,d,7.5,50);
     else if(kind==='keypad')contactBoxes(key,p).forEach((box,i)=>
       surfaces.push({...box,top:(i?3.3:1.4)+lift(key,p),cost:i?8:50}));
     else if(kind==='scalePan'||kind==='scaleBase')add(w,d,topOf(key,p)-lift(key,p),30);
+    else if(kind==='conveyor')contactBoxes(key,p).forEach((box,i)=>
+      surfaces.push({...box,top:i?60:65,cost:50}));
     else if(kind==='parcel')add(w,d,54,45);
     else if(isChassis(key))add(w,d,deckTop,0);
     // The axle sits under the deck, but the tread sweeps above it.
@@ -73,8 +82,9 @@ function terrain(layout:Layout) {
       add(w,d,12.5,2.5);
       add(w-4,d-6,16,5);
     } else if(kind==='servo') {
-      const centre=worldPoint(p,{x:0,z:-3});
-      surfaces.push({...centre,w:(p.turn??0)%2?11:18,d:(p.turn??0)%2?18:11,top:38+lift(key,p),cost:15});
+      const boxes=contactBoxes(key,p),body=boxes[0],plug=boxes.at(-1)!;
+      if(p.armJoint===undefined&&(!layout.arm||layout.parts.armBase||!/^servo[234]?$/.test(key)))surfaces.push({...body,top:38+lift(key,p),cost:15});
+      surfaces.push({...plug,top:3.3+lift(key,p),cost:10});
     }
     else if(isHolder(kind)) add(w,d,20.5,16);
     else if(kind==='driver')add(w,d,12,16);
@@ -147,9 +157,28 @@ export function wireEnd(layout:Layout,wire:Wire,id:string){
   if(!socket||!base)return;
   const seat=jumperSeat(base,socket);
   const dir=seat.direction;
+  // A shared screw cage takes stripped ends instead of overlapping plug
+  // housings. Pack the conductors in the local plane of the terminal mouth.
+  let shared=false;
+  if(socket.entry==='clamp'){
+    let count=0,slot=0;
+    for(const other of layout.wires)if(other.a===id||other.b===id){
+      if(other===wire||other.a===wire.a&&other.b===wire.b)slot=count;
+      count++;
+    }
+    if(count>1){
+      shared=true;
+      const cols=Math.ceil(Math.sqrt(count)),rows=Math.ceil(count/cols);
+      const pitch=Math.min(1.76,2.1/(cols-1));
+      const width=Math.min(cols,count-Math.floor(slot/cols)*cols);
+      const side=(slot%cols-(width-1)/2)*pitch;
+      seat.x+=dir.z*side;seat.z-=dir.x*side;
+      seat.y+=((rows-1)/2-Math.floor(slot/cols))*pitch;
+    }
+  }
   // A bare conductor can enter a socket, drilled pad or screw terminal.
   // Exposed male headers still need a female adapter.
-  const bare=socket.leg!==undefined||kindOf(socket.part)==='loadCell'||!!wire.solid&&!seat.female;
+  const bare=shared||socket.leg!==undefined||kindOf(socket.part)==='loadCell'||!!wire.solid&&!seat.female;
   let space=Infinity;
   // A single row of downward headers exits towards the short PCB edge.
   // Splitting the row laterally puts the middle wire inside its neighbours.
@@ -280,7 +309,7 @@ export function flatRouter(layout:Layout) {
     if(!base)return [];
     const {seat,length:reach,elbow,extension}=wireEnd(layout,w,id)!;
     const d=seat.direction;
-    if(!d.y){
+    if(!d.y&&s.entry!=='clamp'){
       const column=s.part+' '+cell(seat.x,seat.z);
       const row=columns.get(column)??[];
       row.push({id,y:seat.y,limit:extension});

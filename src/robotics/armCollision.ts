@@ -1,3 +1,4 @@
+import type {Point} from '../circuit/bench.ts';
 import {armPose,pedestal} from './robotArm.ts';
 
 type XYZ=[number,number,number];
@@ -16,10 +17,11 @@ function intersects(a:XYZ,b:XYZ,r:number,box:Obstacle){
   return true;
 }
 
-function contact(angles:number[],boxes:Obstacle[]){
+function contact(angles:number[],boxes:Obstacle[],base:Point){
   const {yaw,bx,by,cx,cy,grip}=armPose(angles);
-  const c=Math.cos(yaw),s=Math.sin(yaw);
-  const at=(x:number,y:number,z:number):XYZ=>[pedestal.x+c*x+s*z,y,pedestal.z-s*x+c*z];
+  const angle=yaw-(base.turn??0)*Math.PI/2;
+  const c=Math.cos(angle),s=Math.sin(angle);
+  const at=(x:number,y:number,z:number):XYZ=>[base.x+c*x+s*z,y,base.z-s*x+c*z];
   const links:[XYZ,XYZ,number][]=[[at(cx,cy,0),at(cx-33,cy-17,0),15]];
   for(const sign of [-1,1]){
     const z=sign*35;
@@ -37,23 +39,23 @@ function contact(angles:number[],boxes:Obstacle[]){
 
 // Advance each joint in substeps. At 250 mm reach a 0.2 degree step
 // travels < 0.9 mm, covered by the 1 mm margin even for thin obstacles.
-export function sweepArm(from:number[],target:number[],boxes:Obstacle[]){
+export function sweepArm(from:number[],target:number[],boxes:Obstacle[],base=pedestal){
   const angles=[...from],blocked=new Map<number,string>();
   const travel=target.map((v,i)=>v-from[i]);
   const count=Math.ceil(Math.max(...travel.map(Math.abs))/.2);
   if(!boxes.length||!count)return {angles:target,blocked};
   // A part placed inside an existing pose must be escapable.
-  const initial=boxes.filter(b=>contact(from,[b]));
+  const initial=boxes.filter(b=>contact(from,[b],base));
   let active=boxes.filter(b=>!initial.includes(b));
   for(let step=1;step<=count;step++){
     for(let i=0;i<4;i++){
       if(!travel[i]||blocked.has(i))continue;
       const old=angles[i];
       angles[i]=step===count?target[i]:from[i]+travel[i]*step/count;
-      const obstruction=contact(angles,active);
+      const obstruction=contact(angles,active,base);
       if(obstruction){angles[i]=old;blocked.set(i,obstruction);}
       else if(initial.length){
-        for(let j=initial.length-1;j>=0;j--)if(!contact(angles,[initial[j]]))active.push(...initial.splice(j,1));
+        for(let j=initial.length-1;j>=0;j--)if(!contact(angles,[initial[j]],base))active.push(...initial.splice(j,1));
       }
     }
   }

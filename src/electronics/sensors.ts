@@ -1,3 +1,4 @@
+import {roomInput,type Room} from '../circuit/room.ts';
 // Module geometry in mm. Pin order is left to right at the connector edge.
 type Dial={name:string;min:number;max:number;value:number;unit:string;step:number};
 const dial=(name:string,value:number,min=0,max=100,unit='%',step=1):Dial=>({name,min,max,value,unit,step});
@@ -51,7 +52,16 @@ export type ProbeKind='soilProbe'|'rainPlate';
 export const isProbeKit=(kind:string):kind is ProbeKind=>kind==='soilProbe'||kind==='rainPlate';
 type XZ={x:number;z:number};
 // Probe displacement and cable bends are relative to the kit, never the camera.
-export type SensorOptions={sense?:number[];remotePress?:number;probeOffset?:XZ;probeBends?:XZ[]};
+export type SoilSeat=XZ & {pot:string};
+export type SensorOptions={sense?:number[];remotePress?:number;probeOffset?:XZ;probeBends?:XZ[];soilSeat?:SoilSeat;soilMoisture?:number;waterFilm?:number};
+export const soilHeight=81;
+export const soilMoisture=(pot:SensorOptions)=>pot.soilMoisture??sensors.soilProbe.fields[0].value;
+
+// The pot provides the moisture input, while the FC-28 keeps its own comparator setting.
+export function soilInput(p:SensorOptions,parts:Record<string,SensorOptions>){
+  const pot=p.soilSeat&&parts[p.soilSeat.pot];
+  return pot?{...p,sense:[soilMoisture(pot),sensorValues('soilProbe',p)[1]]}:p;
+}
 export const maxProbeBends=32;
 export const bareSensors=['dhtWhite','dallas','infrared'] as const;
 export type BareSensor=typeof bareSensors[number];
@@ -73,6 +83,8 @@ export function probeParts(kind:ProbeKind,p:SensorOptions){
     [x-w,x+w,z,z+(soil?64:40)],[x-2.54,x+2.54,z-12.25,z]
   ];
   const auto={x:(x+bx)/2,z:Math.min(-header.z+3.5,z-22,bz-22)};
+  // An inserted fork occupies the soil, not a second rectangle on the mat.
+  if(soil&&p.soilSeat)boxes.length=2;
   return {x,z,bx,bz,boxes,auto};
 }
 export const sensorKinds=Object.keys(sensors) as SensorKind[];
@@ -80,10 +92,21 @@ export const isSensor=(k:string):k is SensorKind=>Object.hasOwn(sensors,k);
 export function sensorMap<T>(fn:(k:SensorKind)=>T){
   return Object.fromEntries(sensorKinds.map(k=>[k,fn(k)])) as Record<SensorKind,T>;
 }
-export function sensorValues(k:SensorKind,p:SensorOptions){
-  return sensors[k].fields.map((s,i)=>p.sense?.[i]??s.value);
+export function sensorValues(k:SensorKind,p:SensorOptions,room?:Room){
+  const values=sensors[k].fields.map((s,i)=>roomInput(k,i,room)??p.sense?.[i]??s.value);
+  // Water poured onto a single plate does not make it rain over the whole bench.
+  if(k==='rainPlate'&&p.waterFilm!==undefined)values[0]=Math.max(values[0],p.waterFilm);
+  return values;
 }
 export function validSensor(kind:string,p:SensorOptions){
+  if(p.waterFilm!==undefined&&(kind!=='rainPlate'||!Number.isInteger(p.waterFilm)||p.waterFilm<0||p.waterFilm>100))return false;
+  if(p.soilMoisture!==undefined&&(kind!=='basil'||!Number.isInteger(p.soilMoisture)||p.soilMoisture<0||p.soilMoisture>100))return false;
+  if(p.soilSeat!==undefined){
+    const s=p.soilSeat;
+    if(kind!=='soilProbe'||!s||typeof s.pot!=='string'||!Number.isFinite(s.x)||!Number.isFinite(s.z))return false;
+    const radius=Math.hypot(s.x,s.z);
+    if(radius<15.99||radius>31.01)return false;
+  }
   if(p.probeOffset!==undefined||p.probeBends!==undefined){
     const valid=(v:XZ)=>!!v&&Number.isFinite(v.x)&&Number.isFinite(v.z)&&Math.max(Math.abs(v.x),Math.abs(v.z))<=1e5;
     if(!isProbeKit(kind)||p.probeOffset!==undefined&&!valid(p.probeOffset))return false;
@@ -101,8 +124,8 @@ export function validSensor(kind:string,p:SensorOptions){
   });
 }
 
-export function sensorOutput(k:SensorKind,p:SensorOptions,supply:number,held=false){
-  const [a,b,c]=sensorValues(k,p),signals:Record<string,number>={};
+export function sensorOutput(k:SensorKind,p:SensorOptions,supply:number,held=false,room?:Room){
+  const [a,b,c]=sensorValues(k,p,room),signals:Record<string,number>={};
   let detected=false;
   switch(k){
     case 'joystick':

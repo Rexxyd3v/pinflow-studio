@@ -1,3 +1,5 @@
+import {armKeys,pedestal,armConnector} from './armMount.ts';
+export {armKeys,pedestal} from './armMount.ts';
 import {armController} from './armController.ts';
 import {emptyBench,colors,pin,place,type Layout} from '../circuit/bench.ts';
 
@@ -27,9 +29,7 @@ export function robotCircuit(nano:boolean,pins:readonly number[]=loosePins){
 export const robotSketch=armController(loosePins);
 export const armSketch=armController(armPins);
 
-export const armKeys=['servo','servo2','servo3','servo4'];
 export const jointNames=['Base','Shoulder','Elbow','Gripper'];
-export const pedestal={x:47,z:-38};
 export function armPose(angles:number[]){
   const [a,b,c,d]=angles.map(v=>Math.max(-90,Math.min(90,v-90))*Math.PI/180);
   // Linkage reductions and stops keep the wrist above the work surface.
@@ -46,6 +46,7 @@ export function armPose(angles:number[]){
 function usbArmLayout(){
   const layout=robotCircuit(false,armPins);
   layout.arm=true;
+  layout.parts.armBase={...pedestal};
   for(const [i,angle] of [66,90,114].entries()){
     const {yaw,cx}=armPose([angle,90,0,0]);
     const radius=72-cx;
@@ -58,7 +59,8 @@ function usbArmLayout(){
   layout.parts.halfboard={x:27,z:116};
 
   armKeys.forEach((key,i)=>{
-    layout.parts[key]={x:62.67-17.78*i,z:52};
+    const plug=armConnector(i);
+    layout.parts[key]={x:pedestal.x+plug.x,z:pedestal.z+plug.z,armJoint:i};
     layout.wires[3+i*3].a='BBH T+'+(22-i*6);
     layout.wires[4+i*3].a='BBH T-'+(21-i*6);
   });

@@ -218,9 +218,20 @@
 .bench .components[data-grid=true] .part-row .part-star {position:absolute;top:0;right:0;margin:0;background:var(--tile);width:26px;min-height:26px;height:26px}
 .bench .components[data-grid=true] .part-row .part-star[aria-pressed=true] {background:var(--pine)}
 .bench .components[data-grid=true] .part-row:not(:hover):not(:focus-within) .part-star[aria-pressed=false] {pointer-events:none}
+.arm-settings .arm-joint {display:grid;grid-template-columns:minmax(0,1fr) 40px;align-items:center;gap:2px 8px;margin-block:8px}
+.bench-list .arm-settings .arm-joint button {display:flex;align-items:center;justify-content:space-between;gap:10px;padding:3px 0;text-align:left;min-width:0}
+.arm-settings .arm-joint span {color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px}
+.arm-settings .arm-joint output {font-variant-numeric:tabular-nums;text-align:right}
+.arm-settings .arm-joint input {grid-column:1/-1;width:100%;margin:0;cursor:ew-resize}
 .power-settings {margin-block:6px 12px}
 .power-settings label {display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0}
 .power-settings label output {margin-left:auto}
+.bench-list .power-settings label:has(input[type=checkbox]) {
+  display:flex;align-items:center;gap:8px;min-height:30px;margin:2px 0;cursor:pointer;
+}
+.bench-list .power-settings input[type=checkbox] {
+  width:16px;height:16px;min-height:0;margin:0;accent-color:var(--primary);cursor:pointer;
+}
 .power-settings input[type=range] {width:100%;margin-inline:0}
 .bench .selection-bar,.circuit-map {position:absolute;z-index:2;box-shadow:0 3px 12px var(--shadow);border:1px solid var(--edge);border-radius:9px;background:var(--panel)}
 .bench .selection-bar {display:flex;gap:2px;padding:3px;top:16px;left:50%;transform:translateX(-50%)}

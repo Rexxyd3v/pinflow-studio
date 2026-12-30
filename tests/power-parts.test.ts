@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {available,byId,colors,emptyBench,getSockets,holderSlots,jumperSeat,parseBench,place,removePart,
+import {available,boundsOf,byId,colors,emptyBench,getSockets,holderSlots,jumperSeat,parseBench,place,removePart,
   rotatePart,socketPoint,terminals,type Layout,type PowerPart} from '../src/circuit/bench.ts';
 import {solveDC} from '../src/electronics/dc.ts';
 import {parseProject,serializeProject} from '../src/app/projects.ts';
@@ -186,8 +186,10 @@ test('capacitor integrates a series RC over time and warns on reverse voltage',(
 test('every new part has distinct pin IDs after duplication, rotation and layout reload',()=>{
   for(const key of Object.keys(terminals) as PowerPart[]) {
     const l=layout([key,key+'2'],[]);
-    l.parts[key].x=-88;
-    l.parts[key+'2'].x=88;
+    // Leave room for both footprints before and after a quarter turn.
+    const offset=Math.max(88,...boundsOf(key))+2;
+    l.parts[key].x=-offset;
+    l.parts[key+'2'].x=offset;
     if(key==='ldr') l.parts.ldr2.lux=38;
     if(key==='buck') Object.assign(l.parts.buck2,{setpoint:3.3,showInput:true});
     if(key==='relay') l.parts.relay2.activeLow=true;
@@ -198,7 +200,7 @@ test('every new part has distinct pin IDs after duplication, rotation and layout
     l.wires.push({a:first.id,b:second.id,color:colors.Green});
     const turned=rotatePart(l,key+'2')!;
     assert.equal(turned.parts[key+'2'].turn,1);
-    close(socketPoint(turned.parts[key+'2'],second).x,88-second.z);
+    close(socketPoint(turned.parts[key+'2'],second).x,offset-second.z);
     const saved=parseBench(JSON.parse(JSON.stringify(turned)));
     assert.deepEqual(saved,turned);
     assert.equal(removePart(saved,key+'2').wires.length,0);

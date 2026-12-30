@@ -1,28 +1,75 @@
-import { createRoot } from 'react-dom/client';
-import { lazy,Suspense } from 'react';
-import './styles/style.css';
-import './styles/studio.css';
-import { Startup } from './app/Startup.tsx';
+const root = document.getElementById('root')!;
+const intro = document.getElementById('launch')!;
+const motion = matchMedia('(prefers-reduced-motion: reduce)');
+const events = new AbortController();
+let fallback: number | undefined;
 
-document.documentElement.dataset.theme = localStorage.getItem('pinflow.theme') === 'dark' ? 'dark' : 'light';
-const App=lazy(async()=>({default:(await import('./App.tsx')).App}));
-const root=createRoot(document.getElementById('root')!);
-function openWorkspace(){
-  root.render(<><Suspense fallback={<div role="status">Opening workspace…</div>}><App /></Suspense><Startup /></>);
+function dismiss() {
+  if (!intro.isConnected) return;
+  events.abort();
+  clearTimeout(fallback);
+  intro.remove();
+  root.inert = false;
 }
 
-// Share one editor per storage origin. Do not even read the autosave until
-// the previous editor has flushed its last edits and released the lock.
-if(navigator.locks){
-  const waiting=window.setTimeout(()=>root.render(<main role="status" style={{padding:'2rem'}}>PinFlow Studio is already open. Close the other editor to continue here.</main>),400);
-  void navigator.locks.request('pinflow.session.1',async()=>{
+function reveal() {
+  if (!intro.isConnected) return;
+  // Schedule the fade as soon as the editor mounts. It can then run on the
+  // compositor even if the 3D scene is still occupying the main thread.
+  const delay = Math.max(0, 1370 - performance.now());
+  intro.style.animationDelay = delay + 'ms';
+  intro.addEventListener('animationend', event => {
+    if (event.target === intro) dismiss();
+  }, {signal: events.signal});
+  intro.classList.add('leaving');
+  fallback = window.setTimeout(dismiss, delay + 240);
+}
+
+const options = {signal: events.signal};
+intro.addEventListener('click', dismiss, options);
+window.addEventListener('keydown', event => {
+  event.stopImmediatePropagation();
+  if (event.key === 'Escape' || event.key === 'Enter' || event.key === ' ') {
+    event.preventDefault();
+    dismiss();
+  }
+}, {...options, capture: true});
+motion.addEventListener('change', dismiss, options);
+if (motion.matches) dismiss();
+
+document.documentElement.dataset.theme = localStorage.getItem('pinflow.theme') === 'dark' ? 'dark' : 'light';
+
+function showMessage(text: string, role = 'status') {
+  const message = document.getElementById('opening')!;
+  message.setAttribute('role', role);
+  message.textContent = text;
+  dismiss();
+}
+
+async function openWorkspace() {
+  try {
+    const {mountWorkspace} = await import('./app/workspace.tsx');
+    mountWorkspace(root, reveal);
+  } catch (error) {
+    console.error(error);
+    showMessage('Could not load the workspace. Reopen PinFlow to retry.', 'alert');
+  }
+}
+
+// Do not read the autosave until the other editor has flushed its last edits.
+if (navigator.locks) {
+  const waiting = window.setTimeout(() => {
+    showMessage('PinFlow is already open. Close the other editor to continue here.');
+  }, 400);
+  void navigator.locks.request('pinflow.session.1', async () => {
     clearTimeout(waiting);
-    openWorkspace();
-    // WebView2 releases this lock automatically on document destruction,
-    // including crashes. A queued editor then reads the latest recovery slot.
-    await new Promise<never>(()=>{});
-  }).catch(()=>{
+    await openWorkspace();
+    // WebView2 releases this lock when the document is destroyed.
+    await new Promise<never>(() => {});
+  }).catch(() => {
     clearTimeout(waiting);
-    root.render(<main role="alert">Could not lock the autosave. Reopen PinFlow Studio to retry.</main>);
+    showMessage('Could not lock the autosave. Reopen PinFlow to retry.', 'alert');
   });
-}else openWorkspace();
+} else {
+  void openWorkspace();
+}

@@ -1,23 +1,36 @@
+import {transformSelection} from './selection.ts';
 import {scaleKit,type ScalePlate} from './scaleKit.ts';
 import {moduleSizes,boostPins,boostSpec,bridgeTerminals,moduleContacts,tbPattern,tftPins,isControllerModule,type ControllerModule} from './controllerModules.ts';
+import {headerSeats,onHeaders,type FemaleRow} from './headerSeats.ts';
 import {isStrip,stripPin,stripPattern,stripX,stripBase,stripTop,type StripKind} from './pinStrip.ts';
 import {keypadGeometry, keypadLines, keypadSocket} from '../electronics/keypad.ts';
 import {validRouter,type RouterSettings} from '../preview/radio/router.ts';
 import {a4988Id,a4988Rows} from '../electronics/a4988.ts';
-import {cellLead,hxHeader,tcrtSpec,isBareSensor,isSensor,isProbeKit,probeParts,sensors,sensorKinds,sideHeader,sensorMap,validSensor,type SensorKind,type SensorOptions} from '../electronics/sensors.ts';
+import {cellLead,hxHeader,tcrtSpec,isBareSensor,isSensor,isProbeKit,probeParts,soilHeight,sensors,sensorKinds,sideHeader,sensorMap,validSensor,type SensorKind,type SensorOptions} from '../electronics/sensors.ts';
 import {isTransistor,transistorKinds,transistorTypes,transistorMap,validTransistorSettings,type TransistorKind,type TransistorSettings} from '../electronics/transistors.ts';
 import {hasLeads,leadShape,leadTypes,type LeadPart} from './freeLeads.ts';
 import {isLogic,logicId,logicKinds,logicChips,logicMap,logicPattern,type LogicKind} from '../electronics/logicIC.ts';
 import {perfSpecs,perfKind,perfSizes,perfKinds,perfHoles,validSolder,type Joint,type PerfKind} from './perfboard.ts';
+import {armConnector,armKeys,jointIndex,mountedServos,pedestal} from '../robotics/armMount.ts';
+import {belt,beltSeats,insideBelt} from '../robotics/conveyor.ts';
+import {validTrack,fitsTrack,type TrackDesign} from '../robotics/trackDesign.ts';
 import {insideMat,matOptions,type MatSize} from './mat.ts';
 import {headerBoards,headerPins,espFlipHeight,isCarrier,validSettings,type EspSettings,type HeaderKind} from '../boards/esp/espPins.ts';
 import {capacitorRatings,diodeProfiles,type Diode,ledProfiles,resistanceBands,type LedColor,
   resistorPackage,resistorPackages,type ResistorWatts} from '../electronics/componentValues.ts';
 
-export type Part = ScalePlate | ControllerModule | StripKind | SensorKind | TransistorKind | 'stepStick' | LogicKind | 'oled' | 'oledSpi' | PerfKind | 'irRemote' | 'keypad' | 'router' | 'parcel' | 'camMb' | 'ovLens' | 'dfPlayer' | 'sdModule' | 'microSd' | 'speaker' | HeaderKind | typeof carParts[number] | 'ttMotor' | 'wheel' | 'driver' | 'capacitor' | 'diode' | 'ldr' | 'battery' | 'batteryPair' | 'batteryTriple' | 'batteryQuad' | 'buck' | 'relay' | 'trimmer' | 'activeBuzzer' | 'passiveBuzzer' | 'button' | 'rgb' | 'sonar' | 'servo' | 'lcd' | 'halfboard' | 'fullboard' | 'breadboard' | 'mega' | 'unoWifi' | 'uno' | 'led' | 'resistor';
-export type Point = SensorOptions & TransistorSettings & EspSettings & { massGrams?:number; x: number; z: number; pinCount?:number; regulator?:boolean; enableA?:boolean; enableB?:boolean; router?:RouterSettings; solder?:Joint[]; support?:string; rise?:number; upright?:boolean; tilt?:number; host?:string; cardId?:string; pickup?:{board:string;pin:2|3}; usbDrive?:string; usbInserted?:boolean; reader?:string; deck?:string; clips?:string[]; group?:string; hidden?: boolean; ledColor?:LedColor; resistance?:number; resistorWatts?:ResistorWatts; leadBends?:number[]; speakerOhms?:4|8|16; wiper?:number; lcdAddress?:number; loadPercent?:number; wheel?:string; rearWheel?:string; capacityMah?:number; chargePercent?:number; uf?:number; rating?:number; diode?:Diode; coil?:5|12; lux?:number; cells?:number; setpoint?:number; showInput?:boolean; activeLow?:boolean; turn?: number; flipped?:boolean; holes?: string[] };
+import {validRoom,night,type Room} from './room.ts';
+export const bottleCapacity=250;
+export const tankCapacity=400;
+// Annulus between the tapered pot and the saucer wall, y = 5–13 mm.
+export const saucerCapacity=13;
+export const tankFloor=3;
+export type Part = 'armBase' | 'conveyor' | 'waterPump' | 'waterTank' | 'waterHose' | 'waterBottle' | 'basil' | ScalePlate | ControllerModule | StripKind | SensorKind | TransistorKind | 'stepStick' | LogicKind | 'oled' | 'oledSpi' | PerfKind | 'irRemote' | 'keypad' | 'router' | 'parcel' | 'camMb' | 'ovLens' | 'dfPlayer' | 'sdModule' | 'microSd' | 'speaker' | HeaderKind | typeof carParts[number] | 'ttMotor' | 'wheel' | 'driver' | 'capacitor' | 'diode' | 'ldr' | 'battery' | 'batteryPair' | 'batteryTriple' | 'batteryQuad' | 'buck' | 'relay' | 'trimmer' | 'activeBuzzer' | 'passiveBuzzer' | 'button' | 'rgb' | 'sonar' | 'servo' | 'lcd' | 'halfboard' | 'fullboard' | 'breadboard' | 'mega' | 'unoWifi' | 'uno' | 'led' | 'resistor';
+export type CablePoint={x:number;z:number};
+export type CableEnd=CablePoint & {turn?:number};
+export type Point = SensorOptions & TransistorSettings & EspSettings & { cableEnd?:CableEnd; cableBends?:CablePoint[]; pumpId?:string; outletId?:string; waterMl?:number; saucerMl?:number; massGrams?:number; armJoint?:number; x: number; z: number; pinCount?:number; regulator?:boolean; enableA?:boolean; enableB?:boolean; router?:RouterSettings; solder?:Joint[]; support?:string; rise?:number; upright?:boolean; tilt?:number; host?:string; cardId?:string; pickup?:{board:string;pin:2|3}; usbDrive?:string; usbInserted?:boolean; reader?:string; deck?:string; clips?:string[]; group?:string; hidden?: boolean; ledColor?:LedColor; resistance?:number; resistorWatts?:ResistorWatts; leadBends?:number[]; speakerOhms?:4|8|16; wiper?:number; lcdAddress?:number; loadPercent?:number; motorStop?:boolean; idlerStop?:boolean; wheel?:string; rearWheel?:string; capacityMah?:number; chargePercent?:number; uf?:number; rating?:number; diode?:Diode; coil?:5|12; lux?:number; cells?:number; setpoint?:number; showInput?:boolean; activeLow?:boolean; turn?: number; flipped?:boolean; holes?: string[] };
 export type Wire = { a: string; b: string; color: string; solid?:boolean; bends?: Pick<Point,"x"|"z">[]; flat?:boolean };
-export type Environment={losses?:boolean;variation?:boolean;bounce?:boolean;sonar?:boolean;lineTrack?:boolean;light?:number;grip?:number;payload?:number;traction?:number};
+export type Environment={room?:Room;losses?:boolean;variation?:boolean;bounce?:boolean;sonar?:boolean;lineTrack?:boolean;trackDesign?:TrackDesign;light?:number;grip?:number;payload?:number;traction?:number};
 export type Layout = { matSize?:MatSize; physics?:Environment; arm?:boolean; parts: Record<string, Point>; wires: Wire[]; flat?:boolean };
 
 export function setWireHeight(layout:Layout,flat:boolean,index?:number):Layout {
@@ -37,7 +50,7 @@ export const sizes = {
   ...sensorMap<[number,number]>(k=>isBareSensor(k)?[11,8]:[sensors[k].width/2,sensors[k].length/2]),
   ...transistorMap<[number,number]>(()=>[10,8]),
   ...logicMap(()=>[9.66,4.05] as [number,number]),
-  oled:[13.5,13.5],oledSpi:[13.5,13.5],parcel:[16,11],irRemote:[20,43],keypad:[keypadGeometry.width/2,keypadGeometry.halfLength],router:[130.1,67.5],
+  oled:[13.5,13.5],oledSpi:[13.5,13.5],waterPump:[34,66],armBase:[55,48],conveyor:[151,94],waterTank:[60,42],waterHose:[42,32],waterBottle:[49,31],basil:[54,54],parcel:[16,11],irRemote:[20,43],keypad:[keypadGeometry.width/2,keypadGeometry.halfLength],router:[130.1,67.5],
   camMb:[13.5,21.1],ovLens:[6.2,13.4],espCam:[13.5,20.25],dfPlayer:[11,11], speaker:[19.3,30], sdModule:[28,12], microSd:[7.5,5.5],
   chassisTwo:[100,70], chassisFour:[125,75], caster:[19,16], encoderDisc:[11.6,1.6], motorBracket:[10,3], spacer:[3.25,3.25],
   ttMotor:[39,18.6], wheel:[32.5,12.15], stepStick:[7.62,10.16], driver:[15,11.5], nano:[9,24.5], espDev:[14.1,27], nodeMcu:[12.7,26], wroomU:[13.97,25.21],
@@ -127,6 +140,8 @@ export function isHolder(kind:Part):kind is Holder {return Object.hasOwn(holderS
 export const terminals={
   ...bridgeTerminals,
   boost:boostPins,
+  conveyor:['BELT +','BELT −'],
+  waterPump:['PUMP +','PUMP −'],
   ttMotor:['TT +','TT −'],
   driver:['DRV A-IB','DRV A-IA','DRV VCC','DRV GND','DRV B-IA','DRV B-IB','DRV A1','DRV A2','DRV B1','DRV B2'],
   capacitor:['CAP +','CAP −'], diode:['DIO A','DIO K'], ldr:['LDR 1','LDR 2'],
@@ -139,12 +154,14 @@ export type PowerPart=keyof typeof terminals;
 export function isPowerPart(kind:Part):kind is PowerPart {return Object.hasOwn(terminals,kind);}
 function contacts(part:PowerPart,points:number[][]) {
   points.forEach(([x,y,z],i)=>{
-    const entry=part==='driver'?(i<6?'header':'clamp'):part==='ttMotor'?'lead':isHolder(part)?'lead':part==='buck'?'clamp':part==='relay'?(i<3?'header':'clamp'):undefined;
+    const entry=part==='driver'?(i<6?'header':'clamp'):part==='ttMotor'||part==='waterPump'?'lead':isHolder(part)?'lead':part==='buck'||part==='conveyor'?'clamp':part==='relay'?(i<3?'header':'clamp'):undefined;
     sockets.push({part,id:terminals[part][i],x,y,z,entry});
   });
 }
 for(const kind of twoLeadParts)freePins(kind,terminals[kind]);
 for(const kind of Object.keys(holderSlots) as Holder[]) contacts(kind,[[5,2.3,48],[-5,2.3,48]]);
+contacts('conveyor',beltSeats.map(x=>[x,35,63]));
+contacts('waterPump',[[7,2.3,65],[17,2.3,65]]);
 contacts('ttMotor',[[33.35,7.23,-5.24],[33.35,7.23,3.60]]);
 contacts('driver',[
   ...Array.from({length:6},(_,i)=>[13.49,10.94,(i-2.5)*2.54]),
@@ -191,9 +208,27 @@ freePins('button',['SW A1','SW A2','SW B1','SW B2']);
   part:'sonar',id:'SONAR '+name,x:(i-1.5)*2.54,y:1.65,z:0,
 }));
 
-// SG90 extension lead ends in an upright three-position female connector.
+// The cable face is local to the motor. Its three sockets face along +Z
+// when the loose connector is resting on the work surface.
+export const maxCableBends=8;
+export function hasCable(kind:string):kind is 'servo'|'waterPump'{
+  return kind==='servo'||kind==='waterPump';
+}
+const servoFace={x:-12.8,z:16};
+export function cableFace(kind:'servo'|'waterPump',p:Point){
+  const face=p.cableEnd??(kind==='servo'?servoFace:{x:12,z:65});
+  const y=kind==='servo'?1.65:2.3-(p.support?p.rise??0:0);
+  return {...face,y,turn:p.cableEnd?.turn??0};
+}
+function validCable(kind:string,p:Point){
+  const {cableEnd:end,cableBends:bends}=p;
+  if(end===undefined&&bends===undefined)return true;
+  const valid=(v:CablePoint)=>v&&Number.isFinite(v.x)&&Number.isFinite(v.z)&&Math.hypot(v.x,v.z)<=500;
+  return hasCable(kind)&&(end===undefined||valid(end)&&(end.turn===undefined||[0,1,2,3].includes(end.turn)))&&
+    (bends===undefined||Array.isArray(bends)&&bends.length<=maxCableBends&&bends.every(valid));
+}
 ['GND','VCC','SIG'].forEach((name,i)=>sockets.push({
-  part:'servo',id:'SERVO '+name,x:-9+(i-1)*2.54,y:15.31,z:16,
+  part:'servo',id:'SERVO '+name,x:servoFace.x+(i-1)*2.54,y:1.65,z:servoFace.z,
 }));
 
 // Horizontal male header on the reverse; socket marker sits on the exposed pin.
@@ -237,6 +272,11 @@ export const pirLift=(wired:boolean)=>wired?8.3:0;
 export function socketPoint(base:Point,s:Socket,wired=false) {
   const h=lift(s.part,base);
   const kind=kindOf(s.part);
+  if(hasCable(kind)){
+    const face=cableFace(kind,base);
+    const pin=worldPoint(face,{x:s.x-(kind==='servo'?servoFace.x:12),z:0});
+    return {...worldPoint(base,pin),y:h+face.y};
+  }
   if(isStrip(kind))return {...worldPoint(base,{x:s.x+(40-(base.pinCount??40))*1.27,z:0}),y:h+stripBase(!!base.holes)+s.y};
   if(s.leg!==undefined&&hasLeads(kind)){
     if(base.holes){
@@ -275,6 +315,12 @@ export function jumperSeat(base:Point,s:Socket) {
     const direction={...spin(alongZ?0:Math.sign(tx-x),alongZ?Math.sign(tz-z):0,base.turn??0),y:0};
     return {...socketPoint(base,s,true),direction,female:false};
   }
+  if(hasCable(kind)){
+    const tip=socketPoint(base,s);
+    const direction={...spin(0,1,(base.turn??0)+cableFace(kind,base).turn),y:0};
+    const setback=kind==='waterPump'?2:0;
+    return {...tip,x:tip.x-setback*direction.x,z:tip.z-setback*direction.z,direction,female:kind==='waterPump'};
+  }
   if(kind==='pir')return {...worldPoint(base,s),direction:{x:0,y:-1,z:0},female:true,y:lift(s.part,base)+pirLift(true)+8.7};
   if(isLogic(kind))return {...worldPoint(base,s),direction:{x:0,y:-1,z:0},female:true,y:lift(s.part,base)+logicHeight(base,true)};
   if(kind==='tft'||kind==='tbBridge'||isOled(kind)||kind==='stepStick'||kind==='dfPlayer')return {...worldPoint(base,s),direction:{x:0,y:-1,z:0},female:true,y:lift(s.part,base)+dfHeight(base,true)};
@@ -287,7 +333,7 @@ export function jumperSeat(base:Point,s:Socket) {
     const y=lift(s.part,base)+espHeight(base,true,kind==='nano')+sign*(isIcsp(s)?13.14:6.46);
     return {direction:{x:0,y:isIcsp(s)?sign:-sign,z:0},female:true,x:tip.x,y,z:tip.z};
   }
-  const outward=kind==='pcaPwm'&&s.entry==='clamp'?{x:0,z:-1}:kind==='pcaPwm'&&s.x<-32?{x:-1,z:0}:kind==='lBridge'&&s.entry==='clamp'&&s.z>20?{x:0,z:1}:kind==='keypad'||(isSensor(kind)&&sideHeader(kind))?{x:0,z:1}:kind==='dhtBlue'||kind==='ttMotor'||kind==='sdModule'?{x:1,z:0}:s.entry==='clamp'?{x:Math.sign(s.x),z:0}:s.entry==='lead'?{x:0,z:1}:
+  const outward=kind==='conveyor'?{x:0,z:1}:kind==='pcaPwm'&&s.entry==='clamp'?{x:0,z:-1}:kind==='pcaPwm'&&s.x<-32?{x:-1,z:0}:kind==='lBridge'&&s.entry==='clamp'&&s.z>20?{x:0,z:1}:kind==='keypad'||(isSensor(kind)&&sideHeader(kind))?{x:0,z:1}:kind==='dhtBlue'||kind==='ttMotor'||kind==='sdModule'?{x:1,z:0}:s.entry==='clamp'?{x:Math.sign(s.x),z:0}:s.entry==='lead'?{x:0,z:1}:
     kind==='lcd'?{x:base.flipped?1:-1,z:0}:kind==='sonar'?{x:0,z:-1}:undefined;
   const direction=outward?{...spin(outward.x,outward.z,base.turn??0),y:0}:{x:0,y:1,z:0};
   const female=s.entry==='header'||s.entry==='lead'||kind==='lcd'||kind==='sonar';
@@ -324,6 +370,13 @@ const perfPads=Object.fromEntries(perfKinds.map(k=>[k,perfHoles(k)])) as Record<
 export const boardHoles={...perfPads,breadboard:makeHoles('breadboard'),halfboard:makeHoles('halfboard'),fullboard:makeHoles('fullboard')};
 for(const list of Object.values(boardHoles)) sockets.push(...list);
 export const byId=new Map(sockets.map(s=>[s.id,s]));
+// Only the wire cage of a screw terminal accepts multiple conductors.
+// The control header on the same board remains single-occupancy.
+export function isScrewTerminal(id:string){return byId.get(id)?.entry==='clamp'}
+export function socketOccupant(wires:Wire[],id:string){
+  return isScrewTerminal(id)?-1:wires.findIndex(w=>w.a===id||w.b===id);
+}
+export function wirePair(a:string,b:string){return a<b?a+'|'+b:b+'|'+a}
 export const parts=Object.keys(initial.parts) as Part[];
 
 export function kindOf(key:string):Part {
@@ -346,7 +399,7 @@ export function pin(key:string,id:string) {
   if(kind==='uno') return 'U'+n+' '+id;
   if(isTransistor(kind)||isSensor(kind))return id.replace(' ','#'+n+' ');
   if(isControllerModule(kind)||isStrip(kind)||perfKind(key)||isLogic(kind)||kind==='stepStick'||kind==='keypad')return id.replace(' ',n+' ');
-  return id.replace(/^(BB[HF]?|MEGA|CAM|NANO|ESP|MCU|WROOM|SERVO|SONAR|CAP|DIO|LDR|BAT|PAIR|TRIPLE|QUAD|BUCK|DRV|TT|RELAY|POT|DF|SPK|SD|ABZ|PBZ|RGB|SW|OLED-S|OLED|LCD|LED|R1)/,prefix=>(prefix==='R1'?'R':prefix)+n);
+  return id.replace(/^(BB[HF]?|MEGA|CAM|NANO|ESP|MCU|WROOM|SERVO|SONAR|CAP|DIO|LDR|BAT|PAIR|TRIPLE|QUAD|BUCK|DRV|TT|BELT|PUMP|RELAY|POT|DF|SPK|SD|ABZ|PBZ|RGB|SW|OLED-S|OLED|LCD|LED|R1)/,prefix=>(prefix==='R1'?'R':prefix)+n);
 }
 
 const templates=new Map<string,Socket[]>();
@@ -422,8 +475,10 @@ const solids:Partial<Record<Part,Limits[]>>={
   speaker:[[-19.2,19.2,-12.6,12.6],[-2.52,3.7,12.6,29.75]],
   buck:[[-32.5,32.5,-17.5,17.5]],relay:[[-22.5,22.5,-9,9]],
   driver:[[-15.21,15,-11.5,11.5]],
+  conveyor:[[-151,151,-43,43],[95,150,43,94]],
+  waterPump:[[-19.5,18.6,-12.5,12.5]],
   ttMotor:[[-38.6,33.35,-12.23,11.41],[-25.2,-18.8,-18.6,18.6]],
-  servo:[[-21.93,22.12,-9.3,3.4],[-21.93,-5.16,3.4,17.95]],
+  servo:[[-10.92,22.12,-9.3,3.4]],
   sonar:[[-22.41,22.41,-1.22,13.78]],
 };
 export const contactGap=.1;
@@ -454,10 +509,24 @@ export function separateBreadboard(layout:Layout,key:string):Layout{
   return {...layout,parts};
 }
 
+// The flexible run may cross raised parts. Only the motor and the loose
+// connector occupy placement space, never the empty area between them.
+function cableBox(kind:'waterPump'|'servo',p:Point):Limits{
+  const face=cableFace(kind,p);
+  const half=kind==='servo'?3.85:5.7;
+  const centre=worldPoint(face,{x:0,z:-5.7});
+  const [w,d]=face.turn%2?[5.7,half]:[half,5.7];
+  return [centre.x-w,centre.x+w,centre.z-d,centre.z+d];
+}
 export function contactBoxes(key:string,p:Point) {
   const kind=kindOf(key),[w,d]=sizes[kind];
   let boxes:Limits[]=solids[kind]??(perfKind(key)?[[-w,w,-d,d]]:isBoard(key)?[[-w+.5,w-.5,-d+.5,d-.5]]:
     isHolder(kind)?[[-w,w,-38.21,38.21],[-6,6,38.21,48]]:[[-w,w,-d,d]]);
+  if(hasCable(kind))boxes=p.armJoint!==undefined?[cableBox(kind,p)]:[...boxes,cableBox(kind,p)];
+  if(kind==='waterHose'){
+    if(p.pumpId&&p.outletId)return [];
+    if(p.pumpId||p.outletId)boxes=[[-4,4,-4,4]];
+  }
   if(isStrip(kind)){
     const half=(p.pinCount??40)*1.27;
     boxes=[[-half,half,-1.26,1.26]];
@@ -497,12 +566,24 @@ export function placedBounds(key:string,p:Point){
 
 export function placementExtent(key:string,p:Point){
   const kind=kindOf(key);
+  if(hasCable(kind)){
+    const [w,d]=p.armJoint===undefined?sizes[kind]:[0,0];
+    const [x0,x1,z0,z1]=cableBox(kind,p);
+    const bends=p.cableBends??[];
+    const left=Math.min(-w,x0,...bends.map(b=>b.x-2));
+    const right=Math.max(w,x1,...bends.map(b=>b.x+2));
+    const back=Math.min(-d,z0,...bends.map(b=>b.z-2));
+    const front=Math.max(d,z1,...bends.map(b=>b.z+2));
+    const center=worldPoint(p,{x:(left+right)/2,z:(back+front)/2});
+    const width=(right-left)/2,depth=(front-back)/2;
+    return (p.turn??0)%2?{...center,w:depth,d:width}:{...center,w:width,d:depth};
+  }
   if(!isProbeKit(kind)){
     const [w,d]=placedBounds(key,p);
     return {x:p.x,z:p.z,w,d};
   }
   const {boxes,auto}=probeParts(kind,p);
-  for(const {x,z} of p.probeBends??[auto])boxes.push([x-2,x+2,z-2,z+2]);
+  for(const {x,z} of p.probeBends??(p.soilSeat?[]:[auto]))boxes.push([x-2,x+2,z-2,z+2]);
   const left=Math.min(...boxes.map(b=>b[0])),right=Math.max(...boxes.map(b=>b[1]));
   const back=Math.min(...boxes.map(b=>b[2])),front=Math.max(...boxes.map(b=>b[3]));
   const center=worldPoint(p,{x:(left+right)/2,z:(back+front)/2});
@@ -510,11 +591,97 @@ export function placementExtent(key:string,p:Point){
   return (p.turn??0)%2?{...center,w:d,d:w}:{...center,w,d};
 }
 
+// The root of the moisture probe stays at the comparator. The fork is
+// anchored relative to the pot so moving either end only changes the leads.
+export function soilAnchor(layout:Layout,key:string){
+  const base=layout.parts[key],seat=base?.soilSeat;
+  if(!seat)return;
+  const pot=layout.parts[seat.pot];
+  if(!pot||pot.hidden)return;
+  return {...localPoint(base,worldPoint(pot,seat)),height:lift(seat.pot,pot)+soilHeight-lift(key,base)};
+}
+
+export function insertProbe(layout:Layout,key:string,pot:string,at:Point):Layout|undefined{
+  const base=layout.parts[key],plant=layout.parts[pot];
+  if(!base||base.hidden||kindOf(key)!=='soilProbe'||kindOf(pot)!=='basil'||!plant||plant.hidden||
+     base.deck!==plant.deck)return;
+  const local=localPoint(plant,at);
+  const radius=Math.hypot(local.x,local.z);
+  if(!Number.isFinite(radius)||radius>45)return;
+  // Keep both 21 mm-wide tines inside the rim and away from the central stem.
+  const r=Math.max(16,Math.min(radius,31));
+  const x=radius>.01?local.x*r/radius:0,z=radius>.01?local.z*r/radius:r;
+  if(Object.entries(layout.parts).some(([id,q])=>id!==key&&!q.hidden&&q.soilSeat?.pot===pot&&
+    Math.hypot(x-q.soilSeat.x,z-q.soilSeat.z)<22))return;
+  const point={...base,soilSeat:{pot,x,z}};
+  return {...layout,parts:{...layout.parts,[key]:point}};
+}
+
+// A library drop on the soil also needs a free patch of mat for the separate PCB.
+export function dropSoilKit(layout:Layout,key:string,pot:string,at:Point){
+  const plant=layout.parts[pot];
+  if(!plant||plant.deck)return;
+  const initial={...layout,parts:{...layout.parts,[key]:{x:0,z:0}}};
+  const seated=insertProbe(initial,key,pot,at);
+  if(!seated)return;
+  const target=worldPoint(plant,seated.parts[key].soilSeat!);
+  const choices=[0,1,2,3].map(turn=>{
+    const axis=spin(0,1,turn);
+    return {turn,score:axis.x*(target.x-plant.x)+axis.z*(target.z-plant.z)};
+  }).sort((a,b)=>b.score-a.score);
+  const {bx,bz}=probeParts('soilProbe',{});
+  for(const distance of [96,119,142,80])for(const {turn} of choices)for(const shift of [0,29,-29,58,-58]){
+    const center=worldPoint({...plant,turn},{x:shift-bx,z:distance-bz});
+    const placed=place(seated,key,center,turn,true);
+    if(placed&&!placed.parts[key].deck)return placed;
+  }
+}
+
+// The chassis translates and rotates independently of the work surface.
+export function soilLinksFit(parts:Layout['parts']){
+  return Object.values(parts).every(p=>!p.soilSeat||
+    (parts[p.soilSeat.pot] && parts[p.soilSeat.pot].deck===p.deck));
+}
+
 // Only the sensing head moves. Keep the signal board and its wired pins fixed.
-export function editProbe(layout:Layout,key:string,patch:Pick<SensorOptions,'probeOffset'|'probeBends'>){
+export function editCable(layout:Layout,key:string,patch:Pick<Point,'cableBends'|'cableEnd'>):Layout|undefined{
+  const prev=layout.parts[key],kind=kindOf(key);
+  if(!hasCable(kind)||!prev||prev.hidden)return;
+  const p={...prev,...patch};
+  if(!validCable(kind,p))return;
+  const a=placementExtent(key,p);
+  if(!insideMat(layout.matSize,a,a.w,a.d))return;
+  if('cableEnd' in patch){
+    const footprint=contactBoxes(key,p),body=footprint[0],plug=footprint.at(-1)!;
+    const onArm=jointIndex(layout,key)>=0;
+    if(!onArm&&intersects(body,plug))return;
+    const y=lift(key,p)+cableFace(kind,p).y;
+    for(const [id,q] of Object.entries(layout.parts)){
+      if(id===key||q.hidden||p.deck===id||topOf(id,q)<=y-1.6||lift(id,q)>=y+1.6)continue;
+      const boxes=contactBoxes(id,q);
+      if(!layout.parts.armBase&&jointIndex(layout,id)>=0)boxes.shift();
+      if(boxes.some(b=>intersects(b,plug)))return;
+    }
+  }
+  return {...layout,parts:{...layout.parts,[key]:p}};
+}
+
+export function editProbe(layout:Layout,key:string,patch:Pick<SensorOptions,'probeOffset'|'probeBends'>):Layout|undefined{
   const prev=layout.parts[key],kind=kindOf(key);
   if(!isProbeKit(kind)||!prev||prev.hidden)return;
+  if(prev.soilSeat&&'probeOffset' in patch&&patch.probeOffset===undefined){
+    // Leave a seated fork on a clear patch beside its board. A simple reset
+    // can otherwise put the tines through the pot or another component.
+    const unseated={...prev};delete unseated.soilSeat;
+    const source={...layout,parts:{...layout.parts,[key]:unseated}};
+    for(const offset of [prev.probeOffset,undefined,{x:57,z:0},{x:0,z:42},{x:57,z:42},{x:0,z:-40},{x:57,z:-40}]){
+      const result=editProbe(source,key,{...patch,probeOffset:offset});
+      if(result)return result;
+    }
+    return;
+  }
   const point={...prev,...patch};
+  if('probeOffset' in patch)delete point.soilSeat;
   if(!validSensor(kind,point))return;
   const extent=placementExtent(key,point);
   if(!insideMat(layout.matSize,extent,extent.w,extent.d))return;
@@ -531,6 +698,7 @@ export function editProbe(layout:Layout,key:string,patch:Pick<SensorOptions,'pro
 }
 
 export function fitsMat(layout:Layout,size:MatSize){
+  if(layout.physics?.trackDesign&&!fitsTrack(layout.physics.trackDesign,size))return false;
   return Object.entries(layout.parts).every(([id,p])=>{
     if(p.hidden)return true;
     const a=placementExtent(id,p);
@@ -542,6 +710,13 @@ export const exposedWhenMounted=(s:Socket)=>isIcsp(s)||isStrip(kindOf(s.part));
 export function available(layout:Layout,s:Socket) {
   const part=layout.parts[s.part];
   if(!part || part.hidden || (kindOf(s.part)==='espCam'&&!!accessory(layout,s.part,'camMb')) || (part.holes && !exposedWhenMounted(s))) return false;
+  if(kindOf(s.part)==='femaleHeader'){
+    const at=socketPoint(part,s);
+    for(const [key,p] of Object.entries(layout.parts)){
+      if(!onHeaders(p))continue;
+      if(p.holes!.includes(s.id)||footprints(key,p).some(b=>overlap(b,{...at,w:1.23,h:1.23})))return false;
+    }
+  }
   if(isBoard(s.part)) {
     const hole=worldPoint(part,s);
     const plug:Footprint={...hole,w:1.23,h:1.23};
@@ -655,6 +830,88 @@ export function hasWiredLeads(layout:Layout,key:string) {
   }));
 }
 
+export function headerPad(layout:Layout,id:string){
+  const socket=byId.get(id);
+  if(!socket||kindOf(socket.part)!=='femaleHeader')return;
+  return layout.parts[socket.part]?.holes?.[Number(id.split(' ')[1])-1];
+}
+
+export function holdsBoard(layout:Layout,key:string){
+  return kindOf(key)==='femaleHeader'&&Object.values(layout.parts).some(p=>
+    onHeaders(p)&&p.holes!.some(id=>byId.get(id)?.part===key));
+}
+
+function femaleRows(layout:Layout,count:number){
+  const rows:FemaleRow[]=[];
+  for(const [key,base] of Object.entries(layout.parts)){
+    const n=base.pinCount??40;
+    if(base.hidden||kindOf(key)!=='femaleHeader'||n<count)continue;
+    const ids=Array.from({length:n},(_,i)=>pin(key,stripPin('femaleHeader',i)));
+    if(!byId.has(ids[0]))getSockets(layout);
+    rows.push({key,base,ids});
+  }
+  return rows;
+}
+
+// A carrier sits the same distance inside the header as in a breadboard.
+// Keep rise relative to the deck so stacked boards and chassis can move.
+function headerRise(row:Point){
+  return (row.rise??0)+stripBase(!!row.holes)+stripTop('femaleHeader')-8;
+}
+
+export function mountOnHeaders(layout:Layout,key:string,point:Point,turn=layout.parts[key]?.turn??0,assist=true):Layout|undefined {
+  const kind=kindOf(key);
+  if(!isCarrier(kind))return;
+  const rows=femaleRows(layout,headerBoards[kind].left.length);
+  if(rows.length<2||hasWiredLeads(layout,key))return;
+  if(kind==='espCam'&&(layout.parts[key]?.upright||accessory(layout,key,'camMb')))return;
+  for(const {left,right,pose} of headerSeats(rows,kind,point,turn,assist)){
+    const row=left.base;
+    const base=row.holes&&byId.get(row.holes[0])?.part;
+    if(base!==(right.base.holes&&byId.get(right.base.holes[0])?.part))continue;
+    const placed={...componentValues(layout.parts[key]),...pose,rise:headerRise(row),deck:row.deck};
+    const bounds=placementExtent(key,placed);
+    if(!insideMat(layout.matSize,bounds,bounds.w,bounds.d))continue;
+    const shapes=footprints(key,placed);
+    if(Object.entries(layout.parts).some(([id,p])=>{
+      if(id===key||p.hidden||id===left.key||id===right.key||id===base||id===row.deck||
+        id===row.support||p.host===key||p.reader===key)return false;
+      if(p.holes?.some(h=>pose.holes!.includes(h)))return true;
+      if(topOf(id,p)<=lift(key,placed)||lift(id,p)>=topOf(key,placed))return false;
+      return shapes.some(b=>contactBoxes(id,p).some(c=>overlap(b,{x:c.x,z:c.z,w:c.w,h:c.d})));
+    }))continue;
+    const parts={...layout.parts,[key]:placed};
+    const trial={...layout,parts};
+    if(layout.wires.some(w=>[w.a,w.b].some(id=>{
+      const s=byId.get(id);
+      return s&&(s.part===left.key||s.part===right.key||s.part===base)&&!available(trial,s);
+    })))continue;
+    if(kind==='espCam')for(const [id,p] of Object.entries(parts)){
+      if(p.host===key)parts[id]={...p,x:placed.x,z:placed.z,turn:placed.turn,deck:placed.deck};
+      if(p.reader===key)parts[id]={...p,...cardSeat(placed,key),rise:placed.rise};
+    }
+    return trial;
+  }
+}
+
+export function pairFemaleHeader(layout:Layout,key:string,kind:HeaderKind){
+  const row=layout.parts[key],spec=headerBoards[kind];
+  if(!row||row.hidden||kindOf(key)!=='femaleHeader'||(row.pinCount??40)<spec.left.length)return;
+  const id=nextId(layout,'femaleHeader');
+  const source={...layout,parts:{...layout.parts,[id]:{x:0,z:0,hidden:true,pinCount:row.pinCount??40}}};
+  for(const side of [1,-1]){
+    const target=worldPoint(row,{x:0,z:side*spec.span*2.54});
+    const board=row.holes&&byId.get(row.holes[0])?.part;
+    const result=board?mount(source,id,target,board,row.turn??0,false):
+      row.support?stackPart(source,id,row.support,target,row.turn):place(source,id,target,row.turn);
+    const p=result?.parts[id];
+    if(!result||!p||Math.hypot(p.x-target.x,p.z-target.z)>.01||p.deck!==row.deck||p.rise!==row.rise||
+       !!p.holes!==!!row.holes)continue;
+    getSockets(result);
+    return result;
+  }
+}
+
 function mount(layout:Layout,key:string,point:Point,boardKey:string,turn:number,assist:boolean) {
   const board=layout.parts[boardKey];
   const kind=kindOf(key);
@@ -759,6 +1016,7 @@ export function resizeResistor(layout:Layout,key:string,resistorWatts:ResistorWa
 
 function componentValues(part:Point|undefined) {
   return {
+    ...(part?.armJoint!==undefined?{armJoint:part.armJoint}:{}),
     ...(part?.massGrams!==undefined?{massGrams:part.massGrams}:{}),
     ...(part?.enableA!==undefined?{enableA:part.enableA}:{}),
     ...(part?.enableB!==undefined?{enableB:part.enableB}:{}),
@@ -775,12 +1033,23 @@ function componentValues(part:Point|undefined) {
     ...(part?.gpio?{gpio:part.gpio}:{}),
     ...(part?.lcdAddress!==undefined?{lcdAddress:part.lcdAddress}:{}),
     ...(part?.speakerOhms!==undefined?{speakerOhms:part.speakerOhms}:{}),
+    ...(part?.motorStop!==undefined?{motorStop:part.motorStop}:{}),
+    ...(part?.idlerStop!==undefined?{idlerStop:part.idlerStop}:{}),
     ...(part?.loadPercent!==undefined?{loadPercent:part.loadPercent}:{}),
     ...(part?.chargePercent!==undefined?{chargePercent:part.chargePercent}:{}),
     ...(part?.capacityMah!==undefined?{capacityMah:part.capacityMah}:{}),
     ...(part?.uf!==undefined?{uf:part.uf}:{}),
     ...(part?.rating!==undefined?{rating:part.rating}:{}),
     ...(part?.sense?{sense:[...part.sense]}:{}),
+    ...(part?.soilSeat?{soilSeat:{...part.soilSeat}}:{}),
+    ...(part?.cableEnd?{cableEnd:{...part.cableEnd}}:{}),
+    ...(part?.cableBends?{cableBends:part.cableBends.map(({x,z})=>({x,z}))}:{}),
+    ...(part?.pumpId?{pumpId:part.pumpId}:{}),
+    ...(part?.outletId?{outletId:part.outletId}:{}),
+    ...(part?.saucerMl!==undefined?{saucerMl:part.saucerMl}:{}),
+    ...(part?.waterMl!==undefined?{waterMl:part.waterMl}:{}),
+    ...(part?.waterFilm!==undefined?{waterFilm:part.waterFilm}:{}),
+    ...(part?.soilMoisture!==undefined?{soilMoisture:part.soilMoisture}:{}),
     ...(part?.probeOffset?{probeOffset:{...part.probeOffset}}:{}),
     ...(part?.probeBends?{probeBends:part.probeBends.map(({x,z})=>({x,z}))}:{}),
     ...(part?.remotePress!==undefined?{remotePress:part.remotePress}:{}),
@@ -830,7 +1099,7 @@ const cases:Partial<Record<Part,number>>={
   scaleBase:scaleKit.baseHeight,scalePan:scaleKit.panSeat+scaleKit.acrylic,
   ...sensorMap(k=>sensors[k].height),
   ...logicMap(()=>6.95),
-  irRemote:7.5,keypad:3.3,router:194,parcel:54,mega:16,unoWifi:16,uno:16,nano:20,espDev:15,nodeMcu:15,wroomU:15,espCam:16,camMb:13,dfPlayer:14,stepStick:12.2,
+  irRemote:7.5,keypad:3.3,router:194,waterPump:72,armBase:55,conveyor:belt.height,waterTank:56,waterHose:8,waterBottle:155,basil:177,parcel:54,mega:16,unoWifi:16,uno:16,nano:20,espDev:15,nodeMcu:15,wroomU:15,espCam:16,camMb:13,dfPlayer:14,stepStick:12.2,
   battery:20.5,batteryPair:20.5,batteryTriple:20.5,batteryQuad:20.5,
   lBridge:29,pcaPwm:15,tbBridge:22,tft:24,oled:23,oledSpi:23,relay:18,buck:13,boost:14,driver:12,lcd:17,ttMotor:23,speaker:16,sdModule:4.2,
   wheel:65,sonar:32,servo:38,led:22,rgb:22,button:10,trimmer:19,resistor:13,
@@ -838,6 +1107,7 @@ const cases:Partial<Record<Part,number>>={
 };
 export function topOf(key:string,p:Point){
   const kind=kindOf(key);
+  if(p.armJoint!==undefined)return 3.3;
   if(kind==='tft'||kind==='tbBridge')return lift(key,p)+dfHeight(p,true)+6;
   if(isStrip(kind))return lift(key,p)+stripBase(!!p.holes)+stripTop(kind);
   if(isChassis(key))return deckTop;
@@ -854,7 +1124,7 @@ export function topOf(key:string,p:Point){
 }
 export function supports(key:string,p:Point){
   return !p.hidden&&!p.holes&&!p.host&&!p.reader&&!p.upright&&
-    (isBoard(key)||isHolder(kindOf(key))||['scaleBase','scalePan','loadCell','parcel','uno','unoWifi','mega','nano','espDev','nodeMcu','wroomU','lcd','relay','buck','boost','driver','speaker','ttMotor','sdModule'].includes(kindOf(key)));
+    (kindOf(key)==='conveyor'||kindOf(key)==='waterTank'||isBoard(key)||isHolder(kindOf(key))||['scaleBase','scalePan','loadCell','parcel','uno','unoWifi','mega','nano','espDev','nodeMcu','wroomU','lcd','relay','buck','boost','driver','speaker','ttMotor','sdModule'].includes(kindOf(key)));
 }
 // A deliberate drop on a top face is mechanical only. Never invent socket connections.
 export function stackPart(layout:Layout,key:string,base:string,point:Point,turn=layout.parts[key]?.turn??0):Layout|undefined{
@@ -871,12 +1141,35 @@ export function stackPart(layout:Layout,key:string,base:string,point:Point,turn=
     }
   }
   const parent=layout.parts[base],old=layout.parts[key];
-  if(old?.clips)return;
+  if(kindOf(base)==='waterTank'){
+    if(item!=='waterPump'||!parent||parent.hidden||parent.deck||parent.support||
+      Object.entries(layout.parts).some(([id,p])=>id!==key&&p.support===base))return;
+    // Keep the short lead pair outside the narrow end of the tank.
+    if(((parent.turn??0)-turn)%2)turn=old?.support===base?((turn+1)%4):parent.turn??0;
+    const pump:Point={...componentValues(old),x:parent.x,z:parent.z,turn,support:base,rise:tankFloor};
+    const {x,z,w,d}=placementExtent(key,pump);
+    if(!insideMat(layout.matSize,{x,z},w,d))return;
+    const boxes=contactBoxes(key,pump);
+    if(contactsOverlap(boxes.slice(1),contactBoxes(base,parent)))return;
+    if(Object.entries(layout.parts).some(([id,q])=>id!==base&&id!==key&&!q.hidden&&
+      contactsOverlap(boxes,contactBoxes(id,q))))return;
+    return {...layout,parts:{...layout.parts,[key]:pump}};
+  }
+  if(holdsBoard(layout,key)||item==='armBase'||item==='waterTank'||item==='waterHose'||item==='conveyor')return;
+  if(kindOf(base)==='conveyor'&&parent){
+    if(item!=='parcel')return;
+    const local=localPoint(parent,point);
+    const cross=((parent.turn??0)-turn)%2;
+    const end=belt.stop-(cross?11:16),edge=belt.halfWidth-(cross?16:11);
+    if(Math.abs(local.x)>belt.axis||Math.abs(local.z)>belt.halfWidth+3)return;
+    point=worldPoint(parent,{x:Math.max(-end,Math.min(end,local.x)),z:Math.max(-edge,Math.min(edge,local.z))});
+  }
+  if(old?.clips||parent?.support&&kindOf(parent.support)==='conveyor')return;
   // A blocked footprint must never turn into a mechanical-only connection.
   if(isBoard(base)&&isMountable(kindOf(key)))return;
   if(!parent||!supports(base,parent)||key===base||isChassis(key)||old?.wheel||old?.rearWheel||
     ['wheel','caster','motorBracket','spacer','encoderDisc','microSd','ovLens','camMb'].includes(kindOf(key))||
-    layout.arm&&/^servo[234]?$/.test(key))return;
+    jointIndex(layout,key)>=0)return;
   if(Object.values(layout.parts).some(p=>p.host===key||p.reader===key||p.support===key||
       p.holes&&byId.get(p.holes[0])?.part===key))return;
   const holder=kindOf(base);
@@ -897,7 +1190,7 @@ export function stackPart(layout:Layout,key:string,base:string,point:Point,turn=
   if(!Number.isFinite(p.rise)||(p.rise??0)<=0)return;
   if(!Number.isFinite(point.x)||!Number.isFinite(point.z))return;
   const shape=contactBoxes(key,p);
-  if(isProbeKit(kindOf(key))){
+  if(isProbeKit(kindOf(key))||hasCable(kindOf(key))){
     const a=placementExtent(key,p);
     if(!insideMat(layout.matSize,a,a.w,a.d))return;
   }
@@ -909,7 +1202,9 @@ export function stackPart(layout:Layout,key:string,base:string,point:Point,turn=
       (item==='hxAmp'&&kindOf(id)==='loadCell'||item==='loadCell'&&kindOf(id)==='hxAmp'))continue;
     if(contactsOverlap(shape,contactBoxes(id,q)))return;
   }
-  return {...layout,parts:{...layout.parts,[key]:p}};
+  const parts={...layout.parts,[key]:p};
+  if(!soilLinksFit(parts))return;
+  return {...layout,parts};
 }
 // Matching cut and mount positions in scripts/car_parts.py, in mm.
 export const casterX=65;
@@ -984,7 +1279,27 @@ function cardSeat(module:Point,id:string) {
 export function accessory(layout:Layout,key:string,kind:'camMb'|'ovLens'){
   return Object.keys(layout.parts).find(id=>kindOf(id)===kind&&layout.parts[id].host===key&&!layout.parts[id].hidden);
 }
+// Install one articulated frame plus four independent, initially unwired SG90 plugs.
+// Test the entire kit before committing so a blocked lead never leaves a partial arm.
+function installArm(layout:Layout,point:Point,turn:number){
+  if(layout.arm||layout.parts.armBase)return;
+  const next=placeLoose(layout,'armBase',point,turn,true);
+  if(!next)return;
+  const base=next.parts.armBase;
+  for(let i=0;i<4;i++){
+    const id=nextId(next,'servo');
+    const plug={...worldPoint(base,armConnector(i)),turn,armJoint:i};
+    const box=contactBoxes(id,plug)[0];
+    if(!insideMat(layout.matSize,box,box.w,box.d)||Object.entries(next.parts).some(([k,p])=>
+      !p.hidden&&contactsOverlap([box],contactBoxes(k,p))))return;
+    next.parts[id]=plug;
+  }
+  next.arm=true;
+  return next;
+}
+
 export function place(layout:Layout,key:string,point:Point,turn=layout.parts[key]?.turn??0,looseOnly=false):Layout|undefined {
+  if(kindOf(key)==='armBase')return key==='armBase'?installArm(layout,point,turn):undefined;
   if(layout.parts[key]?.clips)return; // Joined boards move via transformSelection.
   const kind=kindOf(key);
   const parts={...layout.parts};
@@ -1014,7 +1329,7 @@ export function place(layout:Layout,key:string,point:Point,turn=layout.parts[key
     if(attached.some(id=>kindOf(id)==='camMb')&&boardAt(layout,point))return;
     for(const id of attached)delete parts[id];
     const placed=placeLoose({...layout,parts},key,point,turn,looseOnly);
-    if(!placed)return;
+    if(!placed||onHeaders(placed.parts[key])&&attached.some(id=>kindOf(id)==='camMb'))return;
     const at=placed.parts[key];
     for(const id of attached)placed.parts[id]=layout.parts[id].reader?
       {...layout.parts[id],rise:at.rise,...cardSeat(at,key)}:{...layout.parts[id],x:at.x,z:at.z,turn:at.turn,deck:at.deck,host:key};
@@ -1032,6 +1347,11 @@ function placeLoose(layout:Layout,key:string,point:Point,turn:number,looseOnly:b
   if(!Number.isFinite(point.x)||!Number.isFinite(point.z))return;
   const part=kindOf(key);
   const old=layout.parts[key];
+  if(holdsBoard(layout,key))return;
+  if(!looseOnly&&isCarrier(part)){
+    const seated=mountOnHeaders(layout,key,point,turn,false);
+    if(seated)return seated;
+  }
   const board=boardAt(layout,point);
   if(isMountable(part) && board) return looseOnly?undefined:mount(layout,key,point,board,turn,false);
   const next={...layout.parts};
@@ -1041,7 +1361,8 @@ function placeLoose(layout:Layout,key:string,point:Point,turn:number,looseOnly:b
     if(!insideMat(layout.matSize,a,a.w,a.d))return false;
     const boxes=contactBoxes(id,at);
     return Object.entries(next).every(([other,p])=>{
-      if(other===id||skip.includes(other)||p.hidden||p.holes)return true;
+      if(other===id||skip.includes(other)||p.hidden||p.holes&&!onHeaders(p))return true;
+      if(onHeaders(p)&&p.holes!.some(h=>next[byId.get(h)!.part]?.holes?.some(b=>byId.get(b)?.part===id)))return true;
       if(movingDeck&&p.deck===key)return true;
       if(p.host&&next[p.host]?.holes&&byId.get(next[p.host].holes![0])?.part===id)return true;
       if(p.reader&&next[p.reader]?.holes&&byId.get(next[p.reader].holes![0])?.part===id)return true;
@@ -1089,6 +1410,7 @@ function placeLoose(layout:Layout,key:string,point:Point,turn:number,looseOnly:b
     }
   }
   const frame=movingDeck?undefined:deckAt(layout,point);
+  if(frame&&(part==='armBase'||old?.armJoint!==undefined||part==='conveyor'||part==='waterTank'||part==='waterHose'||part==='waterPump'))return;
   const position=frame?fitted(frame,next[frame],part,point,turn):{x:point.x,z:point.z,turn};
   if(!position)return;
   const moved:Point={...componentValues(old),...position,...(old?.flipped?{flipped:true}:{})};
@@ -1129,8 +1451,20 @@ function placeLoose(layout:Layout,key:string,point:Point,turn:number,looseOnly:b
       next[k]={...p,deck:moved.deck,rise:moved.rise,x:point.x+offset.x,z:point.z+offset.z,turn:((p.turn??0)+delta+4)%4};
     }
   }
-  if(isBoard(part))for(const [id,p] of Object.entries(next))if(p.reader&&next[p.reader]?.holes)
-    next[id]={...p,...cardSeat(next[p.reader],p.reader)};
+  if(isBoard(part)){
+    // A second tier follows the same breadboard through moves and rotations.
+    for(const [id,p] of Object.entries(next))if(onHeaders(p)){
+      const row=next[byId.get(p.holes![0])!.part];
+      if(!row.holes||byId.get(row.holes[0])?.part!==key)continue;
+      const delta=turn-(old.turn??0);
+      const offset=spin(p.x-old.x,p.z-old.z,delta);
+      next[id]={...p,x:point.x+offset.x,z:point.z+offset.z,turn:((p.turn??0)+delta+4)%4,
+        rise:headerRise(row),deck:row.deck};
+    }
+    for(const [id,p] of Object.entries(next))if(p.reader&&next[p.reader]?.holes)
+      next[id]={...p,...cardSeat(next[p.reader],p.reader),rise:next[p.reader].rise};
+  }
+  if(!soilLinksFit(next))return;
   return {...layout,parts:next,wires:[...layout.wires]};
 }
 
@@ -1165,7 +1499,11 @@ export function placeNear(layout:Layout,key:string,point:Point){
 
 export function snapMount(layout:Layout,key:string,point:Point,turn=layout.parts[key]?.turn??0) {
   const kind=kindOf(key);
-  if(!isMountable(kind)) return;
+  if(!isMountable(kind)||holdsBoard(layout,key)) return;
+  if(isCarrier(kind)){
+    const seated=mountOnHeaders(layout,key,point,turn,true);
+    if(seated)return seated;
+  }
   const board=boardAt(layout,point);
   if(board) return mount(layout,key,point,board,turn,true);
 }
@@ -1176,6 +1514,14 @@ export function nudgePart(layout:Layout,key:string,arrow:string,azimuth=0):Layou
   const direction=['ArrowRight','ArrowDown','ArrowLeft','ArrowUp'].indexOf(arrow);
   if(!p || p.hidden || direction<0) return;
   const step=spin(1,0,direction-Math.round(azimuth/(Math.PI/2)));
+  if(key==='armBase')return transformSelection(layout,[key],step.x*2.54,step.z*2.54);
+  if(holdsBoard(layout,key))return;
+  if(onHeaders(p)){
+    const target={x:p.x+step.x*2.54,z:p.z+step.z*2.54};
+    const next=mountOnHeaders(layout,key,target,p.turn??0,false);
+    if(next&&Math.hypot(next.parts[key].x-target.x,next.parts[key].z-target.z)<.01)return next;
+    return;
+  }
   if(p.holes) {
     const leads=p.holes.map(id=>byId.get(id)!);
     const boardKey=leads[0].part;
@@ -1216,7 +1562,10 @@ export function nudgePart(layout:Layout,key:string,arrow:string,azimuth=0):Layou
 }
 
 export function rotatePart(layout:Layout,key:string,step=1) {
+  if(key==='armBase')return transformSelection(layout,[key],0,0,step);
   const p=layout.parts[key];
+  if(holdsBoard(layout,key))return;
+  if(onHeaders(p))return mountOnHeaders(layout,key,p,((p.turn??0)+2)%4,false);
   const turn=((p.turn??0)+step+4)%4;
   if(p.holes && !perfKind(byId.get(p.holes[0])?.part??"") && (kindOf(key)==='tft'||kindOf(key)==='tbBridge'||isStrip(kindOf(key))||isLogic(kindOf(key))||isTransistor(kindOf(key))||isBareSensor(kindOf(key))||isCarrier(kindOf(key))||kindOf(key)==='stepStick'||kindOf(key)==='dfPlayer'||uprightHeader(kindOf(key))||isOled(kindOf(key)))) return snapMount(layout,key,p,((p.turn??0)+2)%4);
   if(p.holes) return snapMount(layout,key,p,turn);
@@ -1234,6 +1583,10 @@ export function net(id:string) {
 export function removePart(layout:Layout,key:string):Layout {
   const next={...separateBreadboard(layout,key).parts};
   const removed=new Set([key]);
+  if(key==='armBase'||next[key]?.armJoint!==undefined){
+    removed.add('armBase');
+    for(const joint of mountedServos(layout))removed.add(joint);
+  }
   // Removing the acrylic keeps every detachable part and electrical link.
   if(isChassis(key))for(const [id,p] of Object.entries(next))if(p.deck===key){
     next[id]={...p};delete next[id].deck;
@@ -1245,10 +1598,22 @@ export function removePart(layout:Layout,key:string):Layout {
     if(p.holes && byId.get(p.holes[0])?.part===key) removed.add(id);
     for(const slot of slots)if(p[slot]===key){next[id]={...p};delete next[id][slot];}
   }
+  for(const [id,p] of Object.entries(next))if(onHeaders(p)&&p.holes!.some(h=>removed.has(byId.get(h)!.part)))removed.add(id);
   for(const [id,p] of Object.entries(next))if(p.host&&removed.has(p.host))removed.add(id);
   for(const [id,p] of Object.entries(next))if(p.host&&removed.has(p.host))removed.add(id);
   for(const [id,p] of Object.entries(next))if(p.reader&&removed.has(p.reader)){
     next[id]={...p};delete next[id].reader;delete next[id].rise;
+  }
+  for(const [id,p] of Object.entries(next)){
+    if(p.pumpId&&removed.has(p.pumpId)){next[id]={...p};delete next[id].pumpId;}
+    if(p.outletId&&removed.has(p.outletId)){next[id]={...next[id]};delete next[id].outletId;}
+  }
+  for(const [id,p] of Object.entries(next))if(p.soilSeat&&removed.has(p.soilSeat.pot)){
+    // Lower the fork into the vacated footprint without moving the controller.
+    const at=localPoint(p,next[p.soilSeat.pot]);
+    const head=probeParts('soilProbe',{});
+    next[id]={...p,probeOffset:{x:at.x-head.x,z:at.z-head.z-26}};
+    delete next[id].soilSeat;
   }
   for(const [id,p] of Object.entries(next))if(p.pickup&&removed.has(p.pickup.board)){
     next[id]={...p};delete next[id].pickup;
@@ -1268,6 +1633,10 @@ export function removePart(layout:Layout,key:string):Layout {
     const board=byId.get(p.holes[0])?.part;
     if(board&&settled.has(board))next[id]={...p,rise:next[board]?.rise};
   }
+  for(const [id,p] of Object.entries(next))if(onHeaders(p)){
+    const row=next[byId.get(p.holes![0])!.part];
+    if(p.rise!==headerRise(row))next[id]={...p,rise:headerRise(row)};
+  }
   for(const [id,p] of Object.entries(next))if(p.reader&&p.rise!==next[p.reader]?.rise)
     next[id]={...p,rise:next[p.reader]?.rise};
   for(const id of removed) {
@@ -1276,7 +1645,7 @@ export function removePart(layout:Layout,key:string):Layout {
   }
   const wires=layout.wires.filter(w=>[w.a,w.b].every(id=>!removed.has(byId.get(id)!.part)));
   const result={...layout,parts:next,wires};
-  if(layout.arm && /^servo[234]?$/.test(key))delete result.arm;
+  if(removed.has('armBase')||jointIndex(layout,key)>=0)delete result.arm;
   return result;
 }
 
@@ -1324,6 +1693,11 @@ export function parseBench(value:unknown):Layout {
   let saved=value as Layout;
   try {
     if(!saved || !saved.parts || Array.isArray(saved.parts) || typeof saved.parts!=='object' || !Array.isArray(saved.wires)) return invalid();
+    // Give a saved fixed-base arm an editable mount at its original position.
+    if(saved.arm===true&&!saved.parts.armBase&&armKeys.every(k=>saved.parts[k]&&!saved.parts[k].hidden)){
+      saved={...saved,parts:{...saved.parts,armBase:{...pedestal}}};
+      armKeys.forEach((key,armJoint)=>{saved.parts[key]={...saved.parts[key],armJoint}});
+    }
     // Older projects sometimes include unused, hidden controller placeholders.
     const obsolete=Object.keys(saved.parts).filter(id=>/^nodeWifi\d*$/.test(id)&&saved.parts[id]?.hidden===true);
     if(obsolete.length){
@@ -1335,19 +1709,38 @@ export function parseBench(value:unknown):Layout {
       const env=saved.physics;
       if(!env||typeof env!=='object'||Array.isArray(env))return invalid();
       for(const [name,value] of Object.entries(env)){
-        if(['losses','variation','bounce','sonar','lineTrack'].includes(name)){if(typeof value!=='boolean')return invalid();}
+        if(name==='room'){if(!validRoom(env.room!))return invalid();}
+        else if(name==='trackDesign'){if(!validTrack(env.trackDesign!,saved.matSize))return invalid();}
+        else if(['losses','variation','bounce','sonar','lineTrack'].includes(name)){if(typeof value!=='boolean')return invalid();}
         else if(!['light','grip','payload','traction'].includes(name)||typeof value!=='number'||!Number.isFinite(value)||value<0||
           value>(name==='light'?100000:name==='payload'?500:100))return invalid();
       }
     }
     if([saved,...saved.wires].some(item=>item.flat!==undefined && typeof item.flat!=='boolean')) return invalid();
-    if(parts.some(k=>!saved.parts[k]) || Object.keys(saved.parts).some(k=>!((isLogic(kindOf(k))||isTransistor(kindOf(k))||isSensor(kindOf(k)))&&/^(?:[2-9]|[1-9]\d+)?$/.test(k.slice(kindOf(k).length)))&&!/^(perf(?:Green|Brown)[SML]|scaleBase|scalePan|lBridge|tbBridge|tft|pcaPwm|maleHeader|femaleHeader|irRemote|keypad|router|parcel|stepStick|dfPlayer|speaker|sdModule|microSd|chassisTwo|chassisFour|caster|encoderDisc|motorBracket|spacer|nano|espDev|espCam|ovLens|camMb|nodeMcu|wroomU|driver|ttMotor|wheel|capacitor|diode|ldr|battery|batteryPair|batteryTriple|batteryQuad|buck|boost|relay|trimmer|activeBuzzer|passiveBuzzer|button|rgb|sonar|servo|oled|oledSpi|lcd|unoWifi|uno|mega|breadboard|halfboard|fullboard|led|resistor)([2-9]|[1-9]\d+)?$/.test(k))) return invalid();
+    if(parts.some(k=>!saved.parts[k]) || Object.keys(saved.parts).some(k=>!((isLogic(kindOf(k))||isTransistor(kindOf(k))||isSensor(kindOf(k)))&&/^(?:[2-9]|[1-9]\d+)?$/.test(k.slice(kindOf(k).length)))&&!/^(perf(?:Green|Brown)[SML]|scaleBase|scalePan|lBridge|tbBridge|tft|pcaPwm|maleHeader|femaleHeader|irRemote|keypad|router|armBase|conveyor|waterTank|waterHose|waterPump|waterBottle|basil|parcel|stepStick|dfPlayer|speaker|sdModule|microSd|chassisTwo|chassisFour|caster|encoderDisc|motorBracket|spacer|nano|espDev|espCam|ovLens|camMb|nodeMcu|wroomU|driver|ttMotor|wheel|capacitor|diode|ldr|battery|batteryPair|batteryTriple|batteryQuad|buck|boost|relay|trimmer|activeBuzzer|passiveBuzzer|button|rgb|sonar|servo|oled|oledSpi|lcd|unoWifi|uno|mega|breadboard|halfboard|fullboard|led|resistor)([2-9]|[1-9]\d+)?$/.test(k))) return invalid();
 
     const attached=new Set<string>();
+    const pumpOutlets=new Set<string>(),tankPumps=new Set<string>();
     const cards=new Set<string>();
     for(const key in saved.parts) {
       const p=saved.parts[key];
       const kind=kindOf(key);
+      if(kind==='armBase'&&(key!=='armBase'||!saved.arm||p.hidden||p.deck||p.support||p.flipped||p.holes))return invalid();
+      if(p.armJoint!==undefined&&(kind!=='servo'||!saved.parts.armBase||p.hidden||p.deck||p.support||p.holes||
+        !Number.isInteger(p.armJoint)||p.armJoint<0||p.armJoint>3))return invalid();
+      if(!validCable(kind,p))return invalid();
+      if(p.saucerMl!==undefined&&(kind!=='basil'||!Number.isInteger(p.saucerMl)||
+        p.saucerMl<0||p.saucerMl>saucerCapacity))return invalid();
+      if(p.waterMl!==undefined&&(!['waterBottle','waterTank'].includes(kind)||!Number.isInteger(p.waterMl)||
+        p.waterMl<0||p.waterMl>(kind==='waterTank'?tankCapacity:bottleCapacity)))return invalid();
+      for(const link of [p.pumpId,p.outletId])if(link!==undefined&&
+        (kind!=='waterHose'||typeof link!=='string'||!Object.hasOwn(saved.parts,link)||saved.parts[link]?.hidden))return invalid();
+      if(p.pumpId){
+        if(kindOf(p.pumpId)!=='waterPump'||pumpOutlets.has(p.pumpId))return invalid();
+        pumpOutlets.add(p.pumpId);
+      }
+      if(p.outletId&&!['basil','soilProbe','rainPlate','waterTank'].includes(kindOf(p.outletId)))return invalid();
+      if(kind==='conveyor'&&(p.support||p.deck||p.flipped))return invalid();
       if(p.massGrams!==undefined&&(kind!=='parcel'||!Number.isInteger(p.massGrams)||p.massGrams<1||p.massGrams>5000))return invalid();
       if([p.regulator,p.enableA,p.enableB].some(v=>v!==undefined&&(kind!=='lBridge'||typeof v!=='boolean')))return invalid();
       if(p.pinCount!==undefined&&(!isStrip(kind)||!Number.isInteger(p.pinCount)||p.pinCount<1||p.pinCount>40))return invalid();
@@ -1359,7 +1752,14 @@ export function parseBench(value:unknown):Layout {
         const parent=p.support&&saved.parts[p.support];
         if(typeof p.support!=='string'||!parent||!supports(p.support,parent)||parent.deck!==p.deck||
           p.hidden||p.host||p.holes||p.reader||!Number.isFinite(p.rise)||(p.rise??0)<=0||
-          Math.abs(p.rise!+(p.deck?deckTop:0)-topOf(p.support,parent))>.01)return invalid();
+          (kindOf(p.support)==='waterTank'?
+            kind!=='waterPump'||tankPumps.has(p.support)||parent.x!==p.x||parent.z!==p.z||p.rise!==tankFloor:
+            Math.abs(p.rise!+(p.deck?deckTop:0)-topOf(p.support,parent))>.01))return invalid();
+        if(kindOf(p.support)==='conveyor'){
+          const at=localPoint(parent,p);
+          if(kind!=='parcel'||!insideBelt(at.x,at.z,(p.turn??0)-(parent.turn??0)))return invalid();
+        }
+        if(kindOf(p.support)==='waterTank')tankPumps.add(p.support);
       }
       if(p.tilt!==undefined&&(kind!=='espCam'||!Number.isFinite(p.tilt)||p.tilt<0||p.tilt>90))return invalid();
       if(p.upright!==undefined&&(kind!=='espCam'||typeof p.upright!=='boolean'||p.upright&&(p.holes||p.flipped)))return invalid();
@@ -1413,10 +1813,15 @@ export function parseBench(value:unknown):Layout {
       if(p.rating!==undefined && (kind!=='capacitor'||!capacitorRatings.includes(p.rating))) return invalid();
       if(p.router!==undefined&&(kind!=='router'||!validRouter(p.router)))return invalid();
       if(!validSensor(kind,p)||!validTransistorSettings(kind,p))return invalid();
+      if(p.soilSeat){
+        const pot=saved.parts[p.soilSeat.pot];
+        if(!pot||kindOf(p.soilSeat.pot)!=='basil'||pot.hidden||p.hidden||pot.deck!==p.deck)return invalid();
+      }
       if(p.diode!==undefined && (kind!=='diode'||typeof p.diode!=='string'||!Object.hasOwn(diodeProfiles,p.diode))) return invalid();
       if(p.lcdAddress!==undefined && (kind==='pcaPwm'?(!Number.isInteger(p.lcdAddress)||p.lcdAddress<64||p.lcdAddress>127):kind==='oled'?![60,61].includes(p.lcdAddress):kind!=='lcd'||![0x27,0x3f].includes(p.lcdAddress)))return invalid();
       if(p.speakerOhms!==undefined&&(kind!=='speaker'||![4,8,16].includes(p.speakerOhms)))return invalid();
-      if(p.loadPercent!==undefined && ((kind!=='servo'&&kind!=='ttMotor')||!Number.isInteger(p.loadPercent)||p.loadPercent<0||p.loadPercent>100))return invalid();
+      for(const stop of [p.motorStop,p.idlerStop])if(stop!==undefined&&(kind!=='conveyor'||typeof stop!=='boolean'))return invalid();
+      if(p.loadPercent!==undefined && ((kind!=='servo'&&kind!=='ttMotor'&&kind!=='conveyor')||!Number.isInteger(p.loadPercent)||p.loadPercent<0||p.loadPercent>100))return invalid();
       if(p.capacityMah!==undefined && (!isHolder(kind)||!Number.isInteger(p.capacityMah)||p.capacityMah<100||p.capacityMah>5000))return invalid();
       if(p.coil!==undefined && (kind!=='relay'||![5,12].includes(p.coil))) return invalid();
       if(p.lux!==undefined && (kind!=='ldr'||!Number.isFinite(p.lux)||p.lux<0||p.lux>100000)) return invalid();
@@ -1440,6 +1845,18 @@ export function parseBench(value:unknown):Layout {
     for(const [key,p] of Object.entries(saved.parts)) {
       if(!p.holes) continue;
       const board=byId.get(p.holes[0])?.part;
+      if(onHeaders(p)){
+        const kind=kindOf(key);
+        if(!isCarrier(kind)||p.hidden||p.upright||p.flipped||p.holes.some(h=>!valid.has(h)||occupiedPads.has(h)))return invalid();
+        const rows=femaleRows(saved,headerBoards[kind].left.length);
+        const match=headerSeats(rows,kind,p,p.turn??0,false).some(({left,right,pose,d})=>
+          d<.01&&pose.turn===(p.turn??0)&&p.rise===headerRise(left.base)&&p.deck===left.base.deck&&
+          (left.base.holes&&byId.get(left.base.holes[0])?.part)===(right.base.holes&&byId.get(right.base.holes[0])?.part)&&
+          pose.holes!.every((h,i)=>p.holes![i]===h));
+        if(!match)return invalid();
+        for(const h of p.holes)occupiedPads.add(h);
+        continue;
+      }
       if(!board || !isBoard(board) || p.holes.some(id=>!valid.has(id)||byId.get(id)?.part!==board)) return invalid();
       const base=saved.parts[board];
       const kind=kindOf(key);
@@ -1464,9 +1881,22 @@ export function parseBench(value:unknown):Layout {
         if(!perfKind(board)&&(kind==='tft'||isStrip(kind)||isTransistor(kind)||isBareSensor(kind)||isOled(kind)||uprightHeader(kind)||kind==='dfPlayer'||isCarrier(kind))&&Math.abs(hole.z)>15.241)return invalid();
       }
     }
-    const ends=saved.wires.flatMap(w=>[w.a,w.b]);
-    if(new Set(ends).size!==ends.length) return invalid();
-    if(saved.arm!==undefined && (typeof saved.arm!=='boolean'||(saved.arm&&['servo','servo2','servo3','servo4'].some(k=>!saved.parts[k]||saved.parts[k].hidden))))return invalid();
+    const used=new Set<string>(),pairs=new Set<string>();
+    for(const {a,b} of saved.wires){
+      const pair=wirePair(a,b);
+      if(a===b||pairs.has(pair))return invalid();
+      pairs.add(pair);
+      for(const id of [a,b]){
+        if(used.has(id)&&!isScrewTerminal(id))return invalid();
+        used.add(id);
+      }
+    }
+    if(saved.arm!==undefined&&typeof saved.arm!=='boolean')return invalid();
+    if(saved.arm){
+      const joints=mountedServos(saved);
+      if(armKeys.some((_,i)=>!saved.parts[joints[i]]||saved.parts[joints[i]].hidden))return invalid();
+      if(saved.parts.armBase&&Object.values(saved.parts).filter(p=>p.armJoint!==undefined).length!==4)return invalid();
+    }
     if(saved.wires.every(w=>(w.solid===undefined||typeof w.solid==='boolean') && (w.flat===undefined||typeof w.flat==='boolean') && /^#[a-f0-9]{6}$/i.test(w.color) && (w.bends===undefined || (Array.isArray(w.bends) && w.bends.every(p=>Number.isFinite(p.x)&&Number.isFinite(p.z)))) && [w.a,w.b].every(id=>valid.has(id)&&available(saved,byId.get(id)!)))) return saved;
   } catch {
     return invalid();
@@ -1528,6 +1958,20 @@ export function powerExample():Layout {
     {a:'BBH E19',b:'BBH T-19',color:colors.Black},
   ];
   return ready;
+}
+
+export function rainExample():Layout {
+  const layout=emptyBench();
+  layout.parts.uno={x:-12,z:46,turn:2};
+  layout.parts.basil={x:48,z:-40};
+  layout.parts.waterBottle={x:-113,z:39};
+  layout.parts.rainPlate={x:-65,z:-65,probeOffset:{x:-6,z:14}};
+  layout.physics={room:{lighting:{...night},rain:0,temperature:23}};
+  layout.wires=[
+    ['5V','FC37 VCC',colors.Red],['GND 1','FC37 GND',colors.Black],
+    ['A0','FC37 AO',colors.Yellow],['D2','FC37 DO',colors.Blue],
+  ].map(([a,b,color])=>({a,b,color}));
+  return layout;
 }
 
 export function scaleExample():Layout {

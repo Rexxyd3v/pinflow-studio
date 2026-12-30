@@ -204,15 +204,18 @@ test('all non-ESP parts retain physics and group identity across movement, copy 
     l.physics={losses:true,bounce:true,light:50,grip:40,traction:50,payload:5};
     const moved=nudgePart(rotatePart(l,part)!,part,'ArrowRight')!;
     assert.ok(moved,part);
-    const copied=duplicateSelection(moved,[part])!;
-    assert.ok(copied,part);
-    const pair=[part,copied.keys[0]];
-    const group=groupSelection(copied.layout,pair);
+    const copied=duplicateSelection(moved,[part]);
+    // The single articulated rig owns four connectors. Check grouping with
+    // a cargo box instead of cloning a second simulation controller.
+    if(part==='armBase')assert.equal(copied,undefined);
+    else assert.ok(copied,part);
+    const pair=[part,copied?.keys[0]??'parcel'];
+    const group=groupSelection(copied?.layout??place(moved,'parcel',{x:160,z:0})!,pair);
     const shifted=transformSelection(group,[part],0,2.54)!;
     assert.ok(shifted,part);
     const saved=parseBench(JSON.parse(JSON.stringify(shifted)));
     assert.deepEqual(saved.physics,l.physics);
-    assert.equal(selectionSet(saved,[part]).size,2,part);
+    assert.equal(selectionSet(saved,[part]).size,part==='armBase'?6:2,part);
     for(const id of pair)assert.ok(Math.abs(saved.parts[id].z-group.parts[id].z-2.54)<.00001);
     const deleted=removePart(saved,pair[1]);
     assert.ok(!deleted.parts[pair[1]]||deleted.parts[pair[1]].hidden);

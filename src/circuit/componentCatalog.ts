@@ -6,7 +6,7 @@ import {transistorKinds,transistorMap,isTransistor,transistorTypes} from '../ele
 export const diodePresets={rectifier:'1N4007',signalDiode:'1N4148',schottky:'1N5819'} as const;
 export type DiodePreset=keyof typeof diodePresets;
 export const isDiodePreset=(k:string):k is DiodePreset=>Object.hasOwn(diodePresets,k);
-export type Item=Part|'wire'|DiodePreset;
+export type Item=Part|'wire'|'lineTrack'|DiodePreset;
 export function catalogItem(kind:Part,diode?:string):Item {
   if(kind==='diode')for(const [key,value] of Object.entries(diodePresets)){
     if(value===diode&&isDiodePreset(key))return key;
@@ -14,10 +14,14 @@ export function catalogItem(kind:Part,diode?:string):Item {
   return kind;
 }
 export function deviceLabel(kind:Part,key:string){
+  if(kind==='armBase')return '4 × SG90 · 180°';
+  if(kind==='conveyor')return 'CB-300 · 3–6 V DC'+(key===kind?'':' #'+key.slice(kind.length));
   if(kind==='scaleBase'||kind==='scalePan')return 'Clear acrylic · Ø120 mm';
   if(kind==='maleHeader'||kind==='femaleHeader')return '2.54 mm · single row';
   if(kind==='irRemote')return 'IR remote'+(key===kind?'':' #'+key.slice(kind.length));
   if(kind==='keypad')return '4×4 keypad'+(key===kind?'':' #'+key.slice(kind.length));
+  if(kind==='waterPump'||kind==='waterTank'||kind==='waterHose')return names[kind]+(key===kind?'':' #'+key.slice(kind.length));
+  if(kind==='waterBottle')return 'Water bottle'+(key===kind?'':' #'+key.slice(kind.length));
   if(kind==='router')return 'AX10 · Virtual Wi-Fi';
   if(isSensor(kind))return sensors[kind].id+(kind===key?'':' #'+key.slice(kind.length));
   if(!isTransistor(kind))return key;
@@ -31,15 +35,16 @@ export const categories=[
   {name:'Semiconductors',icon:'Component',items:['rectifier','signalDiode','schottky',...transistorKinds]},
   {name:'Logic gates',icon:'Cpu',items:logicKinds},
   {name:'Inputs & sensors', icon:'Radio', items:['button','keypad','irRemote','sonar','ldr','trimmer',...sensorKinds]},
-  {name:'Motors & drivers', icon:'Gauge', items:['servo','ttMotor','driver','lBridge','tbBridge','pcaPwm','stepStick']},
+  {name:'Motors & drivers', icon:'Gauge', items:['servo','ttMotor','waterPump','driver','lBridge','tbBridge','pcaPwm','stepStick']},
   {name:'Power & relays', icon:'Zap', items:['battery','batteryPair','batteryTriple','batteryQuad','buck','boost','relay']},
   {name:'Audio & displays', icon:'Volume2', items:['activeBuzzer','passiveBuzzer','lcd','oled','oledSpi','tft','speaker','dfPlayer']},
   {name:'Networking',icon:'Router',items:['router']},
   {name:'Storage', icon:'HardDrive', items:['microSd','sdModule']},
-  {name:'Chassis & wheels', icon:'CarFront', items:['chassisTwo','chassisFour','wheel','caster','encoderDisc','motorBracket','spacer','scaleBase','scalePan']},
-  {name:'Props',icon:'Box',items:['parcel']},
+  {name:'Chassis & wheels', icon:'CarFront', items:['chassisTwo','chassisFour','armBase','wheel','caster','encoderDisc','motorBracket','spacer','scaleBase','scalePan']},
+  {name:'Props',icon:'Box',items:['parcel','basil','waterBottle','waterTank','waterHose','lineTrack','conveyor']},
 ] as const;
 export const names={
+  armBase:'4-DOF robot arm',conveyor:'Conveyor belt',lineTrack:'Line tracer track',
   lBridge:'L298N',tbBridge:'TB6612FNG',pcaPwm:'PCA9685',tft:'1.8″ TFT · SPI',
   ...sensorMap(k=>sensors[k].name),
   rectifier:'1N4007 · Rectifier',signalDiode:'1N4148 · Signal',schottky:'1N5819 · Schottky',
@@ -51,7 +56,8 @@ export const names={
   irRemote:'IR remote',
   keypad:'4×4 keypad',
   router:'Wi-Fi router',
-  parcel:'Cargo box',
+  waterPump:'Water pump · 5–12 V',waterTank:'Water tank',waterHose:'Water hose',
+  waterBottle:'Water bottle',basil:'Potted basil',parcel:'Cargo box',
   uno:'Arduino Uno R3',
   unoWifi:'Arduino UNO R4 WiFi',
   mega:'Arduino Mega 2560 R3',
@@ -116,10 +122,13 @@ export function catalogItems({filter,sort,query,recent,favorites}:{
   }
   return items;
 }
-export const thumbnail=(item:Item)=>perfKind(item)?'/parts/'+item+'.svg':item==='parcel'?'/parts/parcel.svg':item==='wire'?new URL('../../PinFlow-3D/jumper-wires.png',import.meta.url).href:'/parts/'+item+'.png';
+export const thumbnail=(item:Item)=>item==='lineTrack'?'/parts/lineTrack.svg':perfKind(item)?'/parts/'+item+'.svg':item==='parcel'?'/parts/parcel.svg':item==='wire'?new URL('../../PinFlow-3D/jumper-wires.png',import.meta.url).href:'/parts/'+item+'.png';
 
 const aliases:Partial<Record<Item,string>>={unoWifi:'renesas ra4m1 r4 wifi led matrix wifis3',uno:'atmega328p',mega:'atmega2560 mega2560 rev3',sonar:'ultrasonic',ldr:'ldr gl5528',wheel:'65 mm',spacer:'brass standoff',speaker:'mini speaker',lcd:'16x2 i²c',relay:'5v 12v',trimmer:'potentiometer',sdModule:'microsd module'};
 const keywords:Partial<Record<Item,string>>={
+    armBase:'4dof 4 dof robotic arm robot arm chassis claw gripper pick and place manipulator SG90',
+    conveyor:'belt conveyor transport conveyor belt sorting roller cargo factory automation assembly line',
+    lineTrack:'line trace robot follow follower tracing TCRT5000 route custom draw path course race car',
     boost:'XL6009E1 step up step-up voltage regulator DC DC converter adjustable',
     lBridge:'dual H bridge DC motor driver',tbBridge:'dual H bridge DC motor driver',pcaPwm:'16 channel servo pwm driver i2c',tft:'ST7735S 128x160 LCD color display',
     maleHeader:'2.54 mm breakaway 40 pin strip connector dupont',
@@ -127,7 +136,8 @@ const keywords:Partial<Record<Item,string>>={
     irRemote:'infrared remote control 21 key NEC 38 kHz VS1838B MP3 car',
     keypad:'4x4 4 x 4 membrane keypad keyboard switch matrix buttons 16 keys',
     router:'wifi wi-fi wireless network router virtual internet access point ssid tp link tp-link archer ax10',
-    parcel:'package parcel cardboard carton robot arm gripper box',
+    waterPump:'mini submersible dc 5v 6v 9v 12v 120 L/h irrigation pump',waterTank:'rectangular water container 400 ml aquarium irrigation',waterHose:'tube pipe tubing flexible silicone water irrigation',
+  waterBottle:'water container refill squeeze wash bottle watering can pour irrigation 250 ml',basil:'basil pot plant herb garden terracotta rain',parcel:'package parcel cardboard carton robot arm gripper box',
     scaleBase:'scale chassis acrylic round plate feet screws HX711 load cell mounting kit',
     scalePan:'scale chassis top acrylic plate weight tray HX711 load cell',
     nano:'arduino nano atmega328p classic mini usb',

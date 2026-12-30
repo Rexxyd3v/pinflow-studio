@@ -1027,11 +1027,35 @@ if(only==='startup'){
   const name='trimmer-led';
   const sample=JSON.parse(readFileSync('examples/'+name+'.pinflow.json'));
   await session(async(page,button,open)=>{
+    await page.locator('#root:not([inert]) .identity strong').waitFor({state:'attached'});
+    // Hold the editor bundle to reproduce a slow start. The logo and both LED
+    // states must render independently, and Escape must not depend on React.
+    await page.emulateMedia({reducedMotion:'no-preference'});
+    let release;
+    const gate=new Promise(resolve=>{release=resolve});
+    const editor='**/assets/workspace-*.js';
+    await page.route(editor,async route=>{await gate;await route.continue()});
+    try{
+      await page.reload({waitUntil:'domcontentloaded'});
+      await page.locator('#launch .launch-mark').waitFor();
+      await page.waitForFunction(()=>document.querySelectorAll('#launch img').length===2 &&
+        Array.from(document.querySelectorAll('#launch img')).every(img=>img.naturalWidth>0));
+      assert.equal(await page.locator('.identity').count(),0);
+      await page.keyboard.press('Escape');
+      await page.locator('#launch').waitFor({state:'detached'});
+      assert.equal(await page.locator('#root').getAttribute('inert'),null);
+    }finally{
+      release();
+      await page.unrouteAll({behavior:'wait'});
+    }
+    await page.locator('.identity strong').waitFor({state:'attached'});
+    console.log('PASS startup before editor load and immediate skip');
     await open(name);
     await page.waitForFunction(title=>JSON.parse(localStorage.getItem('pinflow.session.1')||'{}').name===title,sample.name);
     await page.waitForTimeout(1500);
   });
   await session(async page=>{
+    await page.locator('#root:not([inert]) .identity strong').waitFor({state:'attached'});
     await page.locator('.file-name').filter({hasText:sample.name}).waitFor();
     await page.locator('.bench-view canvas').first().waitFor();
     const restored=await page.evaluate(()=>JSON.parse(localStorage.getItem('pinflow.session.1')));

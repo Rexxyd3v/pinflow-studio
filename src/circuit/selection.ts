@@ -1,6 +1,7 @@
+import {onHeaders} from './headerSeats.ts';
 import {insideMat,matPoint} from './mat.ts';
 import {place,isChassis,placementExtent as extent} from './bench.ts';
-import {placedBounds,contactBoxes,contactsOverlap,getSockets,byId,kindOf,nextId,pin,worldPoint,deckAt,deckTop,lift,fitsDeck,removePart,type Layout,type Point} from './bench.ts';
+import {soilLinksFit,placedBounds,contactBoxes,contactsOverlap,getSockets,byId,kindOf,nextId,pin,worldPoint,deckAt,deckTop,lift,fitsDeck,removePart,type Layout,type Point} from './bench.ts';
 
 export function selectionSet(layout:Layout,keys:Iterable<string>){
   const ids=new Set([...keys].filter(k=>layout.parts[k]&&!layout.parts[k].hidden));
@@ -9,7 +10,7 @@ export function selectionSet(layout:Layout,keys:Iterable<string>){
     changed=false;
     for(const [key,p] of Object.entries(layout.parts)){
       if(p.hidden||ids.has(key))continue;
-      if(p.clips?.some(id=>ids.has(id))||(p.support&&ids.has(p.support))||(p.host&&ids.has(p.host))||(p.reader&&ids.has(p.reader))||(p.deck&&ids.has(p.deck))||(p.holes&&ids.has(byId.get(p.holes[0])?.part??""))||
+      if((p.armJoint!==undefined&&ids.has('armBase'))||p.clips?.some(id=>ids.has(id))||(p.support&&ids.has(p.support))||(p.host&&ids.has(p.host))||(p.reader&&ids.has(p.reader))||(p.deck&&ids.has(p.deck))||(p.holes&&ids.has(byId.get(p.holes[0])?.part??"")&&(!onHeaders(p)||ids.has(byId.get(p.holes.at(-1)!)?.part??"")))||
         [...ids].some(id=>layout.parts[id].group&&layout.parts[id].group===p.group||
           layout.parts[id].wheel===key||layout.parts[id].rearWheel===key)){
         ids.add(key);changed=true;
@@ -70,11 +71,14 @@ export function transformSelection(layout:Layout,keys:Iterable<string>,dx:number
   const ids=selectionSet(layout,keys);
   if(!ids.size)return;
   getSockets(layout);
-  if([...ids].some(k=>layout.parts[k].holes&&!ids.has(byId.get(layout.parts[k].holes![0])!.part)))return;
+  if([...ids].some(k=>layout.parts[k].holes?.some(h=>!ids.has(byId.get(h)!.part))))return;
+  if(Object.entries(layout.parts).some(([key,p])=>onHeaders(p)&&!ids.has(key)&&
+    p.holes!.some(h=>ids.has(byId.get(h)!.part))))return;
   if([...ids].some(k=>layout.parts[k].host&&!ids.has(layout.parts[k].host!)))return;
   if([...ids].some(k=>layout.parts[k].reader&&!ids.has(layout.parts[k].reader!)))return;
   const rows=[...ids].map(k=>layout.parts[k]);
-  const cx=rows.reduce((s,p)=>s+p.x,0)/rows.length,cz=rows.reduce((s,p)=>s+p.z,0)/rows.length;
+  const pivot=ids.has('armBase')&&ids.size===5?layout.parts.armBase:undefined;
+  const cx=pivot?.x??rows.reduce((s,p)=>s+p.x,0)/rows.length,cz=pivot?.z??rows.reduce((s,p)=>s+p.z,0)/rows.length;
   const move=(p:Pick<Point,'x'|'z'>)=>worldPoint({x:cx+dx,z:cz+dz,turn:quarter},{x:p.x-cx,z:p.z-cz});
   const parts={...layout.parts};
   const leaving=new Set<string>();
@@ -111,11 +115,12 @@ export function transformSelection(layout:Layout,keys:Iterable<string>,dx:number
     if(p.holes)continue;
     const boxes=contactBoxes(id,parts[id]);
     for(const [other,q] of Object.entries(layout.parts)){
-      if(ids.has(other)||q.hidden||q.holes||q.deck===id||other===p.deck)continue;
+      if(ids.has(other)||q.hidden||q.holes&&!onHeaders(q)||q.deck===id||other===p.deck)continue;
       if(p.deck&&p.deck===q.deck&&(lift(id,p)<deckTop)!==(lift(other,q)<deckTop))continue;
       if(contactsOverlap(boxes,contactBoxes(other,q)))return;
     }
   }
+  if(!soilLinksFit(parts))return;
   return {...layout,parts,wires:layout.wires.map(w=>w.bends&&ids.has(byId.get(w.a)!.part)&&ids.has(byId.get(w.b)!.part)?
     {...w,bends:w.bends.map(move)}:w)};
 }
@@ -130,6 +135,7 @@ export function groupSelection(layout:Layout,keys:Iterable<string>,ungroup=false
 export function duplicateSelection(layout:Layout,keys:Iterable<string>){
   const ids=selectionSet(layout,keys);
   getSockets(layout);
+  if(ids.has('armBase')||[...ids].some(k=>layout.parts[k].armJoint!==undefined))return;
   // Preserve a complete breadboard assembly, while loose copies of a selected
   // leaded part are detached from the original board.
   const next={...layout,parts:{...layout.parts},wires:[...layout.wires]};
@@ -155,6 +161,13 @@ export function duplicateSelection(layout:Layout,keys:Iterable<string>){
       p.group=groups.get(p.group);
     }
     if(p.support){p.support=names.get(p.support);if(!p.support)delete p.rise;}
+    if(p.pumpId)p.pumpId=names.get(p.pumpId);
+    if(p.outletId)p.outletId=names.get(p.outletId);
+    if(p.soilSeat){
+      const pot=names.get(p.soilSeat.pot);
+      if(pot)p.soilSeat={...p.soilSeat,pot};
+      else delete p.soilSeat;
+    }
     if(p.cardId)p.cardId=crypto.randomUUID();
     if(p.pickup){
       const board=names.get(p.pickup.board);
@@ -165,7 +178,7 @@ export function duplicateSelection(layout:Layout,keys:Iterable<string>){
     if(p.reader){p.reader=names.get(p.reader);if(!p.reader){delete p.reader;delete p.rise;}}
     if(p.deck){p.deck=names.get(p.deck);if(!p.deck)delete p.deck;}
     for(const slot of ['wheel','rearWheel'] as const){if(p[slot]){p[slot]=names.get(p[slot]!);if(!p[slot])delete p[slot];}}
-    if(p.holes){if(ids.has(byId.get(p.holes[0])!.part))p.holes=p.holes.map(remap);else {delete p.holes;delete p.rise;}}
+    if(p.holes){if(p.holes.every(h=>ids.has(byId.get(h)!.part)))p.holes=p.holes.map(remap);else {delete p.holes;delete p.rise;}}
     next.parts[key]=p;
   }
   next.wires.push(...layout.wires.filter(w=>ids.has(byId.get(w.a)!.part)&&ids.has(byId.get(w.b)!.part))

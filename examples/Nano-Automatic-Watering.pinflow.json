@@ -1,0 +1,265 @@
+{
+  "formatVersion": 1,
+  "name": "Nano · Automatic Watering",
+  "board": "nano",
+  "boardConfiguration": {
+    "fqbn": "arduino:avr:nano:cpu=atmega328"
+  },
+  "activePart": "nano",
+  "view": "circuit",
+  "workspace": {},
+  "code": "// PinFlow | Automatic watering | Classic Arduino Nano\n// FC-28 AO -> A0. The probe is seated in the basil pot.\n// 1602 I2C LCD -> A4 SDA, A5 SCL. Active-HIGH relay IN -> D3.\n// External regulated +5 V -> COM, NO -> pump +. Pump - -> supply -.\n// The pump is powered separately. The diode stripe faces pump +.\n#include <Wire.h>\n#include <LiquidCrystal_I2C.h>\n\nLiquidCrystal_I2C lcd(0x27, 16, 2);\nconst byte SOIL_PIN = A0;\nconst byte RELAY_PIN = 3;\nconst byte START_AT = 35;\nconst byte STOP_AT = 70;\n// PinFlow FC-28 calibration. Recalibrate for a physical probe.\nconst int DRY_ADC = 1023;\nconst int WET_ADC = 0;\nbool watering = false;\nint lastPercent = -1;\nint lastStatus = -1;\n\nvoid setup() {\n  digitalWrite(RELAY_PIN, LOW);\n  pinMode(RELAY_PIN, OUTPUT);\n  Serial.begin(115200);\n  Wire.begin();\n  lcd.init();\n  lcd.backlight();\n  lcd.setCursor(0, 0);\n  lcd.print(F(\"Moisture:    %\"));\n}\n\nvoid loop() {\n  int raw = analogRead(SOIL_PIN);\n  int percent = ((long)(DRY_ADC - raw) * 100 + (DRY_ADC - WET_ADC) / 2)\n                / (DRY_ADC - WET_ADC);\n  percent = constrain(percent, 0, 100);\n\n  if (percent <= START_AT) watering = true;\n  else if (percent >= STOP_AT) watering = false;\n  digitalWrite(RELAY_PIN, watering ? HIGH : LOW);\n\n  if (percent != lastPercent) {\n    lastPercent = percent;\n    lcd.setCursor(10, 0);\n    if (percent < 100) lcd.print(' ');\n    if (percent < 10) lcd.print(' ');\n    lcd.print(percent);\n    int status = watering ? 1 : (percent >= STOP_AT ? 2 : 0);\n    if (status != lastStatus) {\n      lastStatus = status;\n      lcd.setCursor(0, 1);\n      if (watering) lcd.print(F(\"Pump ON  | FLOW \"));\n      else if (percent >= STOP_AT) lcd.print(F(\"Pump OFF | WET  \"));\n      else lcd.print(F(\"Pump OFF | READY\"));\n    }\n\n    Serial.print(F(\"Soil \"));\n    Serial.print(percent);\n    Serial.println(watering ? F(\"%  Pump ON\") : F(\"%  Pump OFF\"));\n  }\n  delay(15);\n}\n",
+  "pinConfiguration": {},
+  "requiredLibraries": [
+    "Wire",
+    "LiquidCrystal_I2C"
+  ],
+  "metadata": {
+    "createdAt": "2026-12-30T07:36:15.511Z",
+    "updatedAt": "2026-12-30T07:36:15.512Z"
+  },
+  "circuit": {
+    "parts": {
+      "uno": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "breadboard": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "resistor": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "led": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "waterTank": {
+        "x": -80,
+        "z": -55,
+        "waterMl": 335
+      },
+      "basil": {
+        "x": 57,
+        "z": -55,
+        "soilMoisture": 20
+      },
+      "buck": {
+        "x": -85,
+        "z": 103,
+        "turn": 2,
+        "setpoint": 5
+      },
+      "batteryPair": {
+        "x": -168,
+        "z": 65,
+        "turn": 3,
+        "cells": 2
+      },
+      "waterPump": {
+        "x": -80,
+        "z": -55,
+        "turn": 0,
+        "support": "waterTank",
+        "rise": 3
+      },
+      "waterHose": {
+        "x": -80,
+        "z": -55,
+        "turn": 0,
+        "pumpId": "waterPump",
+        "outletId": "basil"
+      },
+      "soilProbe": {
+        "x": 116,
+        "z": -62,
+        "sense": [
+          20,
+          70
+        ],
+        "soilSeat": {
+          "pot": "basil",
+          "x": 26,
+          "z": 13
+        }
+      },
+      "halfboard": {
+        "x": 42,
+        "z": 60
+      },
+      "nano": {
+        "x": 40.730000000000004,
+        "z": 60,
+        "turn": 3,
+        "holes": [
+          "BBH G8",
+          "BBH G9",
+          "BBH G10",
+          "BBH G11",
+          "BBH G12",
+          "BBH G13",
+          "BBH G14",
+          "BBH G15",
+          "BBH G16",
+          "BBH G17",
+          "BBH G18",
+          "BBH G19",
+          "BBH G20",
+          "BBH G21",
+          "BBH G22",
+          "BBH D8",
+          "BBH D9",
+          "BBH D10",
+          "BBH D11",
+          "BBH D12",
+          "BBH D13",
+          "BBH D14",
+          "BBH D15",
+          "BBH D16",
+          "BBH D17",
+          "BBH D18",
+          "BBH D19",
+          "BBH D20",
+          "BBH D21",
+          "BBH D22"
+        ]
+      },
+      "lcd": {
+        "x": 155,
+        "z": 70,
+        "lcdAddress": 39
+      },
+      "relay": {
+        "x": -44,
+        "z": 60,
+        "coil": 5,
+        "activeLow": false
+      },
+      "diode": {
+        "x": -89,
+        "z": 51,
+        "diode": "1N4007"
+      }
+    },
+    "wires": [
+      {
+        "a": "BBH A11",
+        "b": "BBH T+9",
+        "color": "#e43738",
+        "solid": true
+      },
+      {
+        "a": "BBH A9",
+        "b": "BBH T-8",
+        "color": "#303239",
+        "solid": true
+      },
+      {
+        "a": "BBH T+2",
+        "b": "BBH B+2",
+        "color": "#e43738",
+        "solid": true
+      },
+      {
+        "a": "BBH T-3",
+        "b": "BBH B-3",
+        "color": "#303239",
+        "solid": true
+      },
+      {
+        "a": "FC28 VCC",
+        "b": "BBH T+25",
+        "color": "#e43738"
+      },
+      {
+        "a": "FC28 GND",
+        "b": "BBH T-24",
+        "color": "#303239"
+      },
+      {
+        "a": "FC28 AO",
+        "b": "BBH A19",
+        "color": "#eaa615"
+      },
+      {
+        "a": "LCD VCC",
+        "b": "BBH B+24",
+        "color": "#e43738"
+      },
+      {
+        "a": "LCD GND",
+        "b": "BBH B-25",
+        "color": "#303239"
+      },
+      {
+        "a": "LCD SDA",
+        "b": "BBH B15",
+        "color": "#159569"
+      },
+      {
+        "a": "LCD SCL",
+        "b": "BBH A14",
+        "color": "#2475dd"
+      },
+      {
+        "a": "RELAY IN",
+        "b": "BBH J13",
+        "color": "#964bdd"
+      },
+      {
+        "a": "RELAY GND",
+        "b": "BBH B-1",
+        "color": "#303239"
+      },
+      {
+        "a": "RELAY VCC",
+        "b": "BBH B+1",
+        "color": "#e43738"
+      },
+      {
+        "a": "PAIR +",
+        "b": "BUCK IN+",
+        "color": "#e43738"
+      },
+      {
+        "a": "PAIR −",
+        "b": "BUCK IN−",
+        "color": "#303239"
+      },
+      {
+        "a": "BUCK OUT+",
+        "b": "RELAY COM",
+        "color": "#f97416"
+      },
+      {
+        "a": "RELAY NO",
+        "b": "PUMP +",
+        "color": "#e43738"
+      },
+      {
+        "a": "BUCK OUT−",
+        "b": "PUMP −",
+        "color": "#303239"
+      },
+      {
+        "a": "DIO K",
+        "b": "RELAY NO",
+        "color": "#e43738",
+        "solid": true
+      },
+      {
+        "a": "DIO A",
+        "b": "BUCK OUT−",
+        "color": "#303239",
+        "solid": true
+      }
+    ],
+    "flat": true
+  }
+}

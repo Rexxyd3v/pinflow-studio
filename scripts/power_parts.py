@@ -301,7 +301,7 @@ def relay():
         box(silver,15.32,y,6.1,.68,.68,9.68,.057)
         label(name,18.9,y,1.91,1.15)
     outline(15.32,0,3.39,8.05)
-    for y,m in [(6.22,mat('Relay signal lens','BF190D',0,.25)),(-6.22,mat('Relay power lens','009436',0,.25))]:
+    for y,m in [(6.22,mat('Relay power lens','BF190D',0,.25)),(-6.22,mat('Relay signal lens','009436',0,.25))]:
         for x in (17.22,19.76):
             cyl(silver,x,y,3.1,.23,2.46,n=12)
         ring(silk,18.49,y,1.919,1.95,1.78,.04,n=24)

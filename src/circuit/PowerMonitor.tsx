@@ -1,15 +1,17 @@
+import {beltSpeed} from '../robotics/conveyor';
 import {boostSpec} from './controllerModules';
 import {useRef} from 'react';
 import {diodeProfiles,capacitorRatings,type Diode} from '../electronics/componentValues';
 import {installedCells,holderSlots,isHolder,terminals,type Point} from './bench';
 import type {PowerReading} from '../electronics/powerParts';
 
-type Options=Pick<Point,'enableA'|'enableB'|'regulator'|'loadPercent'|'chargePercent'|'capacityMah'|'uf'|'rating'|'coil'|'diode'|'lux'|'cells'|'setpoint'|'showInput'|'activeLow'>;
+type Options=Pick<Point,'motorStop'|'idlerStop'|'enableA'|'enableB'|'regulator'|'loadPercent'|'chargePercent'|'capacityMah'|'uf'|'rating'|'coil'|'diode'|'lux'|'cells'|'setpoint'|'showInput'|'activeLow'>;
 const volts=(v:number)=>v.toFixed(2)+' V';
 type Props={
+  sceneLux?:number;
   reading:PowerReading;point:Point;powered:boolean;change:(patch:Options,remember?:boolean)=>void;
 };
-export function PowerSettings({reading:r,point:p,change}:Props){
+export function PowerSettings({reading:r,point:p,change,sceneLux}:Props){
   const {kind,key}=r;
   const editing=useRef(false);
   function slider(name:string,display:string,value:number,min:number,max:number,step:number,patch:(v:number)=>Options) {
@@ -29,6 +31,15 @@ export function PowerSettings({reading:r,point:p,change}:Props){
   const set=p.setpoint??(kind==='boost'?boostSpec.initial:5);
   if(kind==='driver'||kind==='tbBridge')return null;
   return <div className="servo-monitor power-settings">
+    {kind==='conveyor'&&<>
+      <p>Connect BELT + and − to a 3–6 V supply or motor driver.</p>
+      <p>Uncheck a stop to let boxes fall off that end.</p>
+      <label><input type="checkbox" checked={p.motorStop!==false}
+        onChange={e=>change({motorStop:e.target.checked})}/>Motor end stop</label>
+      <label><input type="checkbox" checked={p.idlerStop!==false}
+        onChange={e=>change({idlerStop:e.target.checked})}/>Opposite end stop</label>
+      {slider('Extra load',(p.loadPercent??0)+'%',p.loadPercent??0,0,100,1,loadPercent=>({loadPercent}))}
+    </>}
     {kind==='ttMotor' && <>
       {slider('Load',(p.loadPercent??0)+'%',p.loadPercent??0,0,100,1,loadPercent=>({loadPercent}))}
     </>}
@@ -40,7 +51,7 @@ export function PowerSettings({reading:r,point:p,change}:Props){
       {slider('Initial charge',(p.chargePercent??60)+'%',p.chargePercent??60,0,100,1,chargePercent=>({chargePercent}))}
     </>}
     {kind==='ldr' && <>
-      {slider('Light',lux.toLocaleString()+' lx',Math.log10(1+lux),0,5,.01,x=>({lux:Math.round(10**x-1)}))}
+      {sceneLux!==undefined?<p>Scene lighting · {sceneLux} lx</p>:slider('Light',lux.toLocaleString()+' lx',Math.log10(1+lux),0,5,.01,x=>({lux:Math.round(10**x-1)}))}
     </>}
     {kind==='boost' && <>
       {slider('Set output',set.toFixed(1)+' V',set,boostSpec.min,boostSpec.max,.1,setpoint=>({setpoint}))}
@@ -80,9 +91,9 @@ export function PowerMonitor(props:Props & {showSettings?:boolean}){
   const slots=isHolder(kind)?holderSlots[kind]:0;
   const diode=diodeProfiles[p.diode??'1N5822'];
   const converter=kind==='boost'||kind==='buck';
-  const title=kind==='lBridge'?'L298N':kind==='tbBridge'?'TB6612FNG':kind==='ttMotor'?'TT motor':kind==='driver'?'L9110S':slots?'18650':kind==='boost'?'XL6009':kind==='buck'?'LM2596':kind==='relay'?'Relay':
+  const title=kind==='conveyor'?'Conveyor belt':kind==='waterPump'?'Water pump':kind==='lBridge'?'L298N':kind==='tbBridge'?'TB6612FNG':kind==='ttMotor'?'TT motor':kind==='driver'?'L9110S':slots?'18650':kind==='boost'?'XL6009':kind==='buck'?'LM2596':kind==='relay'?'Relay':
     kind==='ldr'?'GL5528':kind==='capacitor'?'Capacitor':'Diode';
-  const status=kind==='ttMotor'?(!r.rpm?'Stopped':r.rpm>0?'Forward':'Reverse'):
+  const status=kind==='waterPump'?(r.enabled?'Powered':'Stopped'):(kind==='ttMotor'||kind==='conveyor')?(!r.rpm?'Stopped':r.rpm>0?'Forward':'Reverse'):
     (kind==='driver'||kind==='lBridge'||kind==='tbBridge')?(r.channels?.some(Boolean)?'Driving':'Brake'):kind==='relay'?(r.enabled?'Energized · COM → NO':'Idle · COM → NC'):
     converter?'OUT '+volts(r.output??0):kind==='diode'?(r.enabled?'Conducting':r.volts<-.01?'Reverse biased':'Off'):
     kind==='capacitor'?(Math.abs(r.ma)<.0001?'Steady':r.ma>0?'Charging':'Discharging'):'';
@@ -93,6 +104,7 @@ export function PowerMonitor(props:Props & {showSettings?:boolean}){
     {powered&&r.leak!==undefined&&<p>Leakage · {(r.leak*1000).toFixed(2)} µA</p>}
     {powered&&!!r.arc&&<p>Contact arc · {(r.arc*1000).toFixed(2)} mJ est.</p>}
     {powered&&r.efficiency!==undefined&&<p>{(100*r.efficiency).toFixed(0)}% efficiency · {r.temperature?.toFixed(1)} °C</p>}
+    {kind==='conveyor'&&<p>{powered?Math.round(Math.abs(beltSpeed(r.rpm??0))):0} mm/s · 3–6 V</p>}
     {kind==='ttMotor' && <>
       <p>{powered?Math.round(Math.abs(r.rpm??0)):0} RPM · 3–6 V</p>
       {powered&&<p>{(r.torque??0).toFixed(3)} N·m · {(r.temperature??25).toFixed(1)} °C</p>}
