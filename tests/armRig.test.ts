@@ -1,8 +1,9 @@
 import test from 'node:test';
 import {readFileSync} from 'node:fs';
 import assert from 'node:assert/strict';
-import {Group,Mesh,Vector3} from 'three';
+import {Box3,Group,Mesh,Vector3} from 'three';
 import {makeArm} from '../src/robotics/armRig.ts';
+import {boxLength,boxWidth} from '../src/robotics/armCargo.ts';
 import {addArmSupply,armCircuit,armKeys,armPose,armSketch,pedestal} from '../src/robotics/robotArm.ts';
 import {solveDC} from '../src/electronics/dc.ts';
 import {parseBench,removePart} from '../src/circuit/bench.ts';
@@ -26,6 +27,28 @@ test('the rendered wrist follows the controller through base turns and elbow swe
     const position=wrist.getWorldPosition(new Vector3());
     assert.ok(position.distanceTo(new Vector3(cx*Math.cos(yaw),cy,-cx*Math.sin(yaw)))<1e-6);
   }
+});
+
+test('the visible pad faces touch both sides of straight, offset and rotated cartons',()=>{
+  const template=new Group(),horn=new Group();
+  horn.name='ServoHorn';template.add(horn);
+  const rig=makeArm(template);
+  const edge=(sign:number)=>Math.min(...Array.from({length:5},(_,j)=>{
+    const bounds=new Box3().setFromObject(rig.root.getObjectByName('Grip pad '+sign+' '+j)!);
+    return sign<0?-bounds.max.z:bounds.min.z;
+  }));
+  for(const [turn,z] of [[0,0],[0,4],[1,0]]){
+    const layout=armCircuit();
+    layout.parts.parcel2.turn=turn;
+    layout.parts.parcel2.z+=z;
+    const half=(turn?boxLength:boxWidth)/2;
+    rig.update([90,90,0,0],layout,16);
+    for(const s of [-1,1])assert.ok(edge(s)>half+s*z);
+    rig.update([90,90,0,90],layout,16);
+    for(const s of [-1,1])assert.ok(Math.abs(edge(s)-half-s*z)<.03);
+    assert.ok(rig.torque()[3]>0);
+  }
+  rig.dispose();
 });
 
 test('articulated arm persists with its four independently wired SG90 channels',()=>{

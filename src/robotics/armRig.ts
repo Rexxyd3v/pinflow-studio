@@ -1,7 +1,9 @@
-import {armCargo} from './armCargo.ts';
+import type {BeltDrive,DropPhysics} from './conveyor.ts';
+import {armCargo,pad} from './armCargo.ts';
 import * as T from 'three';
-import {worldPoint,kindOf,lift as baseLift,topOf,contactBoxes,type Layout} from '../circuit/bench.ts';
-import {pedestal,armKeys,armPose} from './robotArm.ts';
+import {kindOf,lift as baseLift,topOf,contactBoxes,type Layout} from '../circuit/bench.ts';
+import {armPose} from './robotArm.ts';
+import {armOrigin,mountedServos} from './armMount.ts';
 
 const V=T.Vector3;
 const pi=Math.PI;
@@ -223,7 +225,11 @@ export function makeArm(template:T.Object3D){
     finger.closePath();bore(finger,-14,-sign*6.8,1.6);
     sheet(jaw,finger,4,0,-3.6,0,true);
     bolt(jaw,0,1.5,0);bolt(jaw,-6,1.5,sign*5);
-    for(let j=0;j<5;j++)box(jaw,-30-j*3.8,-3.6,sign*6.5,2.7,4,3.6,rubber).rotation.y=pi/4;
+    for(const [j,reach] of pad.reach.entries()){
+      const tooth=box(jaw,-reach,-3.6,sign*pad.depth,pad.width,4,pad.length,rubber);
+      tooth.name=`Grip pad ${sign} ${j}`;
+      tooth.rotation.y=pad.angle;
+    }
   }
   // Each flexible lead follows the mechanism to a stationary service loop.
   const jackets=[0x522914,0xe32819,0xff8a13].map(color=>new T.MeshStandardMaterial({color,roughness:.48}));
@@ -238,33 +244,43 @@ export function makeArm(template:T.Object3D){
   const cargo=armCargo();
   let torque:number[]=[];
   let parcelIds:string[]=[];
+  let placementSnapshot:(readonly [string,Layout['parts'][string]])[]=[];
   let placements:Layout['parts']|undefined;
   const last:number[]=[];
-  function update(angles:number[],layout:Layout,ms:number,groups?:Record<string,T.Group>){
+  function update(angles:number[],layout:Layout,ms:number,groups?:Record<string,T.Group>,belts?:Iterable<BeltDrive>,drops?:DropPhysics){
+    const pedestal=armOrigin(layout);
     const reroute=placements!==layout.parts;
     if(reroute){
+      const armKeys=mountedServos(layout);
       placements=layout.parts;
       const visible=Object.entries(placements).filter(([,p])=>!p.hidden);
       const fixed=new Set(visible.filter(([id])=>kindOf(id)!=='parcel').map(([,p])=>p.support));
       parcelIds=visible.filter(([id,p])=>kindOf(id)==='parcel'&&!p.deck&&!fixed.has(id)).map(([id])=>id);
       const surfaces=visible.flatMap(([id,p])=>parcelIds.includes(id)||armKeys.includes(id)?[]:
         contactBoxes(id,p).map(b=>({...b,x:b.x-pedestal.x,z:b.z-pedestal.z,top:topOf(id,p)})));
+      const previous=placementSnapshot;
+      placementSnapshot=parcelIds.map(id=>[id,layout.parts[id]] as const);
+      const preserve=previous.length===parcelIds.length&&placementSnapshot.every(([id,p],i)=>{
+        const [oldId,old]=previous[i];
+        return oldId===id&&p.x===old.x&&p.z===old.z&&p.rise===old.rise&&p.turn===old.turn&&p.support===old.support;
+      });
       cargo.configure(parcelIds.map(id=>{
         const p=layout.parts[id];
-        return {x:p.x-pedestal.x,z:p.z-pedestal.z,y:baseLift(id,p),vy:0,yaw:-(p.turn??0)*pi/2};
-      }),surfaces);
+        return {x:p.x-pedestal.x,z:p.z-pedestal.z,y:baseLift(id,p),vy:0,yaw:-(p.turn??0)*pi/2,massGrams:p.massGrams};
+      }),surfaces,!!drops&&preserve);
     }
     const pose=armPose(angles);
-    const {grip,falling,loads}=cargo.step(pose,ms,layout.physics?.payload,(layout.physics?.grip??65)/100);
+    const {grip,left,right,falling,loads}=cargo.step({...pose,yaw:pose.yaw-(pedestal.turn??0)*pi/2},ms,layout.physics?.payload,(layout.physics?.grip??65)/100,belts,drops);
     torque=loads;
-    cargo.boxes.forEach(({x,y,z,yaw},i)=>{
+    cargo.boxes.forEach(({x,y,z,yaw,rotation},i)=>{
       const item=groups?.[parcelIds[i]];
       if(item){
         item.position.set(x+pedestal.x,y,z+pedestal.z);
-        item.rotation.y=yaw;
+        if(rotation)item.quaternion.set(rotation.x,rotation.y,rotation.z,rotation.w);
+        else item.rotation.set(0,yaw,0);
       }
     });
-    jaws[0].rotation.y=-grip;jaws[1].rotation.y=grip;
+    jaws[0].rotation.y=-left;jaws[1].rotation.y=right;
     clawHorn.rotation.y=grip;
     if(!reroute&&angles.every((n,i)=>n===last[i]))return falling;
     const moving=last.length===0||angles.slice(0,3).some((n,i)=>n!==last[i]);
@@ -282,7 +298,7 @@ export function makeArm(template:T.Object3D){
     const local=(p:T.Object3D,x:number,y:number,z:number)=>root.worldToLocal(p.localToWorld(new V(x,y,z)));
     for(let i=0;i<4;i++){
       if(!reroute&&(!moving||!i))continue;
-      const plug=layout.parts[armKeys[i]];
+
       for(let j=0;j<3;j++){
         const d=(j-1)*1.45;
         const v=(x:number,y:number,z:number)=>local(turret,x,y,z);
@@ -294,13 +310,10 @@ export function makeArm(template:T.Object3D){
         else if(i===1||i===2)points.push(v(16,62+d,i===1?6:-6),v(i===1?13:20,49+d,i===1?8:-5));
         else points.push(new V(-16,9,d),new V(-19,8,13+d));
         if(i!==0)points.push(v(i===3?-15:i===1?11:21,47+d,26),v(i===3?-17:i===1?11:21,45+d,39));
-        const end=worldPoint(plug,{x:-9+(j-1)*2.54,z:16});
-        const x=end.x-root.position.x,z=end.z-root.position.z,h=baseLift(armKeys[i],plug);
         // Keep the moving bundle above the stationary acrylic until it
         // clears the stage edge, including at either end of base travel.
         if(i!==0)points.push(new V(13-10*i+d,44,45),new V(13-10*i+d,31,43));
-        points.push(new V(13-10*i+d,15,44),new V(13-10*i+d,7,54),
-          new V(x,h+2,z-10),new V(x,h+1.4,z-3),new V(x,h+4.5,z));
+        points.push(new V(13-10*i+d,15,44),new V(13-10*i+d,7,54));
         const wire=cables[i][j];
         flex(wire.geometry,points);
       }
