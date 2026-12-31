@@ -1056,15 +1056,25 @@ if(only==='startup'){
   const sample=JSON.parse(readFileSync('examples/'+name+'.pinflow.json'));
   await session(async(page,button,open)=>{
     await page.locator('#root:not([inert]) .identity strong').waitFor({state:'attached'});
-    // Hold the editor bundle to reproduce a slow start. The logo and both LED
-    // states must render independently, and Escape must not depend on React.
+    // Hold the workspace lock before React mounts. This also works when
+    // WebView2 serves bundled assets from its cache without a network request.
     await page.emulateMedia({reducedMotion:'no-preference'});
-    let release;
-    const gate=new Promise(resolve=>{release=resolve});
-    const editor='**/assets/workspace-*.js';
-    await page.route(editor,async route=>{await gate;await route.continue()});
+    await page.addInitScript(()=>{
+      const locks=navigator.locks;
+      if(!locks)return;
+      const request=locks.request.bind(locks);
+      const gate=new Promise(resolve=>{window.__releaseStartupTest=resolve});
+      const timeout=window.setTimeout.bind(window);
+      // The gated lock is a test fixture, so keep the real lock-conflict
+      // warning from dismissing the intro while the test inspects it.
+      window.setTimeout=(fn,ms,...args)=>timeout(fn,
+        ms===400 && String(fn).includes('PinFlow is already open')?60000:ms,...args);
+      Object.defineProperty(locks,'request',{value:(name,...args)=>
+        name==='pinflow.session.1'?gate.then(()=>request(name,...args)):request(name,...args)});
+    });
     try{
       await page.reload({waitUntil:'domcontentloaded'});
+      await page.waitForFunction(()=>typeof window.__releaseStartupTest==='function');
       await page.locator('#launch .launch-mark').waitFor();
       await page.waitForFunction(()=>document.querySelectorAll('#launch img').length===2 &&
         Array.from(document.querySelectorAll('#launch img')).every(img=>img.naturalWidth>0));
@@ -1073,8 +1083,7 @@ if(only==='startup'){
       await page.locator('#launch').waitFor({state:'detached'});
       assert.equal(await page.locator('#root').getAttribute('inert'),null);
     }finally{
-      release();
-      await page.unrouteAll({behavior:'wait'});
+      await page.evaluate(()=>window.__releaseStartupTest?.()).catch(()=>{});
     }
     await page.locator('.identity strong').waitFor({state:'attached'});
     console.log('PASS startup before editor load and immediate skip');
