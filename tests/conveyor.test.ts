@@ -41,6 +41,16 @@ test('An Uno controlling the L9110S can drive, reverse and brake the belt',()=>{
   assert.equal(motor(bench,0,a|b).rpm,0);
 });
 
+test('an aligned stack on a belt can be placed, saved and reopened',()=>{
+  const l=emptyBench(),center=l.parts.conveyor={x:0,z:0,turn:0};
+  const first=stackPart(l,'parcel','conveyor',center)!;
+  const top=stackPart(first,'parcel2','parcel',center)!;
+  assert.ok(top);
+  const restored=parseBench(JSON.parse(JSON.stringify(top)));
+  assert.equal(restored.parts.parcel2.support,'parcel');
+  assert.equal(restored.parts.parcel2.rise,belt.height+54);
+});
+
 test('A drop near the edge of a rotated belt seats only cartons and saves the deck height',()=>{
   const l=emptyBench(),base=l.parts.conveyor2={x:310,z:-185,turn:1};
   assert.deepEqual(getSockets(l).filter(s=>s.part==='conveyor2').map(s=>s.id),['BELT2 +','BELT2 −']);

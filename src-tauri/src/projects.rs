@@ -9,7 +9,7 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
 use tempfile::NamedTempFile;
 
-const LIMIT: u64 = 2 * 1024 * 1024;
+const LIMIT: u64 = 8 * 1024 * 1024;
 
 #[derive(Default)]
 pub struct Projects(Mutex<HashSet<PathBuf>>);
@@ -39,7 +39,7 @@ pub async fn open_project(app: AppHandle) -> Result<Option<OpenedProject>, Strin
             .read_to_string(&mut contents)
             .map_err(|error| format!("Could not read the project as UTF-8. {error}"))?;
         if contents.len() as u64 > LIMIT {
-            return Err("Project files are limited to 2 MB.".into());
+            return Err("Project files are limited to 8 MB.".into());
         }
         app.state::<Projects>()
             .0
@@ -63,7 +63,7 @@ pub async fn save_project(
     contents: String,
 ) -> Result<Option<String>, String> {
     if contents.len() as u64 > LIMIT {
-        return Err("Project files are limited to 2 MB.".into());
+        return Err("Project files are limited to 8 MB.".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
         let state = app.state::<Projects>();

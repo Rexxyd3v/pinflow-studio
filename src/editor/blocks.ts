@@ -169,8 +169,12 @@ Blockly.common.defineBlocksWithJsonArray([
   statement('pf_if_else', 265, 'if %1 do %2 else %3', [value('COND', ['Boolean', 'Number']), body('DO'), body('ELSE')]),
   statement('pf_repeat', 265, 'repeat %1 times %2', [value('COUNT', 'Number'), body('DO')]),
   statement('pf_wait', 265, 'Wait %1 ms', [value('MS', 'Number')]),
+  statement('pf_wait_us', 265, 'Wait %1 µs', [value('US', 'Number')]),
+  expression('pf_millis', 265, 'elapsed milliseconds', [], 'Number'),
+  expression('pf_micros', 265, 'elapsed microseconds', [], 'Number'),
   statement('pf_mode', 190, 'Set pin %1 to %2', [pins(), mode]),
   statement('pf_high', 190, 'Write pin %1 to HIGH', [pins()]),
+  statement('pf_write',190,'Write pin %1 to %2',[pins(),value('LEVEL',['Boolean','Number'])]),
   statement('pf_tone',190,'play tone on pin %1 at %2 Hz',[pins('PIN','8'),value('HZ','Number')]),
   statement('pf_no_tone',190,'stop tone on pin %1',[pins('PIN','8')]),
   statement('pf_low', 190, 'Write pin %1 to LOW', [pins()]),
@@ -190,18 +194,19 @@ Blockly.common.defineBlocksWithJsonArray([
   statement('pf_lcd_clear',156,'clear LCD',[]),
   statement('pf_lcd_light',156,'LCD backlight %1',[{type:'field_dropdown',name:'LIGHT',options:menu(['ON','OFF'])}]),
   statement('pf_serial_begin', 325, 'start serial at %1 baud', [baud]),
-  statement('pf_serial_print', 325, 'print to serial %1', [value('VALUE', ['String', 'Number', 'Boolean'])]),
+  statement('pf_serial_print', 325, 'Serial.%1 %2', [
+    {type:'field_dropdown',name:'METHOD',options:menu(['println','print'])},value('VALUE', ['String', 'Number', 'Boolean'])]),
   expression('pf_serial_available', 325, 'serial bytes available', [], 'Number'),
   expression('pf_serial_read', 325, 'read serial byte', [], 'Number'),
 ]);
 
 export const categories = [
   { name: 'Events', colour: '#a17113', types: ['pf_setup'] },
-  { name: 'Control', colour: '#7353ac', types: ['pf_loop', 'pf_if', 'pf_if_else', 'pf_repeat', 'pf_wait'] },
-  { name: 'Digital I/O', colour: '#167b90', types: ['pf_mode', 'pf_digital', 'pf_high', 'pf_low', 'pf_tone', 'pf_no_tone'] },
+  { name: 'Control', colour: '#7353ac', types: ['pf_loop', 'pf_if', 'pf_if_else', 'pf_repeat', 'pf_wait','pf_wait_us','pf_millis','pf_micros'] },
+  { name: 'Digital I/O', colour: '#167b90', types: ['pf_mode', 'pf_digital', 'pf_high', 'pf_low','pf_write', 'pf_tone', 'pf_no_tone'] },
   { name: 'Analog I/O', colour: '#168562', types: ['pf_analog', 'pf_pwm', 'pf_servo', 'pf_distance','pf_map'] },
-  { name: 'Logic', colour: '#52729e', types: ['math_number', 'logic_boolean', 'logic_compare', 'logic_operation'] },
-  { name: 'Variables', colour: '#a04b75', types: ['variables_set', 'variables_get'] },
+  { name: 'Logic', colour: '#52729e', types: ['math_number','math_arithmetic','logic_boolean','logic_compare','logic_operation','logic_negate'] },
+  { name: 'Variables', colour: '#a04b75', types: ['variables_set', 'variables_get','math_change'] },
   { name: 'Serial', colour: '#a24c79', types: ['pf_serial_begin', 'pf_serial_print', 'text', 'pf_serial_available', 'pf_serial_read'] },
   { name:'LCD I²C',colour:'#117455',types:['pf_lcd_print','pf_lcd_clear','pf_lcd_light','pf_lcd_bus'] },
   { name:'C++',colour:'#546680',types:['pf_cpp_raw','pf_cpp_call'] },
@@ -227,13 +232,16 @@ export const toolbox = {
       kind: 'category', name, colour,
       contents: [
         flyout('math_number'),
+        {...flyout('math_arithmetic'),inputs:{A:{shadow:numberBlock(1)},B:{shadow:numberBlock(1)}}},
         ...['TRUE', 'FALSE'].map((BOOL) => ({ ...flyout('logic_boolean'), fields: { BOOL } })),
-        ...['EQ', 'NEQ', 'GT', 'LT'].map((OP) => ({ ...flyout('logic_compare'), fields: { OP } })),
+        ...['EQ', 'NEQ', 'GT', 'LT', 'GTE', 'LTE'].map((OP) => ({ ...flyout('logic_compare'), fields: { OP } })),
         ...['AND', 'OR'].map((OP) => ({ ...flyout('logic_operation'), fields: { OP } })),
+        flyout('logic_negate'),
       ],
     };
 
     const defaults: Record<string, [string, number]> = {
+      pf_wait_us:['US',10],
       pf_tone: ['HZ', 440], pf_wait: ['MS', 1000], pf_repeat: ['COUNT', 5], pf_pwm: ['DUTY', 128], pf_servo: ['ANGLE', 90],
     };
     return {

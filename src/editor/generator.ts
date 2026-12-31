@@ -13,23 +13,26 @@ type Expression =
   | { kind: 'read'; type: 'number'; api: 'digitalRead' | 'analogRead'; pin: string }
   | { kind: 'distance'; type: 'number'; trig: string; echo: string }
   | { kind: 'serialRead'; type: 'number'; api: 'read' | 'available' }
+  | { kind:'clock'; type:'number'; api:'millis'|'micros' }
+  | { kind:'negate'; type:'boolean'; value:Expression }
+  | { kind:'arithmetic'; type:'number'; operator:string; left:Expression; right:Expression }
   | { kind:'map'; type:'number'; values:Expression[] }
   | { kind: 'binary'; type: 'boolean'; operator: string; left: Expression; right: Expression };
 type Statement =
   | { kind:'cpp'; source:string }
   | { kind:'cppFunction'; head:string; body:Statement[] }
   | { kind: 'mode'; pin: string; mode: 'INPUT' | 'INPUT_PULLUP' | 'OUTPUT' }
-  | { kind: 'digital'; pin: string; level: 'HIGH' | 'LOW' }
+  | { kind: 'digital'; pin: string; level: 'HIGH' | 'LOW' | Expression }
   | { kind:'noTone'; pin:string }
   | { kind: 'pwm' | 'servo' | 'tone'; pin: string; value: Expression }
-  | { kind: 'wait'; value: Expression }
-  | { kind: 'assign'; name: string; value: Expression }
+  | { kind: 'wait'|'waitUs'; value: Expression }
+  | { kind: 'assign'|'change'; name: string; value: Expression }
   | { kind: 'if'; condition: Expression; yes: Statement[]; no?: Statement[] }
   | { kind: 'repeat'; count: Expression; body: Statement[] }
   | { kind:'lcdPrint';row:number;col:number;value:Expression }
   | { kind:'lcdClear' } | { kind:'lcdLight';on:boolean }
   | { kind: 'serialBegin'; baud: string }
-  | { kind: 'serialPrint'; value: Expression };
+  | { kind: 'serialPrint'; newline:boolean; value: Expression };
 
 export type Generation = {
   code: string;
@@ -42,6 +45,7 @@ const comparisons: Readonly<Record<string, string>> = {
   EQ: '==', NEQ: '!=', GT: '>', LT: '<', GTE: '>=', LTE: '<=',
 };
 const logic: Readonly<Record<string, string>> = { AND: '&&', OR: '||' };
+const arithmetic:Readonly<Record<string,string>>={ADD:'+',MINUS:'-',MULTIPLY:'*',DIVIDE:'/',POWER:'pow'};
 const rates = ['9600', '19200', '38400', '57600', '115200'];
 const number = (value = 0): Expression => ({ kind: 'number', type: 'number', value });
 const maxWait = 86400000;
@@ -116,6 +120,16 @@ export function generate(workspace: Blockly.Workspace, boardId: BoardId): Genera
       case 'logic_boolean': return { kind: 'boolean', type: 'boolean', value: field(block, 'BOOL') === 'TRUE' };
       case 'text': return { kind: 'text', type: 'text', value: field(block, 'TEXT') };
       case 'variables_get': return { kind: 'variable', type: 'number', name: variable(block) };
+      case 'pf_millis':
+      case 'pf_micros': return {kind:'clock',type:'number',api:block.type==='pf_millis'?'millis':'micros'};
+      case 'logic_negate': return {kind:'negate',type:'boolean',value:input(block,'BOOL',['boolean','number'])};
+      case 'math_arithmetic': {
+        const op=field(block,'OP');
+        if(!Object.hasOwn(arithmetic,op))issue('Select a supported math operator.',block);
+        const left=input(block,'A',['number']),right=input(block,'B',['number']);
+        if(op==='DIVIDE'&&right.kind==='number'&&right.value===0)issue('Cannot divide by zero.',block);
+        return {kind:'arithmetic',type:'number',operator:arithmetic[op],left,right};
+      }
       case 'pf_digital': return { kind: 'read', type: 'number', api: 'digitalRead', pin: pin(block, 'digital') };
       case 'pf_analog': return { kind: 'read', type: 'number', api: 'analogRead', pin: pin(block, 'analog') };
       case 'pf_serial_read':
@@ -177,12 +191,14 @@ export function generate(workspace: Blockly.Workspace, boardId: BoardId): Genera
         return { kind: 'mode', pin: id, mode };
       }
       case 'pf_high':
+      case 'pf_write':
       case 'pf_low': {
         const id = pin(block, 'output');
         writtenPins.set(id, block);
-        return { kind: 'digital', pin: id, level: block.type === 'pf_high' ? 'HIGH' : 'LOW' };
+        return { kind: 'digital', pin: id, level: block.type==='pf_write'?input(block,'LEVEL',['number','boolean']):block.type === 'pf_high' ? 'HIGH' : 'LOW' };
       }
       case 'pf_wait': return { kind: 'wait', value: bounded(block, 'MS', maxWait) };
+      case 'pf_wait_us': return {kind:'waitUs',value:bounded(block,'US',16383)};
       case 'pf_tone': {
         const value=bounded(block,'HZ',20000);
         if(value.kind==='number' && value.value<31) issue('Use 31–20000 Hz for a tone.',block);
@@ -201,6 +217,8 @@ export function generate(workspace: Blockly.Workspace, boardId: BoardId): Genera
       }
       case 'variables_set':
         return { kind: 'assign', name: variable(block), value: input(block, 'VALUE', ['number', 'boolean']) };
+      case 'math_change':
+        return {kind:'change',name:variable(block),value:input(block,'DELTA',['number'])};
       case 'pf_if':
       case 'pf_if_else':
         return {
@@ -210,7 +228,8 @@ export function generate(workspace: Blockly.Workspace, boardId: BoardId): Genera
       case 'pf_repeat':
         return { kind: 'repeat', count: bounded(block, 'COUNT', maxRepeat), body: readBody(block, 'DO') };
       case 'pf_lcd_bus': {
-        if(block.getRootBlock().type!=='pf_setup'||block.getSurroundParent()?.type!=='pf_setup')
+        const parent=block.getSurroundParent();
+        if(parent?.type!=='pf_setup' && !(parent?.type==='pf_cpp_function' && field(parent,'NAME')==='setup'))
           issue('Place the LCD bus directly in When program starts.',block);
         if(lcdBus)issue('Use only one LCD bus configuration.',block);
         usesLcd=true;
@@ -248,7 +267,7 @@ export function generate(workspace: Blockly.Workspace, boardId: BoardId): Genera
       }
       case 'pf_serial_print':
         usesSerial.add(block);
-        return { kind: 'serialPrint', value: input(block, 'VALUE', ['text', 'number', 'boolean']) };
+        return { kind: 'serialPrint', newline:field(block,'METHOD')!=='print', value: input(block, 'VALUE', ['text', 'number', 'boolean']) };
       default: issue(`Unsupported statement block ${block.type}.`, block);
     }
   }
@@ -257,6 +276,14 @@ export function generate(workspace: Blockly.Workspace, boardId: BoardId): Genera
     const result: Statement[] = [];
     for (let child = block.getInputTargetBlock(name); child; child = child.getNextBlock()) {
       if (child.isEnabled()) {
+        if(block.type==='pf_cpp_sketch' && !['pf_cpp_raw','pf_cpp_function'].includes(child.type)){
+          issue('Move this statement inside setup(), loop() or a helper function.',child);
+          continue;
+        }
+        if(child.type==='pf_cpp_function' && block.type!=='pf_cpp_sketch'){
+          issue('Move this function to the top level of the Arduino C++ sketch.',child);
+          continue;
+        }
         const statement = readStatement(child);
         if (statement) result.push(statement);
       }
@@ -345,6 +372,13 @@ export function generate(workspace: Blockly.Workspace, boardId: BoardId): Genera
         return `"${escaped}"`;
       }
       case 'variable': return expr.name;
+      case 'clock': return expr.api+'()';
+      case 'negate': return '(!'+emitExpression(expr.value,conditional)+')';
+      case 'arithmetic': {
+        const a=emitExpression(expr.left,conditional), b=emitExpression(expr.right,conditional);
+        if(expr.operator==='pow') return 'pow('+a+', '+b+')';
+        return '((double)('+a+') '+expr.operator+' '+b+')';
+      }
       case 'read': return `${expr.api}(${expr.pin})`;
       case 'distance': {
         const duration='echoUs'+temporary++;
@@ -436,7 +470,10 @@ export function generate(workspace: Blockly.Workspace, boardId: BoardId): Genera
       case 'cpp': return statement.source.split('\n');
       case 'cppFunction': return [emitCpp([statement])];
       case 'mode': return [`pinMode(${statement.pin}, ${statement.mode});`];
-      case 'digital': return [`digitalWrite(${statement.pin}, ${statement.level});`];
+      case 'digital': {
+        const level=typeof statement.level==='string'?statement.level:'('+emitExpression(statement.level)+' ? HIGH : LOW)';
+        return [`digitalWrite(${statement.pin}, ${level});`];
+      }
       case 'tone': return [`tone(${statement.pin}, max(31L, (long)${count(statement.value,20000)}));`];
       case 'noTone': return [`noTone(${statement.pin});`];
       case 'pwm': return [`analogWrite(${statement.pin}, ${count(statement.value, 255)});`];
@@ -447,6 +484,8 @@ export function generate(workspace: Blockly.Workspace, boardId: BoardId): Genera
           : [`ledcWrite(${statement.pin}, (544UL + ${angle} * 1856UL / 180UL) * 65536UL / 20000UL);`];
       }
       case 'wait': return [`delay(${count(statement.value, maxWait)});`];
+      case 'waitUs': return [`delayMicroseconds(${count(statement.value,16383)});`];
+      case 'change': return [`${statement.name} += ${emitExpression(statement.value)};`];
       case 'assign': return [`${statement.name} = ${emitExpression(statement.value)};`];
       case 'if': {
         const lines = [`if (${emitExpression(statement.condition)}) {`, ...nested(statement.yes)];
@@ -468,7 +507,7 @@ export function generate(workspace: Blockly.Workspace, boardId: BoardId): Genera
       case 'lcdClear': return ['blockLcd.clear();'];
       case 'lcdLight': return [statement.on?'blockLcd.backlight();':'blockLcd.noBacklight();'];
       case 'serialBegin': return [`Serial.begin(${statement.baud});`];
-      case 'serialPrint': return [`Serial.println(${emitExpression(statement.value)});`];
+      case 'serialPrint': return [`Serial.${statement.newline?'println':'print'}(${emitExpression(statement.value)});`];
     }
   }
 
@@ -482,10 +521,11 @@ export function generate(workspace: Blockly.Workspace, boardId: BoardId): Genera
     // Pure imports preserve all original bytes. Add generated declarations only when a native block needs them.
     const globals=lines.slice(2+libraries.length).join('\n').trim();
     // Generated global objects must see their class definitions before the pasted code.
-    const headers=libraries.filter(name=>name==='Servo'||name==='LiquidCrystal_I2C'||!cppLibraries(body).includes(name));
+    const importedLibraries=cppLibraries(body);
+    const headers=libraries.filter(name=>name==='Servo'||name==='LiquidCrystal_I2C'||!importedLibraries.includes(name));
     const prefix=[...headers.map(name=>`#include <${name}.h>`),globals].filter(Boolean).join('\n');
     return {code:prefix?prefix+'\n'+body:body,diagnostics,pins,
-      libraries:[...new Set([...libraries,...cppLibraries(body)])]};
+      libraries:[...new Set([...libraries,...importedLibraries])]};
   }
   lines.push('void setup() {',...setupLines());
   lines.push(...emitBody(entries.pf_setup ?? [], 1), '}', '', 'void loop() {', ...emitBody(entries.pf_loop ?? [], 1), '}', '');

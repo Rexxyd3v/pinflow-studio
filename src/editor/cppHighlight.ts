@@ -1,7 +1,7 @@
 type TokenKind='comment'|'string'|'keyword'|'constant'|'number'|'function'|'call';
 export type CodeToken={start:number;end:number;kind:TokenKind};
 
-const keywords=new Set((
+export const keywords=new Set((
   'alignas alignof and asm auto bool break case catch char char8_t char16_t char32_t class const constexpr consteval constinit '+
   'const_cast continue decltype default delete do double dynamic_cast else enum explicit export extern float for friend goto if '+
   'inline int long mutable namespace new noexcept not operator or private protected public register reinterpret_cast requires '+
@@ -10,7 +10,7 @@ const keywords=new Set((
   'boolean byte word uint8_t uint16_t uint32_t uint64_t int8_t int16_t int32_t int64_t size_t String'
 ).split(' '));
 
-const constants=new Set(['true','false','nullptr','HIGH','LOW','INPUT','OUTPUT','INPUT_PULLUP','LED_BUILTIN','HEX','DEC','BIN','OCT']);
+export const constants=new Set(['true','false','nullptr','HIGH','LOW','INPUT','OUTPUT','INPUT_PULLUP','LED_BUILTIN','HEX','DEC','BIN','OCT','CHANGE','RISING','FALLING','MSBFIRST','LSBFIRST','PI','HALF_PI','TWO_PI']);
 
 // The opening token consumes the whole literal or comment. Characters inside
 // one never get reclassified as C++ syntax, even while its closing quote is still being typed.

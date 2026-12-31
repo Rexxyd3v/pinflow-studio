@@ -1,22 +1,18 @@
-import {useEffect,useMemo,useRef,useState} from 'react';
+import {useEffect,useRef,useState} from 'react';
 import {desktop,native} from '../../app/desktop';
 import {isAvr,type BoardId} from '../boards';
 
 // The signature stays stable during ordinary typing. No sketch body, project
 // credentials or user-supplied compiler flags are sent to speculative builds.
-export function useEspPreparation(board:BoardId,source:string,version:string|null|undefined,paused:boolean){
+export function useEspPreparation(board:BoardId,headers:readonly string[],version:string|null|undefined,paused:boolean){
   const [status,setStatus]=useState('');
   const [generation,refresh]=useState(0);
   const prepared=useRef(new Set<string>());
-  const profile=useMemo(()=>{
-    if(isAvr(board))return null;
-    const names=source.matchAll(/^[ \t]*#[ \t]*include[ \t]*[<"]([\w.+/-]+\.h(?:pp)?)[>"]/gm);
-    return JSON.stringify([...new Set(Array.from(names,m=>m[1]))]);
-  },[board,source]);
+  const profile=isAvr(board)?null:JSON.stringify([...new Set(headers.filter(h=>/^[\w.+/-]+\.h(?:pp)?$/.test(h)))].sort());
 
   useEffect(()=>{
     if(!desktop||!version||parseInt(version,10)<3||paused)return;
-    const key=JSON.stringify([version,generation,profile]);
+    const key=JSON.stringify([isAvr(board)?'esp32':board,version,generation,profile]);
     if(prepared.current.has(key))return;
     let stopped=false;
     let timer:number;
@@ -37,7 +33,7 @@ export function useEspPreparation(board:BoardId,source:string,version:string|nul
     }
     // After discovery of a new core, use idle time for the common SDK. When an
     // ESP project is already open, prepare only the libraries it actually uses.
-    timer=window.setTimeout(prepare,profile===null?25000:3500);
+    timer=window.setTimeout(prepare,profile===null?25000:1400);
     return ()=>{stopped=true;window.clearTimeout(timer);setStatus('');};
   },[board,profile,paused,version,generation]);
   return {status,invalidate:()=>{prepared.current.clear();refresh(v=>v+1);}};

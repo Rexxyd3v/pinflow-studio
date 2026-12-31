@@ -1,4 +1,6 @@
 import { emptyBench } from '../circuit/bench.ts';
+import {packSession,unpackSession} from './packSession.ts';
+import {archiveVersion,loadVersion} from './projectHistory.ts';
 import type { BoardId } from '../boards/boards.ts';
 import { createProject, maxProjectBytes, parseProject, type Project } from './projects.ts';
 
@@ -20,7 +22,8 @@ export function blankProject(board: BoardId = 'uno') {
 
 type SessionProject = Project & Required<Pick<Project, 'circuit' | 'view'>>;
 
-function readSession(json:string){
+export function readSession(record:string){
+  const json=unpackSession(record);
   const project=parseProject(json);
   if(!project.circuit||!project.view){
     throw new Error('Unsupported session');
@@ -41,22 +44,19 @@ export function previousSession(){
 // Focus changes and closing the window also autosave. Don't let those
 // rotate the last distinct recovery copy out of storage.
 function design(json:string){
-  const {dirty,view,metadata,...content}=JSON.parse(json);
+  const {dirty,view,metadata,...content}=JSON.parse(unpackSession(json));
   return JSON.stringify(content);
 }
 let validated:string|undefined;
-export function saveSession(project: SessionProject, dirty: boolean) {
-  const json = JSON.stringify({ ...project, dirty });
-  if (new TextEncoder().encode(json).length > maxProjectBytes) {
-    throw new Error('This project exceeds the 2 MB autosave limit.');
-  }
+function commit(json:string,computed?:{old:string|null;raw?:string;distinct:boolean}) {
   const old=localStorage.getItem(sessionKey);
-  if(old===json&&validated===json)return;
-  readSession(json);
+  if(old===json&&validated===json)return false;
+  const distinct=computed&&old===computed.old?computed.distinct:undefined;
+  readSession(computed?.raw??json);
   if(old&&old!==json){
     try{
       if(old!==validated)readSession(old);
-      if(design(old)!==design(json))localStorage.setItem(previousKey,old);
+      if(distinct??(design(old)!==design(json)))localStorage.setItem(previousKey,old);
     }catch{/* A damaged old record or limited quota must not block a valid save. */}
   }
   try{
@@ -76,9 +76,60 @@ export function saveSession(project: SessionProject, dirty: boolean) {
     }
   }
   validated=json;
+  return distinct??true;
+}
+
+const historyKey='pinflow.session.archive';
+let sequence=0,worker:Worker|undefined;
+export function saveSession(project:SessionProject,dirty:boolean){
+  sequence++;
+  const raw=JSON.stringify({...project,dirty});
+  if(new TextEncoder().encode(raw).length>maxProjectBytes)throw Error('This project exceeds the 8 MB autosave limit.');
+  commit(packSession(raw));
+  localStorage.removeItem(historyKey);
+}
+export function saveBackground(project:SessionProject,dirty:boolean,done:(error?:unknown)=>void){
+  const seq=++sequence;
+  const fallback=()=>{
+    worker?.terminate();worker=undefined;
+    if(seq!==sequence)return;
+    try{saveSession(project,dirty);done();}catch(error){done(error);}
+  };
+  try{
+    worker??=new Worker(new URL('./autosave.worker.ts',import.meta.url),{type:'module'});
+    const old=localStorage.getItem(sessionKey);
+    worker.onerror=fallback;
+    worker.onmessage=async({data})=>{
+      if(seq!==sequence||data.seq!==seq)return;
+      try{
+        const packed:string=data.packed;
+        let distinct;
+        try{
+          distinct=commit(packed,{old,raw:data.raw,distinct:data.distinct});
+          localStorage.removeItem(historyKey);
+        }catch(e){
+          if(!(e instanceof DOMException)||e.name!=='QuotaExceededError')throw e;
+          const id=await archiveVersion(project,packed);
+          if(seq===sequence)localStorage.setItem(historyKey,String(id));
+          done();return;
+        }
+        if(distinct)void archiveVersion(project,packed).catch(()=>done(Error('Autosaved locally. Version history unavailable.')));
+        done();
+      }catch(error){done(error);}
+    };
+    worker.postMessage({seq,old,project:{...project,dirty}});
+  }catch{fallback();}
+}
+let archived:ReturnType<typeof readSession>|undefined;
+export async function prepareSession(){
+  try{
+    const id=localStorage.getItem(historyKey);
+    if(id)archived=readSession(await loadVersion(Number(id)));
+  }catch{/* use the last local recovery copy */}
 }
 
 export function startSession(): { project: SessionProject; dirty: boolean; warning?: string } {
+  if(archived)return archived;
   try {
     const json = localStorage.getItem(sessionKey);
     if(json)return readSession(json);

@@ -2,7 +2,7 @@ import {readFileSync} from 'node:fs';
 import {Group,Vector3,Scene,type WebGLRenderer} from 'three';
 import {carExample,driveSpeed} from '../src/robotics/car.ts';
 import {connectCamera,poseCameraPart,flexPoint} from '../src/circuit/scene/onboardCamera.ts';
-import {registerSceneCamera,roverPreview} from '../src/boards/esp/cameraBridge.ts';
+import {registerSceneCamera,roverPreview,previewPacer} from '../src/boards/esp/cameraBridge.ts';
 import {jumperSeat} from '../src/circuit/bench.ts';
 import test from 'node:test';
 import assert from 'node:assert/strict';
@@ -10,6 +10,12 @@ import {cameraKit,emptyBench,place,parseBench,removePart,rotatePart,snapMount,nu
 import {duplicateSelection} from '../src/circuit/selection.ts';
 import {espPins} from '../src/boards/esp/espPins.ts';
 import {CameraBridge,cameraQuery,cameraUSB,gestureInputAvailable} from '../src/boards/esp/cameraBridge.ts';
+
+test('rover preview yields only after sustained delay and returns to normal after recovery',()=>{
+  const pace=previewPacer();
+  assert.deepEqual([0,33,66,145,180,245,310,375,500,534,568,602,636,1100,2050].map(pace),
+    [0,0,0,0,0,0,0,11,16,6,0,0,0,0,0]);
+});
 
 test('rover preview accepts network configuration changes but never bypasses custom handlers',()=>{
   const ino=readFileSync('examples/ESP32-CAM-2WD/ESP32-CAM-2WD.ino','utf8');

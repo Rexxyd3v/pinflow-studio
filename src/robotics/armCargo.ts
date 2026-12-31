@@ -19,6 +19,8 @@ function start(base:number){
 }
 
 type Box=BeltLoad&{vy:number};
+export type ReleaseCause='opened'|'overload'|'slipped'|'box collision'|'obstacle collision';
+export type GripReading={held:number; grams:number; force:number; capacity:number; release?:ReleaseCause};
 type Footprint={x:number;z:number;w:number;d:number;yaw?:number};
 export type CargoSupport=Footprint&{top:number};
 // Separating axes of the two oriented footprints. Near misses at the
@@ -32,6 +34,16 @@ function overlaps(a:Pick<Box,'x'|'z'|'yaw'>,b:Box|Footprint){
     if(distance>=extent(angle-a.yaw,boxLength/2,boxWidth/2)+extent(angle-yaw,w,d)-.01)return false;
   }
   return true;
+}
+
+// A grazing corner cannot support a carton. Project the centre of mass
+// onto the supporting box and slide an unsupported overhang off its edge.
+function overhang(b:Box,base:Box){
+  const c=Math.cos(base.yaw),s=Math.sin(base.yaw);
+  const u=(b.x-base.x)*c-(b.z-base.z)*s,v=(b.z-base.z)*c+(b.x-base.x)*s;
+  const x=Math.abs(u)-boxLength/2,z=Math.abs(v)-boxWidth/2;
+  if(Math.max(x,z)<=0)return;
+  return x>z?{x:c*Math.sign(u),z:-s*Math.sign(u)}:{x:s*Math.sign(v),z:c*Math.sign(v)};
 }
 
 // The carton is in the wrist's coordinate system. Solve each finger's
@@ -60,9 +72,11 @@ export function armCargo(){
   const boxes:Box[]=initial.map(b=>({...b}));
   function configure(placements:Box[],surfaces:CargoSupport[],preserve=false){
     initial=placements;supports=surfaces;
-    if(!preserve)reset();
+    if(!preserve||boxes.length!==placements.length)reset();
+    else boxes.forEach((b,i)=>{b.massGrams=placements[i].massGrams;});
   }
   let held=-1,offset=0,slip=0,previousGrip=-Infinity;
+  let release:ReleaseCause|undefined;
   // Keep the payload at the point where the real finger pads contacted it.
   // Snapping the carton to the wrist center made the rendered claw pass
   // through boxes that were a few millimetres off-centre.
@@ -70,10 +84,11 @@ export function armCargo(){
   function reset(){
     boxes.splice(0,boxes.length,...initial.map(b=>({...b})));
     held=-1;offset=0;slip=0;previousGrip=-Infinity;
+    release=undefined;
   }
   function step(pose:Pose,ms:number,grams=25,friction=.65,belts?:Iterable<BeltDrive>,drops?:DropPhysics){
     const p=tool(pose);
-    if(held>=0 && pose.grip>=Math.min(grasp.left,grasp.right))held=-1;
+    if(held>=0 && pose.grip>=Math.min(grasp.left,grasp.right)){held=-1;release='opened';}
     // Allow the pads to settle off-centre during closure. A stationary or
     // opening claw must never pick up a box after a miss or a lost grip.
     const closing=pose.grip<previousGrip-1e-6;
@@ -91,25 +106,40 @@ export function armCargo(){
         left=Math.max(left,a);right=Math.max(right,d);
         if(!closing||Math.min(a,d)<=pose.grip)continue;
         if(boxes.some(o=>o!==b&&!o.rotation&&o.y>b.y&&overlaps(b,o)))continue;
-        held=i;grasp={...local,left:a,right:d};
+        held=i;release=undefined;grasp={...local,left:a,right:d};
         offset=p.y-b.y;slip=0;
         break;
       }
     }
     if(held>=0){left=grasp.left;right=grasp.right;}
-    const dt=Math.min(ms,50)/1000;
+    const dt=Math.max(ms,0)/1000;
     // Normal force grows with commanded jaw compression, limited by the servo.
-    const force=Math.min(1.6,(Math.min(left,right)-pose.grip)*2*39*.55);
+    const limit=1.6;
+    const force=Math.min(limit,(Math.min(left,right)-pose.grip)*2*39*.55);
     const mass=boxes[held]?.massGrams??grams;
     if(held>=0){
       const acceleration=9810-2*friction*force*1e6/Math.max(1,mass);
-      slip=Math.max(0,slip+acceleration*dt);
+      // While closing, the belt or table still supports the load. A frame
+      // with only partial contact pressure must not sink the carton through
+      // that surface or consume the available grip before the lift starts.
+      const load=boxes[held];
+      const supported=closing && load.vy===0 && (load.y<=.01 ||
+        supports.some(s=>Math.abs(s.top-load.y)<=.01 && overlaps(load,s)) ||
+        boxes.some(b=>b!==load&&!b.rotation&&Math.abs(b.y+boxHeight-load.y)<=.01&&overlaps(load,b)));
+      slip=supported?0:Math.max(0,slip+acceleration*dt);
       offset+=slip*dt;
-      if(offset>boxHeight-2){boxes[held].vy=-slip;held=-1;}
+      if(offset>boxHeight-2){
+        release=mass*.00981>2*friction*limit?'overload':'slipped';
+        boxes[held].vy=-slip;held=-1;
+      }
     }
     let falling=held>=0&&slip>0;
-    for(const [i,b] of boxes.entries()){
+    // Resolve lower supports first even when users added them in reverse order.
+    const bottomUp=boxes.map((_,i)=>i).sort((i,j)=>boxes[i].y-boxes[j].y);
+    for(const i of bottomUp){
+      const b=boxes[i];
       if(b.rotation)continue; // The 3D contact solver owns this box after discharge.
+      const startingY=b.y;
       if(i===held){
         // Sample carried cargo along the move, including fast servo steps.
         // A side impact breaks the grip instead of teleporting onto a stack.
@@ -125,15 +155,16 @@ export function armCargo(){
           const bottom=origin.y+(p.y-offset-origin.y)*t;
           const blocked=(top:number)=>top>Math.max(b.y,bottom)+.01;
           const hitsBox=boxes.some(o=>o!==b&&!o.rotation&&blocked(o.y+boxHeight)&&o.y<bottom+boxHeight&&overlaps(candidate,o)&&!overlaps(b,o));
-          if(hitsBox && bottom>b.y && Math.hypot(candidate.x-b.x,candidate.z-b.z)<=2 &&
+          if(hitsBox && bottom>=b.y-1e-6 && Math.hypot(candidate.x-b.x,candidate.z-b.z)<=2 &&
             Math.abs(candidate.yaw-b.yaw)<.001){
-            // On a vertical pickup the elbow follows a shallow arc. Let the
-            // pads flex up to 2 mm while the carton slides up its neighbour.
-            // Keep the original grip target so the allowance cannot accumulate.
+            // The same servo angle can span multiple render frames. Keep
+            // the flex on a hold as well as a lift. The original grip target
+            // still bounds total sideways deflection to 2 mm.
             b.y=bottom;
             continue;
           }
           if(hitsBox||supports.some(s=>blocked(s.top)&&overlaps(candidate,s)&&!overlaps(b,s))){
+            release=hitsBox?'box collision':'obstacle collision';
             held=-1;break;
           }
           Object.assign(b,candidate,{y:Math.max(0,bottom)});
@@ -141,15 +172,29 @@ export function armCargo(){
       }
       let floor=0;
       for(const s of supports)if(overlaps(b,s))floor=Math.max(floor,s.top);
-      for(const other of boxes)if(other!==b&&!other.rotation&&other.y<b.y&&overlaps(b,other))
-        floor=Math.max(floor,other.y+boxHeight);
+      let slide:ReturnType<typeof overhang>;
+      for(const other of boxes){
+        const top=other.y+boxHeight;
+        if(other===b||other.rotation||top>Math.max(startingY,b.y)+.01||top<floor||!overlaps(b,other))continue;
+        if(top>floor){floor=top;slide=overhang(b,other);}
+        else if(!overhang(b,other))slide=undefined;
+      }
       if(i===held){
         b.y=Math.max(floor,p.y-offset);
         b.vy=0;
       }else{
         b.vy-=9810*dt;
         b.y=Math.max(floor,b.y+b.vy*dt);
-        if(b.y===floor)b.vy=0;
+        if(b.y===floor){
+          b.vy=0;
+          if(slide&&dt>0){
+            const next={...b,x:b.x+slide.x*85*dt,z:b.z+slide.z*85*dt};
+            if(!supports.some(s=>s.top>floor+.01&&overlaps(next,s)) &&
+              !boxes.some(o=>o!==b&&!o.rotation&&o.y+boxHeight>floor+.01&&o.y<floor+boxHeight&&overlaps(next,o))){
+              b.x=next.x;b.z=next.z;falling=true;
+            }
+          }
+        }
         else falling=true;
       }
     }
@@ -157,7 +202,9 @@ export function armCargo(){
     if(drops?.step(boxes,dt))falling=true;
     const weight=held>=0?mass*.00981:0;
     const loads=[0,weight*Math.abs(pose.cx)/1000,weight*Math.abs(pose.cx-pose.bx)/1000,held>=0?force*.039:0];
-    return {held,falling,loads,slip,grip:(left+right)/2,left,right};
+    const reading:GripReading={held,grams:held>=0?mass:0,force:held>=0?force:0,
+      capacity:held>=0?2*friction*force/.00981:0,release};
+    return {held,falling,loads,slip,grip:(left+right)/2,left,right,reading};
   }
   return {boxes,step,reset,configure};
 }

@@ -126,13 +126,14 @@ function Examples({choose, locked}: {choose:Props['example']; locked:boolean}) {
 interface Props {
   updates:()=>void;
   restorePrevious:()=>void;
+  preferences:()=>void;history:()=>void;
   exportPack:()=>void; importPack:()=>void;
   recover?: () => void;
   name: string; rename: (value: string) => void; dirty: boolean; locked: boolean;
   create: () => void; open: () => void; example: (id: ExampleId) => void; save: (as: boolean) => void;
 }
 
-export function ProjectMenu({ updates, restorePrevious, exportPack, importPack, name, rename, dirty, locked, create, open, recover, example, save }: Props) {
+export function ProjectMenu({ updates, restorePrevious, preferences, history, exportPack, importPack, name, rename, dirty, locked, create, open, recover, example, save }: Props) {
   const [shown, toggle] = useState(false);
   const menu = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement>(null);
@@ -158,11 +159,13 @@ export function ProjectMenu({ updates, restorePrevious, exportPack, importPack, 
     { name: 'Open project', icon: FolderOpen, action: open },
     { name: 'Examples', icon: BookOpen, action: null },
     { name: 'Restore previous autosave…', icon: FolderOpen, action: restorePrevious },
+    { name: 'Version history…', icon: FolderOpen, action: history },
     ...(shown && recover && recoveryBench() ? [{name:'Recover last circuit only',icon:FolderOpen,action:recover}] : []),
     { name: desktop ? 'Save' : 'Export project', icon: Save, action: () => save(false) },
     ...(desktop ? [{ name: 'Save as…', icon: SaveAll, action: () => save(true) }] : []),
     { name: 'Export project with SD…', icon: SaveAll, action: exportPack },
     { name: 'Open project with SD…', icon: FolderOpen, action: importPack },
+    { name: 'Preferences…', icon: BookOpen, action: preferences },
     ...(desktop?[{name:'Software updates…',icon:Download,action:updates}]:[]),
   ];
   return <div className="project" ref={menu} onBlur={e=>{if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget)) toggle(false);}}>
@@ -175,6 +178,6 @@ export function ProjectMenu({ updates, restorePrevious, exportPack, importPack, 
         ? <Examples key={name} locked={locked} choose={id=>{toggle(false);example(id)}}/>
         : <button key={name} className="quiet" disabled={locked} onClick={()=>{toggle(false);action();}}><Icon />{name}</button>)}
     </div>}
-    <button className="quiet save-file" disabled={locked} title="Save project (Ctrl+S)" aria-label="Save project" onClick={()=>save(false)}><Save /></button>
+    <button className="quiet save-file" disabled={locked} title={dirty?'Unsaved changes · Save project (Ctrl+S)':'Save project (Ctrl+S)'} aria-label="Save project" aria-description={dirty?'Unsaved changes':undefined} onClick={()=>save(false)}><Save /></button>
   </div>;
 }

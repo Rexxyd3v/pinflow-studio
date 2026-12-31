@@ -29,14 +29,41 @@ test('the rendered wrist follows the controller through base turns and elbow swe
   }
 });
 
+test('live changes to an individual carton reach the rig without resetting its lift',()=>{
+  const template=new Group(),horn=new Group();
+  horn.name='ServoHorn';template.add(horn);
+  const rig=makeArm(template);
+  const layout=armCircuit();
+  const groups={parcel2:new Group()};
+  const tick=(elbow:number,jaw:number,ms=16)=>rig.update([90,90,elbow,jaw],layout,ms,groups);
+  tick(0,0);tick(0,90);tick(125,90);
+  assert.equal(rig.grip()?.grams,25);
+  const height=groups.parcel2.position.y;
+  assert.ok(height>40);
+  layout.parts={...layout.parts,parcel2:{...layout.parts.parcel2,massGrams:500}};
+  tick(125,90,0);
+  assert.equal(groups.parcel2.position.y,height);
+  assert.equal(rig.grip()?.grams,500);
+  for(let i=0;i<30;i++)tick(125,90);
+  assert.equal(rig.grip()?.release,'overload');
+  assert.equal(groups.parcel2.position.y,0);
+});
+
 test('the visible pad faces touch both sides of straight, offset and rotated cartons',()=>{
   const template=new Group(),horn=new Group();
   horn.name='ServoHorn';template.add(horn);
   const rig=makeArm(template);
-  const edge=(sign:number)=>Math.min(...Array.from({length:5},(_,j)=>{
-    const bounds=new Box3().setFromObject(rig.root.getObjectByName('Grip pad '+sign+' '+j)!);
+  const edge=(sign:number)=>{
+    // Measure actual tooth vertices, not the corners of a rotated bounding box.
+    const bounds=new Box3().setFromObject(rig.root.getObjectByName('Grip insert '+sign)!,true);
     return sign<0?-bounds.max.z:bounds.min.z;
-  }));
+  };
+  for(const sign of [-1,1]){
+    const finger=new Box3().setFromObject(rig.root.getObjectByName('Grip finger '+sign)!,true);
+    const insert=new Box3().setFromObject(rig.root.getObjectByName('Grip insert '+sign)!,true);
+    assert.ok(insert.min.y>finger.min.y+.2 && insert.max.y<finger.max.y-.2,
+      'the rubber must sit below both acrylic faces to avoid depth flicker');
+  }
   for(const [turn,z] of [[0,0],[0,4],[1,0]]){
     const layout=armCircuit();
     layout.parts.parcel2.turn=turn;

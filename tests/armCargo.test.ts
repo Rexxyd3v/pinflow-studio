@@ -66,13 +66,35 @@ test('the station lifts the leading carton out of a touching queue without dragg
   const move=(elbow:number,jaw:number)=>cargo.step(armPose([90,118,elbow,jaw]),20);
   for(let jaw=0;jaw<=90;jaw+=10)move(104,jaw);
   for(let elbow=105;elbow<=170;elbow++){
-    assert.equal(move(elbow,90).held,0,'lost the first carton at elbow '+elbow);
+    // The renderer can sample the same 1° servo command several times.
+    for(let frame=0;frame<3;frame++)
+      assert.equal(move(elbow,90).held,0,'lost the first carton at elbow '+elbow+' frame '+frame);
     assert.ok(first.x-next.x>=carton.length-.01);
     assert.equal(next.x,waiting);
     assert.equal(next.y,belt.height);
   }
   assert.ok(first.y>belt.height+30);
   assert.equal(move(170,0).held,-1);
+});
+
+test('the belt supports a carton while the gripper builds pressure across frames',()=>{
+  const heights:number[]=[];
+  for(const ms of [8,16,20,33,50]){
+    const cargo=armCargo();
+    cargo.configure([{x:-172,z:0,y:60,yaw:0,vy:0}],[{x:-287,z:0,w:151,d:43,top:60}]);
+    const step=(jaw:number,elbow=104)=>cargo.step(armPose([90,118,elbow,jaw]),ms);
+    step(0);
+    // Stop just past contact for one frame, then finish closing.
+    for(let angle=0;angle<=90;angle+=.05){
+      const state=step(angle);
+      if(state.held>=0){assert.equal(state.slip,0);break;}
+    }
+    assert.equal(step(90).held,0);
+    assert.equal(step(90,160).held,0);
+    heights.push(cargo.boxes[0].y);
+  }
+  assert.ok(Math.min(...heights)>85);
+  assert.ok(Math.max(...heights)-Math.min(...heights)<.01);
 });
 
 test('a closed claw cannot acquire a new box by sweeping into it',()=>{

@@ -94,6 +94,7 @@ pub async fn esp_boot(
     app: AppHandle,
     id: u32,
     source: String,
+    files: Option<crate::sketch_files::Files>,
     board: String,
     key: String,
     batch: bool,
@@ -107,7 +108,7 @@ pub async fn esp_boot(
         return Err("Expected ESP32 board".into());
     }
     tauri::async_runtime::spawn_blocking(move || {
-        boot(app, id, source, board, key, batch, action, output)
+        boot(app, id, source, files, board, key, batch, action, output)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -117,6 +118,7 @@ fn boot(
     app: AppHandle,
     id: u32,
     source: String,
+    files: Option<crate::sketch_files::Files>,
     board: String,
     key: String,
     batch: bool,
@@ -171,12 +173,15 @@ fn boot(
         return Err("Set PINFLOW_PYTHON to the full path of 64-bit Python 3.11.".into());
     }
     let cli = arduino_cli()?;
+    // Isolate every imported folder, even when it can share a verified SDK.
+    let temp = files.as_ref().map(|_| tempfile::tempdir()).transpose().map_err(|e|e.to_string())?;
+    let root = temp.as_ref().map_or(root, |dir|dir.path().to_owned());
     let token = esp_cache::prepare(
         &root,
         &cli,
         &board,
         &source,
-        |_, _| {
+        |sketch, _build| {
             if action == Action::Standby {
                 return Err("No matching firmware".into());
             }
@@ -188,9 +193,17 @@ fn boot(
             let jobs = compiler::live_jobs(permit.jobs,running);
             let name = if board=="unoWifi" {"UNO R4 WiFi"} else {"ESP32"};
             let _ = output.send(format!("{name} simulation · {jobs} compiler jobs\n"));
-            let Some(mut args) = esp_cache::build_args(&root, &cli, jobs, |line| {
-                let _ = output.send(line.into());
-            })? else {return Ok(())};
+            let extra = files.as_ref()
+                .map(|files|crate::sketch_files::stage(sketch,files,source.len()))
+                .transpose()?.unwrap_or_default();
+            let log = |line:&str| { let _ = output.send(line.into()); };
+            let plan = match files.as_ref() {
+                Some(files)=>esp_cache::project_args(&root,&cli,jobs,files,log),
+                None=>esp_cache::build_args(&root,&cli,jobs,log),
+            }?;
+            let Some(mut args)=plan else {return Ok(())};
+            let end=args.len()-1;
+            args.splice(end..end,extra);
             args.splice(1..1, ["--build-cache-path".into(),root.join("cli-cache").into_os_string()]);
             let status = run(
                 &cli,
@@ -346,6 +359,7 @@ pub async fn esp_exchange(
     state: tauri::State<'_, Emulator>,
     id: u32,
     input: String,
+    post_only: Option<bool>,
 ) -> Result<Vec<String>, String> {
     let http=input.lines().any(|line|line.starts_with("radio 687474707c"));
     let events = {
@@ -360,7 +374,9 @@ pub async fn esp_exchange(
         if !input.is_empty() {
             let clock = matches!(input.as_str(), "pause\n" | "resume\n");
             machine.input.try_send(input.into_bytes()).map_err(|_| "QEMU input stalled")?;
-            if clock { return Ok(Vec::new()); } // Keep pending events for the next normal poll.
+            // A live control can arrive during an outstanding exchange. Its
+            // reply must stay in the same ordered event stream as GPIO.
+            if clock || (http && post_only==Some(true)) { return Ok(Vec::new()); }
         }
         machine.events.clone()
     };

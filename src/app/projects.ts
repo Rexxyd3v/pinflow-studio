@@ -1,5 +1,6 @@
 import * as Blockly from 'blockly';
 import {boardFor} from '../editor/sketchTabs.ts';
+import {validateFolder,type SketchFolder} from '../editor/sketchFolder.ts';
 import { blockTypes } from '../editor/blocks.ts';
 import { parseBench, type Layout } from '../circuit/bench.ts';
 import { boards,isUnoFamily,supportedBoards } from '../boards/boards.ts';
@@ -7,7 +8,7 @@ import type { BoardId } from '../boards/boards.ts';
 import type { Generation } from '../editor/generator.ts';
 
 export const projectExtension = 'pinflow.json';
-export const maxProjectBytes = 2 * 1024 * 1024;
+export const maxProjectBytes = 8 * 1024 * 1024;
 type WorkspaceState = ReturnType<typeof Blockly.serialization.workspaces.save>;
 
 export interface Project {
@@ -17,7 +18,8 @@ export interface Project {
   boardConfiguration: { fqbn: string };
   workspace: WorkspaceState;
   activePart?:string;
-  sketches?:Record<string,{code:string;workspace?:WorkspaceState}>;
+  folder?:SketchFolder;
+  sketches?:Record<string,{code:string;workspace?:WorkspaceState;folder?:SketchFolder}>;
   hybrid?: import('../simulation/hybrid.ts').Peer & {enabled:boolean};
   circuit?: Layout;
   code?: string;
@@ -91,7 +93,7 @@ function checkWorkspace(state: Record<string, unknown>) {
       ids.add(value.id);
     }
     if (value.fields !== undefined && !record(value.fields)) return invalid();
-    if (value.type === 'variables_get' || value.type === 'variables_set') {
+    if (value.type === 'variables_get' || value.type === 'variables_set' || value.type==='math_change') {
       const field = record(value.fields) ? value.fields.VAR : undefined;
       if (!record(field) || typeof field.id !== 'string' || !variableIds.has(field.id)) {
         throw new Error('The project references a variable that does not exist.');
@@ -112,7 +114,7 @@ function checkWorkspace(state: Record<string, unknown>) {
 }
 
 export function parseProject(source: string): Project {
-  if (new TextEncoder().encode(source).length > maxProjectBytes) throw new Error('Project files are limited to 2 MB.');
+  if (new TextEncoder().encode(source).length > maxProjectBytes) throw new Error('Project files are limited to 8 MB.');
   let data: unknown;
   try {
     data = JSON.parse(source.replace(/^\uFEFF/, ''));
@@ -137,6 +139,7 @@ export function parseProject(source: string): Project {
   }
   if(data.circuit!==undefined) data.circuit=parseBench(data.circuit);
   if(data.code!==undefined && typeof data.code!=='string') throw new Error('The project contains invalid Arduino code.');
+  if(data.folder!==undefined) validateFolder(data.folder);
   if(data.view!==undefined && !['circuit','code','blocks'].some(view=>view===data.view))
     throw new Error('The project contains an invalid workspace view.');
   if(data.activePart!==undefined && (typeof data.activePart!=='string'||boardFor(data.activePart)!==data.board))
@@ -146,6 +149,7 @@ export function parseProject(source: string): Project {
     for(const [key,sketch] of Object.entries(data.sketches)){
       if(!boardFor(key)||key===data.activePart||!record(sketch)||typeof sketch.code!=='string')
         throw new Error('Invalid board sketch.');
+      if(sketch.folder!==undefined) validateFolder(sketch.folder);
       if(sketch.workspace!==undefined){
         if(!record(sketch.workspace))throw new Error('Invalid board blocks.');
         checkWorkspace(sketch.workspace);

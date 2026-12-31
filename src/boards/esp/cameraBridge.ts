@@ -53,7 +53,11 @@ function jpeg(canvas:HTMLCanvasElement,quality:number,budget:number){
     const url=canvas.toDataURL('image/jpeg',.95-q*.012);
     const raw=atob(url.slice(url.indexOf(',')+1));
     if(!raw.length)return;
-    if(raw.length<=budget)return {url,bytes:Uint8Array.from(raw,c=>c.charCodeAt(0))};
+    if(raw.length<=budget){
+      const bytes=new Uint8Array(raw.length);
+      for(let i=0;i<bytes.length;i++)bytes[i]=raw.charCodeAt(i);
+      return {url,bytes};
+    }
     if(q===63)return;
   }
 }
@@ -67,6 +71,20 @@ export function roverPreview(source:string,example:string){
     .replace(/^  WiFi\.begin\("[^"\\\n]*",\s*"[^"\\\n]*"\);\s*while\s*\(WiFi\.status\(\)\s*!=\s*WL_CONNECTED\)\s*delay\(\d+\);$/m,'  /* network */')
     .replace('Serial.println(WiFi.localIP());','Serial.println(WiFi.softAPIP());');
   return normalized(source)===normalized(example);
+}
+
+// A slow viewer immediately retries overdue frames. Leave time for radio
+// controls after repeated misses, but never delay a capture or a drive command.
+export function previewPacer(){
+  let previous=-Infinity,misses=0;
+  return (now:number)=>{
+    const gap=now-previous;
+    previous=now;
+    if(gap>500||gap<=0)misses=0;
+    else if(gap>50)misses=Math.min(5,misses+1);
+    else if(gap<46)misses=Math.max(0,misses-1);
+    return misses>=3?Math.min(16,Math.round(gap/6)):0;
+  };
 }
 
 export class CameraBridge{
@@ -112,7 +130,7 @@ export class CameraBridge{
       const canvas=document.createElement('canvas');
       canvas.width=width; canvas.height=width*3/4;
       this.paintedFrame=-1;
-      this.preview=canvas.getContext('2d')??undefined;
+      this.preview=canvas.getContext('2d',{willReadFrequently:true})??undefined;
       this.nextPaint=-Infinity;
     }
     if(!this.preview)return;
@@ -143,7 +161,7 @@ export class CameraBridge{
       if(!this.scaled){
         const canvas=document.createElement('canvas');
         canvas.width=320;canvas.height=240;
-        this.scaled=canvas.getContext('2d')??undefined;
+        this.scaled=canvas.getContext('2d',{willReadFrequently:true})??undefined;
       }
       if(!this.scaled)return;
       output=this.scaled;
@@ -152,7 +170,12 @@ export class CameraBridge{
     }
     return output.canvas;
   }
+  private pace=previewPacer();
   async nextJpeg(){
+    const generation=this.generation;
+    const rest=this.pace(performance.now());
+    if(rest)await new Promise(resolve=>setTimeout(resolve,rest));
+    if(generation!==this.generation)return;
     const video=this.video;
     // A camera and an HTTP timer can run at 30 Hz with different phases.
     // Wait briefly for a new video frame instead of sending a duplicate.
@@ -199,6 +222,7 @@ export class CameraBridge{
   }
   disconnect(){
     this.generation++;
+    this.pace=previewPacer();
     this.lastCapture=undefined;
     this.virtual=false;
     this.paintedFrame=this.sentFrame=-1;

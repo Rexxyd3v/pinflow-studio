@@ -146,14 +146,40 @@ pub fn export_for(source:&Path,destination:&Path,version:&str,simulation:bool)->
     fs::write(destination.join("manifest.json"),serde_json::to_vec_pretty(&m)?)
 }
 
+// Old simulator releases recorded only boot files, not the core archive.
+// A core left by Arduino CLI is not proof that the pinned SDK was installed.
+fn has_seed(ws:&Workspace,version:&str)->bool {
+    if !ws.build.join("core/core.a").is_file(){return false;}
+    if !ws.sketch.ends_with("Simulation") || !ws.native_cache(){return true;}
+    let proof=fs::read(ws.root.join("native-prebuild.json")).ok()
+        .and_then(|p|serde_json::from_slice::<serde_json::Value>(&p).ok());
+    proof.is_some_and(|p|p["version"]==version && p["assets"]["core/core.a"].is_u64())
+}
+
+#[test]
+fn upgrade_old_simulator_seed_without_changing_hardware_cache(){
+    let tmp=tempfile::tempdir().unwrap();
+    let ws=Workspace::simulation(tmp.path()).unwrap();
+    if !ws.native_cache(){return;}
+    fs::create_dir_all(ws.build.join("core")).unwrap();
+    fs::write(ws.build.join("core/core.a"),b"old archive").unwrap();
+    let proof=ws.root.join("native-prebuild.json");
+    assert!(!has_seed(&ws,"3.3.12"));
+    fs::write(&proof,r#"{"version":"3.3.12","assets":{"build_opt.h":1}}"#).unwrap();
+    assert!(!has_seed(&ws,"3.3.12"));
+    fs::write(&proof,r#"{"version":"3.3.12","assets":{"core/core.a":1}}"#).unwrap();
+    assert!(has_seed(&ws,"3.3.12"));
+    assert!(!has_seed(&ws,"3.4.0"));
+}
+
 pub fn import(ws:&Workspace,cli:&Path,version:&str)->io::Result<bool>{
-    if ws.build.join("core/core.a").exists(){return Ok(false)}
+    if has_seed(ws,version){return Ok(false)}
     let bundle=std::env::var_os("PINFLOW_ESP_SDK").map(PathBuf::from).unwrap_or_else(||
         std::env::current_exe().unwrap_or_default().parent().unwrap_or(Path::new(".")).join("esp-sdk"));
     let bundle=if ws.sketch.ends_with("Simulation") {bundle.join("qemu")}else{bundle};
     let manifest=bundle.join("manifest.json");
     let data=PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap_or_default()).join("Arduino15");
-    if manifest.exists(){return import_from(ws,cli,version,&bundle,&data)}
+    if manifest.exists() && import_from(ws,cli,version,&bundle,&data)? {return Ok(true)}
     if !ws.native_cache() || !ws.sketch.ends_with("Simulation") || std::env::var_os("PINFLOW_ESP_SDK").is_some(){
         return Ok(false)
     }
@@ -239,8 +265,14 @@ fn import_from(ws:&Workspace,cli:&Path,version:&str,bundle:&Path,data:&Path)->io
     }
     fs::create_dir_all(ws.build.parent().unwrap())?;
     let stale=tempfile::tempdir_in(&ws.root)?;
-    if ws.build.exists(){fs::rename(&ws.build,stale.path().join("previous"))?;}
-    fs::rename(stage.path(),&ws.build)?;
+    let previous=stale.path().join("previous");
+    if ws.build.exists(){fs::rename(&ws.build,&previous)?;}
+    if let Err(error)=fs::rename(stage.path(),&ws.build){
+        if previous.exists() && fs::rename(&previous,&ws.build).is_err(){
+            let _=stale.keep();
+        }
+        return Err(error);
+    }
     // A core-only seed has no library index. CLI discovers the dependencies
     // of the current sketch on its first compile.
     if !simulation || matching_adapter {ws.store(cli,m.headers)?;}

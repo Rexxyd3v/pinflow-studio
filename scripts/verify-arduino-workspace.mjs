@@ -29,6 +29,7 @@ try{
   await page.getByRole('button',{name:/Audio & displays/}).click();
   console.log("Circuit loaded");
   const undo=page.getByTitle('Undo (Ctrl+Z)');
+  if(!await undo.isVisible())await page.getByRole('button',{name:'Show circuit tools'}).click();
   const read=()=>page.evaluate(()=>JSON.parse(localStorage.getItem('pinflow.session.1')));
   const speakerVisible=visible=>page.waitForFunction(expected=>{
     const part=JSON.parse(localStorage.getItem('pinflow.session.1'))?.circuit.parts.speaker;
@@ -54,10 +55,19 @@ try{
   await speakerVisible(true);
   await page.getByRole('button',{name:'Recent',exact:true}).click();
   assert.match(await page.locator('.part-scroll').innerText(),/Speaker/);
+  const viewToggle=page.getByRole('button',{name:'Show view controls',exact:true});
+  await viewToggle.waitFor();
+  assert.ok(!await page.getByRole('button',{name:'Zoom in',exact:true}).isVisible());
+  await viewToggle.click();
   await page.getByRole('button',{name:'Zoom in',exact:true}).click();
+  assert.equal(await page.locator('.view-tools output').innerText(),'125%');
+  await page.getByRole('button',{name:'Hide view controls'}).click();
+  await viewToggle.press('Enter');
   assert.equal(await page.locator('.view-tools output').innerText(),'125%');
   await page.getByRole('button',{name:'Fit all',exact:true}).click();
   assert.equal(await page.locator('.view-tools output').innerText(),'100%');
+  await page.keyboard.press('Escape');
+  await viewToggle.waitFor();
   console.log('Speaker drag and Undo restored the circuit');
   const button=name=>page.getByRole('button',{name,exact:true}).first();
   await button('Project menu').click();
@@ -66,13 +76,19 @@ try{
   await button('Code').click();
   const source=page.locator('[data-arduino-source]');
   const draft='void setup() {}\nvoid loop() {}\n// edited';
+  await button('Focus mode').click();
+  await button('Toggle library').click();
+  assert.equal(await button('Focus mode').getAttribute('aria-pressed'),'false');
   await source.fill(draft);
   await page.reload();
   await source.waitFor();
   assert.equal(await source.inputValue(),draft);
   assert.equal(await button('Project menu').textContent(),'Speaker test');
   assert.deepEqual((await read()).circuit,layout);
+  await button('Save project').click();
+  await page.locator('.file-name .dirty').waitFor({state:'hidden'});
   await button('Blocks').click();
+  await page.locator('.file-name .dirty').waitFor();
   await page.waitForFunction(()=>JSON.parse(localStorage.getItem('pinflow.session.1')).view==='blocks');
   const blocks=(await read()).workspace;
   await page.reload();

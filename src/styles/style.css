@@ -478,22 +478,18 @@ button.text-button { color: inherit; text-decoration: underline; background: non
 .serial-toolbar :is(button,select,input) { min-height: 28px; padding: 4px 8px; }
 .source { background: var(--low); display: flex; height: 100%; flex-direction: column; }
 .source-bar,.source-foot { display: flex; align-items: center; gap: 10px; padding: 10px 18px; }
-.source-bar { background: var(--panel); border-bottom: 1px solid var(--line); }
-.source-bar { padding:0 12px 0 0; min-height:48px; min-width:0; gap:6px }
-.sketch-tabs {display:flex;align-self:stretch;flex:1;min-width:0;overflow-x:auto;scrollbar-width:thin}
-.sketch-tabs button {color:var(--muted);padding:0 14px;border:0;border-right:1px solid var(--line);border-radius:0;white-space:nowrap}
-.sketch-tabs button[aria-selected=true] {color:var(--hi);background:var(--canvas);box-shadow:inset 0 -2px var(--mint)}
-.sketch-tabs button[aria-selected=true] svg,.source-bar .run-tab svg {color:var(--focus)}
-.source-bar .run-tab {margin-left:4px}
-.source-bar button { flex: none; }
-.source-bar small { white-space: nowrap; padding-left: 12px; border-left: 1px solid var(--edge); }
+.source-bar {background:var(--panel);border-bottom:1px solid var(--line);min-width:0;padding:0 10px;gap:2px}
+.source-bar button {flex:none}
+.sketch-tabs {display:flex;gap:2px;min-width:0;overflow-x:auto;scrollbar-width:thin}
+.sketch-tabs button {color:var(--muted);padding:0 10px;white-space:nowrap}
+.sketch-tabs button[aria-selected=true] {color:var(--mint);background:var(--pine)}
 .source-code,.source-blank { flex: 1; min-height: 0; padding: 20px 0; overflow: auto; font: 15px/2 var(--mono); }
 .source-blank { padding-inline: 20px; color: var(--muted); font: 14px 'IBM Plex Sans'; }
 .source-code div { min-width: 100%; width: max-content; }
 .source-code div:hover { background: var(--tile); }
 .source-code div:focus { background: var(--pine); outline: none; }
 .source-code div::before { content: attr(data-line); color: var(--muted); display: inline-block; text-align: right; width: 37px; padding-right: 14px; border-right: 1px solid var(--line); margin-right: 23px; font-size: 13px; user-select: none; }
-.source-foot { justify-content: space-between; color: var(--muted); }
+.source-foot { justify-content: flex-start; color: var(--muted); }
 .syntax-keyword { color: #b598ff; }
 .syntax-call { color: #59d6e1; }
 .syntax-constant { color: var(--mint); }
@@ -533,7 +529,6 @@ footer button { padding: 5px 7px; font-size: 13px; min-height: 29px; }
 }
 @media(max-width: 1290px) {
   .modes button { padding-inline: 12px; }
-  .source-bar small { display: none; }
   .tabs { font-size: 13px; gap: 4px; }
   .passed { font-size: 12px; }
 }
@@ -617,7 +612,24 @@ footer button { padding: 5px 7px; font-size: 13px; min-height: 29px; }
 }
 .sketch-input textarea::placeholder {color:var(--muted)}
 .sketch-input textarea::selection {color:transparent;background:#4c8bf14a}
+.sketch-tree {margin-left:9px;padding-left:8px;border-left:1px solid var(--line)}
+.sketch-tree summary {padding:6px 4px;color:var(--muted);cursor:pointer;overflow-wrap:anywhere}
+.sketch-tree summary:hover {color:var(--hi)}
+.sketch-completions {
+  position:absolute;z-index:3;width:min(365px,100%);max-height:240px;overflow:auto;
+  overscroll-behavior:contain;scrollbar-width:thin;background:var(--panel);color:var(--text);
+  padding:3px;border:1px solid var(--edge);border-radius:7px;box-shadow:0 6px 18px var(--shadow);
+}
+.sketch-completions [role=option] {
+  display:flex;align-items:baseline;justify-content:space-between;gap:10px;cursor:pointer;
+  font:13px/28px var(--mono);padding:0 8px;border-radius:4px;
+}
+.sketch-completions [role=option]:hover {background:var(--well)}
+.sketch-completions [aria-selected=true] {background:var(--pine);color:var(--mint)}
+.sketch-completions :is(span,small) {overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.sketch-completions small {font:12px "Segoe UI",sans-serif;color:var(--muted);max-width:46%}
 @media(forced-colors:active) {
+  .sketch-completions [aria-selected=true] {outline:2px solid Highlight}
   .sketch-backdrop {display:none}
   .sketch-input textarea {color:CanvasText;caret-color:CanvasText}
   .sketch-input textarea::selection {color:HighlightText;background:Highlight}

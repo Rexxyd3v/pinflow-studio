@@ -68,11 +68,103 @@ footer .hardware .core {display:inline-flex}
 .inspector details[open] summary {border-bottom:1px solid var(--line)}
 .inspector .inspect-board {margin:auto 16px 16px;background:var(--panel);min-height:38px}
 .stage {container:editor/inline-size}
-.source-bar,.editor-bar {height:53px;min-height:53px;background:var(--panel)}
-.source-bar button,.editor-bar .view-code {background:var(--panel);font-size:14px}
-.source-bar .sketch-tabs button[aria-selected=true] {color:var(--hi);background:var(--panel)}
-.source-bar .sketch-tabs button[aria-selected=true] svg,.editor-bar>svg {color:var(--mint)}
-.source-foot {padding:7px 16px;font-size:13px}
+.editor-bar {height:53px;min-height:53px;background:var(--panel)}
+.editor-bar .view-code {background:var(--panel);font-size:14px}
+.editor-bar>svg,.source-name>svg {color:var(--mint)}
+.library h2.code-heading {font-size:15px;min-height:46px}
+.code-section {flex:none}
+.code-section summary {display:flex;align-items:center;justify-content:space-between;cursor:pointer;padding:0 12px;min-height:40px;font-size:14px;font-weight:600;list-style:none}
+.code-section summary::-webkit-details-marker {display:none}
+.code-section summary:hover {background:var(--hover)}
+.code-section summary svg {width:15px;color:var(--muted)}
+.code-section[open] summary svg {transform:rotate(90deg)}
+.outdated-build {color:var(--text);font-size:12px;margin-inline:10px;white-space:nowrap}
+.outdated-build::before {content:'';display:inline-block;width:7px;height:7px;border-radius:50%;background:#de9325;margin-right:6px}
+@media(max-width:1050px){.outdated-build{font-size:0;margin-inline:2px}}
+.source-bar {flex:none;height:46px}
+.source-name,.source-shortcuts,.source-actions {display:flex;align-items:center;gap:2px}
+.source-name {min-width:0;padding-left:7px;gap:9px;font-size:14px;font-weight:500;color:var(--hi)}
+.source-shortcuts {margin-left:auto}
+.source-actions {position:relative}
+.source-bar button,.source-bar select {font-size:14px;border:0;box-shadow:none;min-height:32px;background-color:transparent}
+.source-bar select {min-width:0;text-overflow:ellipsis;padding-inline:6px;color:var(--hi);font-weight:500}
+.source-bar select option {color:var(--hi);background:var(--panel)}
+.source-shortcuts button,.source-actions>button {width:32px;height:32px;padding:0;color:var(--icon)}
+.source-bar :is(button,select):enabled:hover,.source-actions>button[aria-expanded=true] {background-color:var(--well);color:var(--hi)}
+.source-bar .run-tab,.source-bar button[aria-label="Copied"] {color:var(--mint)}
+.source-bar .stop-tab,.source-bar button[aria-label="Copy failed"] {color:var(--danger,#de7465)}
+.source-foot {min-height:34px;padding:0 16px 0 9px;background:var(--panel);font-size:13px;border-top:1px solid var(--line)}
+.source-foot button {font-size:13px;min-height:30px;padding:0 7px}
+.source-foot .passed {margin-left:0;white-space:nowrap}
+.source-language {white-space:nowrap;margin-left:auto;font-size:12px}
+@container editor (max-width:500px) {
+  .source-foot .passed,.source-foot:has([role=status]:not(:empty)) .source-language {display:none}
+}
+@container editor (min-width:730px) {
+  .sketch-tabs+.sketch-switch {display:none}
+}
+@container editor (width<730px) {
+  .sketch-tabs {display:none}
+}
+@container editor (max-width:400px) {
+  .source-bar {padding:0 5px}
+  .source-bar:has(.file-switch) {flex-wrap:wrap;height:auto;padding-block:4px}
+  .sketch-switch:has(+.file-switch) {width:100%}
+}
+.source-tools-pop {
+  position:absolute;top:calc(100% + 6px);right:0;z-index:20;width:min(248px,calc(100cqi - 16px));max-height:min(440px,65vh);
+  overflow:auto;overscroll-behavior:contain;padding:5px;background:var(--panel);border:1px solid var(--edge);border-radius:9px;box-shadow:var(--float-shadow)
+}
+.source-bar .source-actions .source-tools-pop button {
+  justify-content:flex-start;font-size:13px;gap:9px;width:100%;padding:8px 10px;
+  border:0;box-shadow:none;min-height:36px
+}
+.source-tools-pop hr {border:none;border-top:1px solid var(--line);margin:4px}
+.source-tools-pop kbd {margin-left:auto;font:12px var(--mono);color:var(--muted)}
+.source-bar .source-tools-pop button:hover:not(:disabled) {background:var(--well)}
+.source-find,.source-file-action {background:var(--panel);border-bottom:1px solid var(--line);padding:7px 12px}
+.source-find>div,.source-file-action {display:flex;align-items:center;flex-wrap:wrap;gap:6px}
+.source-find>div+div {margin-top:6px}
+.source-find input,.source-file-action input {min-width:90px;max-width:460px;flex:1;padding-inline:9px}
+.source-find small {min-width:55px;text-align:center;color:var(--muted);font-variant-numeric:tabular-nums}
+.source-find button[aria-pressed=true] {background:var(--pine);color:var(--mint)}
+.source-file-action {overflow-wrap:anywhere;font-size:13px}
+.source-file-action[role=alert] {color:var(--danger,#de7465)}
+.sketch-backdrop pre {position:relative}
+.code-guides {position:absolute;left:18px;top:16px;pointer-events:none}
+.code-guides i {position:absolute;left:0;height:24px;opacity:.6;background:repeating-linear-gradient(to right,var(--edge) 0 1px,transparent 1px 2ch)}
+.sketch-backdrop mark {background:var(--pine);color:var(--hi);box-shadow:0 0 0 1px var(--mint);border-radius:2px}
+.sketch-backdrop mark[data-unmatched=true] {background:#d7605a35;box-shadow:0 0 0 1px #d7605a}
+.console-body .compiler-link {
+  display:inline;white-space:pre-wrap;overflow-wrap:anywhere;text-align:left;font:inherit;min-height:0;height:auto;
+  padding:0;border:0;background:none;box-shadow:none;color:inherit;text-decoration:underline;text-underline-offset:3px
+}
+.console-body .compiler-link:hover {color:var(--mint)}
+.sketch-editor {position:relative;grid-template-columns:58px minmax(0,1fr)}
+.source-row {position:relative}
+.source-row[data-issue=true] {color:#db493f;font-weight:600}
+.source-row button,.source-folds button {
+  border:0;background:transparent;border-radius:2px;font:inherit;color:inherit;box-shadow:none;
+  height:24px;min-height:0;padding:0;white-space:pre;vertical-align:top
+}
+.source-row button,.source-folds span button {position:absolute;left:0;top:0;width:20px;color:var(--muted)}
+.source-row button svg,.source-folds span button svg {width:14px;height:14px}
+.code-guides .source-issue {height:4px;opacity:1;background:radial-gradient(ellipse at center,#df4744 45%,transparent 50%) 0 0 / 5px 4px repeat-x}
+.code-guides .source-issue[data-warning=true] {filter:hue-rotate(40deg)}
+.source-folds {position:absolute;inset:0;z-index:4;overflow:auto;background:var(--canvas);padding-block:16px;tab-size:2}
+.source-folds>div {display:flex;align-items:center;min-width:max-content}
+.source-folds span {position:relative;width:58px;text-align:right;color:var(--muted);margin-right:18px;padding-right:10px;border-right:1px solid var(--line)}
+.source-folds b {color:var(--mint);background:var(--pine);padding:0 6px;border-radius:4px;font-weight:400}
+.sketch-editor {font-size:var(--editor-size,14px)}
+main[data-guides=false] .code-guides i:not(.source-issue){display:none}
+.options-dialog section {max-height:80vh;overflow:auto;padding-bottom:14px}
+.options-dialog section>h3 {padding:12px 20px 4px;color:var(--muted)}
+.options-dialog section>label {display:flex;justify-content:space-between;margin:0;padding:5px 20px;background:none;border:0}
+.options-dialog section>label select {min-width:115px}
+.options-dialog section>label input[type=checkbox] {appearance:auto;flex:none;width:17px;height:17px;accent-color:var(--mint)}
+.options-dialog section>p {margin:8px 18px;color:var(--muted)}
+.options-dialog section>button {margin:10px 18px 0}
+.options-dialog section>.saved-version {display:flex;justify-content:space-between;width:calc(100% - 36px);min-height:37px}
 .blockly-host {inset:53px 0 0}
 .editor-bar .history {margin-left:auto}
 .editor-target {color:var(--muted);border-left:1px solid var(--line);padding-left:14px;white-space:nowrap}
@@ -87,7 +179,6 @@ footer .hardware .core {display:inline-flex}
 .serial-monitor .console-body {background:var(--canvas);font:13px/1.65 var(--mono)}
 @container editor (max-width:725px) {
   .editor-target,.editor-bar .count {display:none}
-  .source-bar button:not([role=tab]) {font-size:0;gap:0;padding:6px}
 }
 @media(max-width:1200px) {
   .topbar .modes button {min-width:0;padding-inline:11px}

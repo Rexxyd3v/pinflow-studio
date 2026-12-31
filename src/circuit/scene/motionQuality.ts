@@ -1,3 +1,32 @@
+export type RenderQuality='auto'|'performance'|'high';
+export function renderRatio(mode:RenderQuality,full:number,adaptive:number){
+  if(mode==='high')return full;
+  if(mode==='performance')return Math.min(.8,full*.75,adaptive);
+  return adaptive;
+}
+
+// Consume elapsed time once. Small physics steps keep collisions independent
+// of redraw frequency. A suspended window must not replay minutes of motion.
+export function advanceMechanics(interval:number,rate:number,step:(ms:number,paint:boolean)=>void){
+  const elapsed=Math.min(250,Math.max(0,interval))*rate;
+  const count=Math.max(1,Math.ceil(elapsed/20));
+  for(let i=0;i<count;i++)step(elapsed/count,i===count-1);
+}
+
+export function frameMeter(){
+  const times:number[]=[];
+  return {
+    record(now:number){
+      while(times.length && times[0]<now-1000)times.shift();
+      times.push(now);
+    },
+    fps(now:number){
+      if(times.length<2 || now-times.at(-1)!>500)return 0;
+      return Math.round(1000*(times.length-1)/Math.max(1,times.at(-1)!-times[0]));
+    },
+  };
+}
+
 // Adjust only live frames. Avoid reallocating the drawing buffer on individual
 // slow frames (shader compilation, switching tabs, opening the inspector).
 export function motionBudget(full:number,software:boolean) {

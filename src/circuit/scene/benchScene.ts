@@ -22,7 +22,7 @@ import {signalDiodeModel,transistorModel} from './semiconductors.ts';
 import {isLogic,logicChips} from '../../electronics/logicIC.ts';
 import {markedLogicPackage,formLogicLeads} from './logicPackage.ts';
 import {perfKind} from '../perfboard.ts';
-import {motionBudget} from './motionQuality.ts';
+import {motionBudget,advanceMechanics,frameMeter,renderRatio,type RenderQuality} from './motionQuality.ts';
 import {onlyVehicle,syncShadow} from './vehicleShadow.ts';
 import {dialRotation,screwHit} from './vrefScrew.ts';
 import {wireClearance} from './wireClearance.ts';
@@ -462,10 +462,13 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
   const adapter=gl.getExtension('WEBGL_debug_renderer_info');
   const software=adapter&&/SwiftShader|llvmpipe|Microsoft Basic Render/i.test(gl.getParameter(adapter.UNMASKED_RENDERER_WEBGL));
   const budget=motionBudget(fullRatio,!!software);
+  const meter=frameMeter();
+  let quality:RenderQuality='auto';
+  const ratioFor=(adaptive:number)=>renderRatio(quality,fullRatio,adaptive);
   let settling=0,restoreFrame=0;
   function cameraMoved(){
     if(!loaded||disposed)return;
-    const ratio=software?Math.min(fullRatio,.6):Math.min(fullRatio,1.25);
+    const ratio=ratioFor(software?Math.min(fullRatio,.6):Math.min(fullRatio,1.25));
     if(renderer.getPixelRatio()!==ratio)renderer.setPixelRatio(ratio);
     clearTimeout(settling);
     cancelAnimationFrame(restoreFrame);
@@ -474,7 +477,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       restoreFrame=requestAnimationFrame(()=>{
         restoreFrame=requestAnimationFrame(()=>{
           if(disposed)return;
-          if(!motionQuality&&renderer.getPixelRatio()!==fullRatio)renderer.setPixelRatio(fullRatio);
+          if(!motionQuality&&renderer.getPixelRatio()!==ratioFor(fullRatio))renderer.setPixelRatio(ratioFor(fullRatio));
           draw();
         });
       });
@@ -561,6 +564,14 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
   const beltDrives=new Map<string,BeltDrive>();
   const beltLoads:(BeltLoad&{id:string})[]=[];
   let drops:ConveyorDrops|undefined,loadingDrops=false;
+  function beltParent(l:Layout,id:string){
+    let parent=l.parts[id]?.support;
+    const visited=new Set<string>();
+    while(parent&&kindOf(parent)==='parcel'&&!visited.has(parent)){
+      visited.add(parent);parent=l.parts[parent]?.support;
+    }
+    return parent&&beltDrives.has(parent)?parent:undefined;
+  }
   function configureDrops(next:Layout){
     if(!drops){
       if(loadingDrops||![...beltDrives.values()].some(d=>d.motorStop===false||d.idlerStop===false))return;
@@ -576,7 +587,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     }
     if(!beltDrives.size){drops.dispose();drops=undefined;return}
     const obstacles=Object.entries(next.parts).flatMap(([id,p])=>{
-      if(p.hidden||beltDrives.has(id)||p.support&&beltDrives.has(p.support))return [];
+      if(p.hidden||beltDrives.has(id)||beltParent(next,id))return [];
       if(next.arm&&(armKeys.includes(id)||kindOf(id)==='parcel'))return [];
       const top=topOf(id,p);
       return contactBoxes(id,p).map(b=>({...b,top,x:b.x-(next.arm?pedestal.x:0),z:b.z-(next.arm?pedestal.z:0)}));
@@ -595,7 +606,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     for(const q of beltLoads){
       const p=current.parts[q.id];
       if(!p)continue;
-      q.x=p.x;q.z=p.z;q.y=belt.height;
+      q.x=p.x;q.z=p.z;q.y=lift(q.id,p);
       showLoad(q);
     }
     geometryChanged();
@@ -618,17 +629,17 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     beltLoads.length=0;
     if(!active.size||next.arm)return;
     for(const [id,p] of Object.entries(next.parts)){
-      if(p.hidden||!p.support||!active.has(p.support)||kindOf(id)!=='parcel')continue;
+      if(p.hidden||kindOf(id)!=='parcel'||!beltParent(next,id))continue;
       const last=previous.get(id),old=rendered?.parts[id];
       const same=old&&old.support===p.support&&p.x===old.x&&p.z===old.z&&p.turn===old.turn;
-      const load=same&&last?last:{id,x:p.x,z:p.z,y:belt.height,yaw:-(p.turn??0)*Math.PI/2,massGrams:p.massGrams};
-      load.massGrams=p.massGrams;
+      const load=same&&last?last:{id,x:p.x,z:p.z,y:lift(id,p),yaw:-(p.turn??0)*Math.PI/2,massGrams:p.massGrams};
+      load.massGrams=p.massGrams??next.physics?.payload;
       beltLoads.push(load);
       showLoad(load);
     }
   }
   function animateBelts(ms:number){
-    if(!playbackRate||!beltDrives.size)return;
+    if(ms<=0||!beltDrives.size)return;
     let moving=false,moved=false;
     for(const [key,drive] of beltDrives){
       if(!drive.speed)continue;
@@ -794,6 +805,12 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
   let armKeys:string[]=[];
   let pedestal=armOrigin(layout);
   let lastMotion=0;
+  // An idle canvas does not request frames. Start new motion at the input
+  // event so time spent stationary never becomes a jump on the first frame.
+  function wakeMechanics(){
+    if(!queued&&!boxesMoving)lastMotion=performance.now();
+    draw();
+  }
   let lastRenderedPose:Pose|undefined;
   const surfaces=new Map<string,ReturnType<typeof lcdSurface>>();
   const matrices=new Map<string,(frame:string)=>void>();
@@ -862,12 +879,31 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     return new T.Vector2((v.x+1)*width/2,(1-v.y)*height/2);
   }
   // Hover changes only DOM overlays. Reproject socket labels without a GPU pass.
+  // Socket overlays are direct children. Refresh only on React DOM changes,
+  // including synchronous updates before the observer callback runs.
+  let overlaysDirty=true;
+  const labels:HTMLElement[]=[],flashes:HTMLElement[]=[];
+  const overlays=new MutationObserver(()=>{overlaysDirty=true;});
+  if(canvas.parentElement)overlays.observe(canvas.parentElement,{childList:true});
   function positionLabels(){
     if(disposed||!loaded)return;
     camera.updateMatrixWorld();
     const pitch=2.54*camera.zoom;
 
-    for (const label of Array.from(canvas.parentElement!.querySelectorAll<HTMLElement>('[data-socket]:not([hidden])'))) {
+    if(overlays.takeRecords().length||overlaysDirty){
+      labels.length=flashes.length=0;
+      const root=canvas.parentElement;
+      if(!root)return;
+      for(const el of Array.from(root.children)){
+        if(!(el instanceof HTMLElement))continue;
+        if(el.hasAttribute('data-socket'))labels.push(el);
+        if(el.hasAttribute('data-burst'))flashes.push(el);
+      }
+      overlaysDirty=false;
+    }
+    const socketWidth=Math.max(5,Math.min(13,pitch*.75))+'px';
+    for(const label of labels){
+      if(label.hidden)continue;
       const id=label.dataset.socket!;
       const socket=byId.get(id);
       if(!socket||!current.parts[socket.part])continue;
@@ -878,9 +914,9 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
         label.dataset.below=String(point.y<54);
       }
       label.style.transform='translate('+point.x+'px,'+point.y+'px) translate(-50%,-50%)';
-      label.style.width=Math.max(5,Math.min(13,pitch*.75))+'px';
+      if(label.style.width!==socketWidth)label.style.width=socketWidth;
     }
-    for(const flash of Array.from(canvas.parentElement!.querySelectorAll<HTMLElement>('[data-burst]'))) {
+    for(const flash of flashes){
       const p=current.parts[flash.dataset.burst!];
       if(!p) continue;
       const position=screen(new T.Vector3(p.x,p.holes?18:17,p.z));
@@ -895,7 +931,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
   }
   // Share one clock between the renderer and the electrical timer. A slow
   // paint consumes bounded substeps. Discard long suspend gaps.
-  let playbackRate=1;
+  let playbackRate=1,pendingSteps=0;
   function advanceTo(now:number){
     if(!playbackRate)return;
     if(current.physics?.lineTrack||!driveActive()){driveTime=0;return;}
@@ -995,54 +1031,68 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     queued=requestAnimationFrame(now=>{
       queued=0;
       const reuseView=cameraOnly && selection===-1;
-      const interval=now-lastMotion;
-      const ms=Math.min(50,Math.max(0,interval))*playbackRate;
+      const interval=lastMotion?now-lastMotion:0;
       lastMotion=now;
       // On a line course the electrical clock advances the car and its sensors
       // together. Repainting a wheel must never advance a stale motor command.
       advanceTo(now);
       if(playbackRate&&!current.physics?.lineTrack&&driveActive())draw();
-      let safe:number[]|undefined;
-      if(arm?.root.visible){
-        const from=armKeys.map(key=>servos.get(key)?.angle??90);
-        const next=armKeys.map((key,i)=>{
-          const m=servos.get(key);
-          return m&&m.speed?stepServo(m.angle,m.target,ms*m.speed):from[i];
-        });
-        const sweep=sweepArm(from,next,obstacles,pedestal);
-        safe=sweep.angles;
-        if(ms)armContacts=sweep.blocked;
+      const moved=new Map<string,number>();
+      const updateMotion=(ms:number,paint:boolean)=>{
+        let safe:number[]|undefined;
+        if(arm?.root.visible){
+          const from=armKeys.map(key=>servos.get(key)?.angle??90);
+          const next=armKeys.map((key,i)=>{
+            const m=servos.get(key);
+            return m&&m.speed?stepServo(m.angle,m.target,ms*m.speed):from[i];
+          });
+          const sweep=sweepArm(from,next,obstacles,pedestal);
+          safe=sweep.angles;
+          if(ms)armContacts=sweep.blocked;
+        }
+        for(const [key,motor] of servos) {
+          if(!groups[key].visible || !motor.speed || motor.angle===motor.target) continue;
+          const previous=motor.angle;
+          motor.angle=safe?.[armKeys.indexOf(key)]??stepServo(previous,motor.target,ms*motor.speed);
+          if(armContacts.has(armKeys.indexOf(key))&&previous===motor.angle)continue;
+          if(ms>0&&previous!==motor.angle)moved.set(key,Math.abs(motor.angle-previous)*1000/ms);
+          renderer.shadowMap.needsUpdate=true;
+          motor.horn.rotation.y=T.MathUtils.degToRad(90-motor.angle);
+          if(paint&&playbackRate&&motor.angle!==motor.target&&!armContacts.has(armKeys.indexOf(key))) draw();
+        }
+        animateBelts(ms);
+        if(arm?.root.visible){
+          if(boxesMoving)renderer.shadowMap.needsUpdate=true;
+          boxesMoving=arm.update(armKeys.map(k=>servos.get(k)?.angle??90),current,ms,groups,beltDrives.values(),drops,paint);
+          if(paint&&playbackRate&&boxesMoving)geometryChanged();
+        }
+      };
+      if(servos.size||beltDrives.size||arm?.root.visible){
+        if(!playbackRate&&pendingSteps){
+          while(pendingSteps>0){
+            const dt=Math.min(pendingSteps,20);
+            pendingSteps-=dt;
+            updateMotion(dt,!pendingSteps);
+          }
+        }else advanceMechanics(interval,playbackRate,updateMotion);
       }
-      for(const [key,motor] of servos) {
-        if(!groups[key].visible || !motor.speed || motor.angle===motor.target) continue;
-        const previous=motor.angle;
-        motor.angle=safe?.[armKeys.indexOf(key)]??stepServo(previous,motor.target,ms*motor.speed);
-        if(armContacts.has(armKeys.indexOf(key))&&previous===motor.angle)continue;
-        if(ms>0&&previous!==motor.angle)onServoMove?.(key,Math.abs(motor.angle-previous)*1000/ms);
-        renderer.shadowMap.needsUpdate=true;
-        motor.horn.rotation.y=T.MathUtils.degToRad(90-motor.angle);
-        if(playbackRate&&motor.angle!==motor.target&&!armContacts.has(armKeys.indexOf(key))) draw();
-      }
-      // Preserve full detail at rest. Keep a short moving shadow cadence on
-      // hardware GL instead of redrawing a 2048² map on every axle update.
-      animateBelts(ms);
+      pendingSteps=0;
+      for(const [key,speed] of moved)onServoMove?.(key,speed);
       const moving=driving();
       if(motionQuality||queued||boxesMoving||moving){
         motionQuality=!!queued||moving;
-        const ratio=budget(motionQuality,interval,heavyScene);
+        const ratio=ratioFor(budget(motionQuality,interval,heavyScene));
         if(renderer.getPixelRatio()!==ratio)renderer.setPixelRatio(ratio);
         if(!motionQuality)renderer.shadowMap.needsUpdate=true;
       }
       if(arm?.root.visible){
         // Sub-pixel motor internals need no extra refractive scene pass.
-        if(arm.detail(!motionQuality&&camera.zoom*renderer.getPixelRatio()>=4))renderer.shadowMap.needsUpdate=true;
-        if(boxesMoving)renderer.shadowMap.needsUpdate=true;
-        boxesMoving=arm.update(armKeys.map(k=>servos.get(k)?.angle??90),current,ms,groups,beltDrives.values(),drops);
-        if(playbackRate&&boxesMoving)geometryChanged();
+        if(arm.detail(quality!=='performance'&&(!motionQuality||quality==='high')&&camera.zoom*renderer.getPixelRatio()>=4))renderer.shadowMap.needsUpdate=true;
       }
       // Keep physics and world transforms alive while Code or Blocks is visible.
       // ResizeObserver requests a fresh frame on return to Circuit.
       if(hiddenCanvas){sceneRevision++;return;}
+      meter.record(now);
       if(stream?.active){
         if(reduced.matches)stream.stop();else stream.frame(now);
         renderer.shadowMap.needsUpdate=true;
@@ -1086,9 +1136,9 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
         return;
       }
       previewFrame.invalidate();
-      if(!freshShadow&&motionQuality&&now-lastShadow<(software?500:fleet.size>1?45:heavyScene?130:fleet.size?75:90))renderer.shadowMap.needsUpdate=false;
+      if(!freshShadow&&motionQuality&&quality!=='high'&&now-lastShadow<(software?500:quality==='performance'?200:fleet.size>1?45:heavyScene?130:fleet.size?75:90))renderer.shadowMap.needsUpdate=false;
       if(renderer.shadowMap.needsUpdate)lastShadow=now;
-      if(moving&&camera.zoom*renderer.getPixelRatio()<3){
+      if(quality!=='high'&&moving&&camera.zoom*renderer.getPixelRatio()<3){
         const originals=lines.map(line=>line.geometry);
         for(const line of lines)line.geometry=movingTubes.get(line.geometry)??line.geometry;
         try{renderer.render(scene,camera);}
@@ -2192,12 +2242,28 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       lastMotion=driveTime=performance.now();
       draw();
     },
+    setQuality(mode:RenderQuality){
+      if(mode===quality)return;
+      quality=mode;
+      renderer.setPixelRatio(ratioFor(fullRatio));
+      renderer.shadowMap.needsUpdate=true;
+      draw();
+    },
+    telemetry(){return {fps:meter.fps(performance.now()),grip:arm?.root.visible?arm.grip():undefined};},
     viewCorners(){
       const dir=camera.getWorldDirection(new T.Vector3());
       return [[-1,-1],[1,-1],[1,1],[-1,1]].map(([x,y])=>{
         const p=new T.Vector3(x,y,0).unproject(camera);
         return p.addScaledVector(dir,-p.y/dir.y);
       });
+    },
+    project(x:number,z:number){return screen(new T.Vector3(x,.5,z));},
+    partPosition(id:string){return groups[id]?.position;},
+    stepPaused(ms:number){
+      if(playbackRate)return;
+      if(!current.physics?.lineTrack)advanceDriveTime(ms,advanceDrive);
+      pendingSteps+=ms;
+      draw();
     },
     panTo(x:number,z:number){
       followKey='';
@@ -2219,8 +2285,13 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       limitView();camera.updateProjectionMatrix();controls.update();draw();
     },
     resetMotion(key?:string){
+      if(!key)pendingSteps=0;
       if(!key||key===trackedVehicle()?.key)resetFollow();
-      if(!key){driveTime=performance.now();if(beltDrives.size){resetBelts();arm?.reset()}}
+      if(!key){
+        lastMotion=driveTime=performance.now();
+        if(beltDrives.size)resetBelts();
+        arm?.reset();
+      }
       for(const car of fleet.values()){
         if(key&&car.key!==key)continue;
         const drive=car.drive;
@@ -2366,7 +2437,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
         for(const [key,drive] of beltDrives){
           const reading=readings.find(r=>r.key===key);
           const speed=powered?beltSpeed(reading?.rpm??0):0;
-          if(drive.speed!==speed){drive.speed=speed;draw()}
+          if(drive.speed!==speed){drive.speed=speed;wakeMechanics()}
         }
       }
       if(openJets.size||flowing.size){
@@ -2464,7 +2535,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
         if(target===motor.target&&speed===motor.speed) continue;
         motor.speed=speed;
         motor.target=target;
-        draw();
+        wakeMechanics();
       }
     },
     display(bus:LcdBus,frames:LcdFrames,enabled:boolean,dark:Set<string>) {
@@ -2501,6 +2572,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     },
     dispose() {
       disposed=true;
+      overlays.disconnect();
       drops?.dispose();
       abort.abort();
       clearTimeout(settling);

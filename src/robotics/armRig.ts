@@ -1,5 +1,5 @@
 import type {BeltDrive,DropPhysics} from './conveyor.ts';
-import {armCargo,pad} from './armCargo.ts';
+import {armCargo,pad,type GripReading} from './armCargo.ts';
 import * as T from 'three';
 import {kindOf,lift as baseLift,topOf,contactBoxes,type Layout} from '../circuit/bench.ts';
 import {armPose} from './robotArm.ts';
@@ -209,6 +209,33 @@ export function makeArm(template:T.Object3D){
   for(const x of [-34,-18]){
     bolt(wrist,x,-8.4,11);cyl(wrist,x,-16,11,2.5,10,brass);
   }
+  // Trace the contact corners of the 45° pads used by armCargo. One
+  // continuous rubber insert per jaw keeps adjacent teeth from overlapping.
+  function gripInsert(jaw:T.Group,sign:number){
+    const profile=new T.Shape();
+    const c=Math.cos(pad.angle),s=Math.sin(pad.angle);
+    const offset=sign*(pad.length*s-pad.width*c)/2;
+    const peak=pad.depth-(pad.width*s+pad.length*c)/2;
+    const halfPitch=(pad.reach[1]-pad.reach[0])/2;
+    const first=pad.reach[0]+offset-halfPitch,last=pad.reach.at(-1)!+offset+halfPitch;
+    const back=pad.depth+1.65;
+    profile.moveTo(-first,-sign*back);
+    profile.lineTo(-first,-sign*(peak+halfPitch));
+    for(const reach of pad.reach){
+      profile.lineTo(-reach-offset,-sign*peak);
+      profile.lineTo(-reach-offset-halfPitch,-sign*(peak+halfPitch));
+    }
+    profile.lineTo(-last,-sign*back);
+    profile.closePath();
+    // Recess the insert on both sides of the 4 mm acrylic. The bevel
+    // stays inside the outline so the contact faces agree with the solver.
+    const geometry=new T.ExtrudeGeometry(profile,{depth:3.12,bevelSegments:3,
+      bevelThickness:.15,bevelSize:.12,bevelOffset:-.12});
+    geometry.translate(0,0,-1.56);
+    const insert=mesh(jaw,geometry,rubber,0,-3.6,0);
+    insert.rotation.x=-pi/2;
+    insert.name='Grip insert '+sign;
+  }
   const jaws:T.Group[]=[];
   for(const sign of [-1,1]){
     const jaw=group(wrist,-33,-25,sign*10);jaws.push(jaw);
@@ -220,16 +247,12 @@ export function makeArm(template:T.Object3D){
     }
     gear.closePath();sheet(jaw,gear,3,0,0,0,true);
     const finger=new T.Shape();
-    const outline=[[-2,3],[-19,3],[-29,7],[-38,7],[-50,8],[-48,13],[-28,15],[-18,11],[-3,10]];
+    const outline=[[-2,3],[-19,3],[-29,7],[-47,7],[-50,8],[-48,13],[-28,15],[-18,11],[-3,10]];
     outline.forEach(([x,z],i)=>i?finger.lineTo(x,-sign*z):finger.moveTo(x,-sign*z));
     finger.closePath();bore(finger,-14,-sign*6.8,1.6);
-    sheet(jaw,finger,4,0,-3.6,0,true);
+    sheet(jaw,finger,4,0,-3.6,0,true).name='Grip finger '+sign;
     bolt(jaw,0,1.5,0);bolt(jaw,-6,1.5,sign*5);
-    for(const [j,reach] of pad.reach.entries()){
-      const tooth=box(jaw,-reach,-3.6,sign*pad.depth,pad.width,4,pad.length,rubber);
-      tooth.name=`Grip pad ${sign} ${j}`;
-      tooth.rotation.y=pad.angle;
-    }
+    gripInsert(jaw,sign);
   }
   // Each flexible lead follows the mechanism to a stationary service loop.
   const jackets=[0x522914,0xe32819,0xff8a13].map(color=>new T.MeshStandardMaterial({color,roughness:.48}));
@@ -243,11 +266,14 @@ export function makeArm(template:T.Object3D){
   for(const x of [22,64])box(upper,x,0,-32,3,4,2.6);
   const cargo=armCargo();
   let torque:number[]=[];
+  let reading:GripReading|undefined;
+  let redrawLeads=false;
+  let originKey='';
   let parcelIds:string[]=[];
   let placementSnapshot:(readonly [string,Layout['parts'][string]])[]=[];
   let placements:Layout['parts']|undefined;
   const last:number[]=[];
-  function update(angles:number[],layout:Layout,ms:number,groups?:Record<string,T.Group>,belts?:Iterable<BeltDrive>,drops?:DropPhysics){
+  function update(angles:number[],layout:Layout,ms:number,groups?:Record<string,T.Group>,belts?:Iterable<BeltDrive>,drops?:DropPhysics,paint=true){
     const pedestal=armOrigin(layout);
     const reroute=placements!==layout.parts;
     if(reroute){
@@ -260,18 +286,23 @@ export function makeArm(template:T.Object3D){
         contactBoxes(id,p).map(b=>({...b,x:b.x-pedestal.x,z:b.z-pedestal.z,top:topOf(id,p)})));
       const previous=placementSnapshot;
       placementSnapshot=parcelIds.map(id=>[id,layout.parts[id]] as const);
-      const preserve=previous.length===parcelIds.length&&placementSnapshot.every(([id,p],i)=>{
+      const origin=[pedestal.x,pedestal.z,pedestal.turn??0].join('/');
+      const preserve=origin===originKey&&previous.length===parcelIds.length&&placementSnapshot.every(([id,p],i)=>{
         const [oldId,old]=previous[i];
         return oldId===id&&p.x===old.x&&p.z===old.z&&p.rise===old.rise&&p.turn===old.turn&&p.support===old.support;
       });
       cargo.configure(parcelIds.map(id=>{
         const p=layout.parts[id];
         return {x:p.x-pedestal.x,z:p.z-pedestal.z,y:baseLift(id,p),vy:0,yaw:-(p.turn??0)*pi/2,massGrams:p.massGrams};
-      }),surfaces,!!drops&&preserve);
+      }),surfaces,preserve);
+      originKey=origin;
+      redrawLeads=true;
     }
     const pose=armPose(angles);
-    const {grip,left,right,falling,loads}=cargo.step({...pose,yaw:pose.yaw-(pedestal.turn??0)*pi/2},ms,layout.physics?.payload,(layout.physics?.grip??65)/100,belts,drops);
+    const {grip,left,right,falling,loads,reading:state}=cargo.step({...pose,yaw:pose.yaw-(pedestal.turn??0)*pi/2},ms,layout.physics?.payload,(layout.physics?.grip??65)/100,belts,drops);
     torque=loads;
+    reading=state;
+    if(!paint)return falling;
     cargo.boxes.forEach(({x,y,z,yaw,rotation},i)=>{
       const item=groups?.[parcelIds[i]];
       if(item){
@@ -282,7 +313,7 @@ export function makeArm(template:T.Object3D){
     });
     jaws[0].rotation.y=-left;jaws[1].rotation.y=right;
     clawHorn.rotation.y=grip;
-    if(!reroute&&angles.every((n,i)=>n===last[i]))return falling;
+    if(!redrawLeads&&angles.every((n,i)=>n===last[i]))return falling;
     const moving=last.length===0||angles.slice(0,3).some((n,i)=>n!==last[i]);
     last.splice(0,4,...angles);
     const {yaw,lift,pitch,bx,by,cx,cy}=pose;
@@ -297,7 +328,7 @@ export function makeArm(template:T.Object3D){
     root.updateMatrixWorld(true);
     const local=(p:T.Object3D,x:number,y:number,z:number)=>root.worldToLocal(p.localToWorld(new V(x,y,z)));
     for(let i=0;i<4;i++){
-      if(!reroute&&(!moving||!i))continue;
+      if(!redrawLeads&&(!moving||!i))continue;
 
       for(let j=0;j<3;j++){
         const d=(j-1)*1.45;
@@ -318,9 +349,10 @@ export function makeArm(template:T.Object3D){
         flex(wire.geometry,points);
       }
     }
+    redrawLeads=false;
     return falling;
   }
-  return {root,update,reset:cargo.reset,torque:()=>torque,detail,
+  return {root,update,reset(){cargo.reset();reading=undefined;torque=[];},torque:()=>torque,grip:()=>reading,detail,
 
     dispose(){detail(true);distantShell?.dispose();}
   };

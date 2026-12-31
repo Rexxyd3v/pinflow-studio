@@ -17,6 +17,24 @@ use std::{
     time::{Duration, Instant},
 };
 
+// The default Windows sleep quantum can turn a 1 ms mailbox wait into
+// a whole display frame. Request precision only during radio traffic.
+#[link(name = "winmm")]
+extern "system" {
+    fn timeBeginPeriod(period:u32) -> u32;
+    fn timeEndPeriod(period:u32) -> u32;
+}
+
+struct RadioTimer;
+impl RadioTimer {
+    fn acquire() -> Option<Self> {
+        if unsafe {timeBeginPeriod(1)} == 0 {Some(Self)} else {None}
+    }
+}
+impl Drop for RadioTimer {
+    fn drop(&mut self) { unsafe {timeEndPeriod(1);} }
+}
+
 #[link(name = "kernel32")]
 extern "system" {
     fn AddDllDirectory(path: *const u16) -> *mut c_void;
@@ -238,6 +256,8 @@ impl Mailbox {
         let mut ready = false;
         let mut previous_baud = 0;
         let mut fast_until = start;
+        let mut precise_until = start;
+        let mut radio_timer=None;
         // Hold the same QEMU lock used for warm standby. Keep incoming
         // serial and radio data ordered, and exclude the hold from millis.
         let dispatch = |line: String, host: &mut [u32; 128], radio: &mut VecDeque<Vec<u8>>, epoch: &mut Instant| {
@@ -270,9 +290,16 @@ impl Mailbox {
             // Wake on incoming host data. Do not delay controls by a full poll.
             // Leave the standby start message in the queue until the CPU is ready.
             if ready {
-                let wait=if Instant::now()<fast_until {1}else{5};
+                // Keep timer precision between consecutive controller heartbeats.
+                // Only the short reply window needs the higher polling rate.
+                let now=Instant::now();
+                if now>=precise_until {radio_timer=None;}
+                let wait=if now<fast_until {1}else{5};
                 match rx.recv_timeout(Duration::from_millis(wait)) {
-                    Ok(line)=>dispatch(line, &mut host, &mut radio, &mut start),
+                    Ok(line)=>{
+                        if line=="pause" {radio_timer=None;}
+                        dispatch(line, &mut host, &mut radio, &mut start);
+                    },
                     Err(std::sync::mpsc::RecvTimeoutError::Timeout)=>{},
                     Err(std::sync::mpsc::RecvTimeoutError::Disconnected)=>return,
                 }
@@ -300,6 +327,7 @@ impl Mailbox {
                 send("ready".into());
             }
             for line in rx.try_iter().take(512) {
+                if line=="pause" {radio_timer=None;}
                 dispatch(line, &mut host, &mut radio, &mut start);
             }
             self.put(1470, start.elapsed().as_millis() as u32);
@@ -328,7 +356,10 @@ impl Mailbox {
                 if let Some(data) = radio.pop_front() {
                     // Poll promptly for replies during a request or image burst,
                     // then return to idle cadence without a permanent busy loop.
-                    fast_until=Instant::now()+Duration::from_millis(24);
+                    let now=Instant::now();
+                    fast_until=now+Duration::from_millis(24);
+                    precise_until=now+Duration::from_millis(600);
+                    if radio_timer.is_none(){radio_timer=RadioTimer::acquire();}
                     self.put(1469, self.copy(2496, &data))
                 }
             }

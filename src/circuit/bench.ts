@@ -1164,7 +1164,13 @@ export function stackPart(layout:Layout,key:string,base:string,point:Point,turn=
     if(Math.abs(local.x)>belt.axis||Math.abs(local.z)>belt.halfWidth+3)return;
     point=worldPoint(parent,{x:Math.max(-end,Math.min(end,local.x)),z:Math.max(-edge,Math.min(edge,local.z))});
   }
-  if(old?.clips||parent?.support&&kindOf(parent.support)==='conveyor')return;
+  if(old?.clips)return;
+  if(parent?.support&&kindOf(parent.support)==='conveyor'){
+    if(item!=='parcel'||kindOf(base)!=='parcel')return;
+    // Seat a stack only if the upper footprint clears both rails.
+    const deck=layout.parts[parent.support],local=localPoint(deck,point);
+    if(!insideBelt(local.x,local.z,turn-(deck.turn??0)))return;
+  }
   // A blocked footprint must never turn into a mechanical-only connection.
   if(isBoard(base)&&isMountable(kindOf(key)))return;
   if(!parent||!supports(base,parent)||key===base||isChassis(key)||old?.wheel||old?.rearWheel||

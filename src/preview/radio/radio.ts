@@ -222,6 +222,12 @@ export class RadioNetwork {
     this.devices.delete(key);
     this.associate();
   }
+  // Send one ready HTTP packet in FIFO order. A camera response, UART or
+  // any earlier radio packet must never be overtaken by a new control.
+  takeControl(key:string){
+    const d=this.devices.get(key);
+    return d?.queue[0]?.startsWith('radio 687474707c')?this.take(key):'';
+  }
   take(key:string){return this.devices.get(key)?.queue.shift()??'';}
   private associate(force?:RadioDevice){
     const devices=[...this.devices.values()];
@@ -277,7 +283,6 @@ export class RadioNetwork {
       return error(413,'Simulation queue full or request exceeds 4 KiB');
     return new Promise(resolve=>{
       const timer=setTimeout(()=>this.jobs.get(id)?.finish(error(504,'Timeout. Check server.handleClient() in loop().')),6000);
-      if(!source&&d.wake)queueMicrotask(d.wake);
       this.jobs.set(id,{target:d,source,network:net,finish:result=>{
         const job=this.jobs.get(id);
         clearTimeout(timer);this.jobs.delete(id);
@@ -291,6 +296,12 @@ export class RadioNetwork {
         }
         resolve(result);
       }});
+      // Make the request observable before waking the transport. A live
+      // camera controller must not wait for the next render or JPEG task.
+      if(!source&&d.wake){
+        if(d.previewJpeg)d.wake();
+        else queueMicrotask(d.wake);
+      }
     });
   }
   private unlink(d:RadioDevice){

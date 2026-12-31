@@ -15,6 +15,7 @@ mod hardware;
 mod projects;
 mod releases;
 mod toolchain;
+mod sketch_files;
 
 use hardware::Hardware;
 use projects::Projects;
@@ -43,6 +44,7 @@ fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 
             hardware::serial_write,
             toolchain::toolchain_status,
             toolchain::search_libraries,
+            toolchain::library_headers,
             toolchain::update_library_index,
             toolchain::install_library,
             toolchain::compile_sketch,

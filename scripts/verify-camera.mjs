@@ -59,7 +59,7 @@ try{
      if(!air.connectWifi('Rover-CAM','rover2026'))return false;
      const view=wifiPage(air,'http://192.168.4.1/');
      air.devices.get(key).previewJpeg=()=>camera.nextJpeg();
-     air.devices.get(key).wake=()=>window.wakeBench();
+     air.devices.get(key).wake=()=>window.wakeBench(air.takeControl(key));
      window.handleRequest=(path,method)=>view.request(method,path,'');
      return true;
    };
@@ -137,7 +137,10 @@ try{
    urgent=true;
    notify?.();
  }
- await page.exposeFunction('wakeBench',wake);
+ await page.exposeFunction('wakeBench',packet=>{
+   if(packet)child.stdin.write(packet);
+   wake();
+ });
  await page.exposeFunction('pumpCamera',input=>{
    if(input)child.stdin.write(input);
    return lines.splice(0);
@@ -205,7 +208,7 @@ try{
      await web.keyboard.up(arrow);
      const released=performance.now();
      await page.waitForFunction(()=>window.motorStatus().yaw===0,null,{timeout:2000});
-     const {timing,frames}=await web.evaluate(()=>({timing:window.timing,frames:window.frames}));
+     const {timing,frames}=await web.evaluate(()=>({timing:window.timing,frames:window.frames.splice(0)}));
      const startTime=timing['keydown'+arrow],endTime=timing['keyup'+arrow];
      const active=frames.filter(f=>f.time>=startTime&&f.time<endTime);
      const fps=1000*active.length/(endTime-startTime);
@@ -278,4 +281,11 @@ try{
  }else if(rover)assert.ok(await page.evaluate(()=>window.complete),'Web test timed out');
  else assert.match(text,/Camera ready[\s\S]*JPEG 320x240[\s\S]*Saved \/capture.jpg[\s\S]*FRAME PASS[\s\S]*CARD PASS/);
  if(!gestures)assert.deepEqual(await page.evaluate(()=>window.verify()),[320,240]);
-}finally{child?.kill();await browser.close()}
+}finally{
+  child?.kill();
+  // Pending frames can outlive their source page and hide the assertion that failed.
+  for(const context of browser.contexts()){
+    for(const p of context.pages())await p.unrouteAll({behavior:'ignoreErrors'});
+  }
+  await browser.close();
+}

@@ -248,6 +248,23 @@ test('Map guards zero ranges and serial checks respect setup order',()=>{
   assert.equal(dynamic.match(/analogRead/g)?.length,1);
 });
 
+test('timer, computed digital output, arithmetic, variable change and Serial.print blocks emit Arduino C++',()=>{
+  const result=fromBlocks([
+    block('pf_setup',undefined,{DO:stack(block('pf_serial_begin',{BAUD:'115200'}),block('pf_mode',{MODE:'OUTPUT',PIN:'13'}))}),
+    block('pf_loop',undefined,{DO:stack(
+      block('pf_wait_us',undefined,{US:value(10)}),
+      block('pf_write',{PIN:'13'},{LEVEL:block('logic_negate',undefined,{BOOL:block('logic_boolean',{BOOL:'FALSE'})})}),
+      block('math_change',field,{DELTA:block('math_arithmetic',{OP:'DIVIDE'},{A:block('pf_millis'),B:value(2)})}),
+      block('pf_serial_print',{METHOD:'print'},{VALUE:block('pf_micros')}),
+    )}),
+  ],'uno',true);
+  assert.deepEqual(result.diagnostics,[]);
+  assert.match(result.code,/delayMicroseconds\(10\);/);
+  assert.match(result.code,/digitalWrite\(13, \(\(!false\) \? HIGH : LOW\)\);/);
+  assert.match(result.code,/pf_var_0 \+= \(\(double\)\(millis\(\)\) \/ 2\);/);
+  assert.match(result.code,/Serial.print\(micros\(\)\);/);
+});
+
 test('LCD blocks use LiquidCrystal_I2C and cover the block catalog', () => {
   const result=fromBlocks([
     block('pf_setup',undefined,{DO:stack(

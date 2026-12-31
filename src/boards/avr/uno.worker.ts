@@ -45,10 +45,14 @@ async function updateCards(cards:[number,string][]){
 }
 let clocked=false,rate=1,last=0;
 let advance:((stepMs?:number)=>void)|undefined;
-self.onmessage = async ({data}:MessageEvent<{rate?:number;stepMs?:number;scope?:{pin:number;port:MessagePort};mega?:boolean;port?:number;cards?:[number,string][];players?:PlayerLink[];ended?:{key:string;index:number;cmd?:number};spi?:SpiCommand;wire?:WireCommand;targets?:number[];hex?:string;bus?:LcdBus;wiring?:DigitalWiring;bytes?:Uint8Array;usb?:Uint8Array;command?:string}>)=>{
+self.onmessage = async ({data}:MessageEvent<{frameMs?:number;rate?:number;stepMs?:number;scope?:{pin:number;port:MessagePort};mega?:boolean;port?:number;cards?:[number,string][];players?:PlayerLink[];ended?:{key:string;index:number;cmd?:number};spi?:SpiCommand;wire?:WireCommand;targets?:number[];hex?:string;bus?:LcdBus;wiring?:DigitalWiring;bytes?:Uint8Array;usb?:Uint8Array;command?:string}>)=>{
   if(data.rate!==undefined){
+    const pausing=!!rate&&!data.rate&&!clocked&&!data.hex;
     rate=data.rate;
     last=performance.now();
+    // Publish the precise pause time, even if no pins have changed since
+    // the last periodic sample. The first manual step then reads as 20 ms.
+    if(pausing)advance?.(0);
     if(!data.hex)return;
   }
   if(data.stepMs!==undefined)clocked=data.stepMs>0;
@@ -73,6 +77,7 @@ self.onmessage = async ({data}:MessageEvent<{rate?:number;stepMs?:number;scope?:
     // Only a fresh physics frame advances a clocked board. USB, I²C and
     // scope messages can arrive independently between frames.
     if(data.stepMs)advance?.(data.stepMs);
+    else if(data.frameMs&&!rate&&!clocked)advance?.(data.frameMs);
     return;
   }
   const pins={rises:{} as Record<number,number>,extended:undefined as number[]|undefined,levels:undefined as number[]|undefined,driven:0,pullups:0,tones:{},servoPulseUs:{} as Record<number,number>,pwm:{} as Record<number,number>};
@@ -117,7 +122,7 @@ self.onmessage = async ({data}:MessageEvent<{rate?:number;stepMs?:number;scope?:
     last = now;
     const animated=Object.keys(pins.tones).length || Object.keys(pins.servoPulseUs).length || Object.keys(pins.pwm).length;
     const extendedChanged=pins.extended?.some((state,i)=>state!==previousExtended?.[i]);
-    if (stepMs || outputs !== previous || extendedChanged || rx || (inputs.mega&&aux.some(p=>p.outgoing.length)) || ms - lastSent >= (animated?32:100)) {
+    if (stepMs!==undefined || outputs !== previous || extendedChanged || rx || (inputs.mega&&aux.some(p=>p.outgoing.length)) || ms - lastSent >= (animated?32:100)) {
       const bytes=Uint8Array.from(serial.outgoing);
       const text=bytes.length?decoder.decode(bytes,{stream:true}):'';
       serial.outgoing.length=0;

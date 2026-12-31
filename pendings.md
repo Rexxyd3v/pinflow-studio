@@ -125,7 +125,25 @@ Run each electrical check with both AVR boards where applicable. Test correct wi
 - [x] Run TypeScript checks and the full suite. Record Uno and Nano simulation results separately from physical hardware results. Mark unavailable hardware as unverified.
 - [x] Windows release smoke tests loaded Three AVR boards, SDLog, the 4-DOF robot arm, the 4WD car and the 2WD car. TypeScript and 375 automated tests passed. No physical board was detected by Arduino CLI, so real Uno and Nano uploads remain unverified.
 
+## Editor, simulation and workspace checks
+
+- [x] The conveyor carries a two-carton stack on a steady belt. Tests cover reversing, a rotated belt, saving and reopening a stack, and releasing a load at an open end. The arm completed 192 picks across 16 frame intervals. Contact and friction remain approximations.
+- [x] A renamed multi-tab ZIP preserves the main sketch. Compiler diagnostics distinguish project files from installed libraries. Editor checks covered opening a header at the error column, clearing stale underlines, folding and F12 navigation. Symbol lookup uses a local index and can miss C++ overloads and macro expansions.
+- [x] A browser test with a mock compiler and the AVR worker confirmed pause, three 20 ms steps, resume and stop on the standalone Uno and mounted Nano. Manual stepping is available for AVR and DC only. ESP32 uses real-time QEMU.
+- [x] Local history restores a prior draft. The project size limit is 8 MB. Imported sketch folders retain their separate 2 MB limit. History keeps up to 16 versions on this device and excludes SD contents.
+- [x] The minimap supports dragging and keyboard navigation. Project menu → Preferences controls shortcuts, rendering quality, alignment guides and editor settings.
+
 ## ESP32 performance and connectivity
+
+Recent checks used fresh build directories and the verified SDK. WiFiServo compiled in 15.1 s and ESP32-CAM-2WD in 59.1 s. The [rover test](scripts/verify-camera.mjs) used a synthetic camera feed. Time is measured from the browser key event to the simulated GPIO change.
+
+| Run | Transitions | Decoded FPS | Median | 95th percentile | Max |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Stress | 24 | 28.59 | 52 ms | 76 ms | 160 ms |
+| Sustained | 120 | 30.50 | 18 ms | 24 ms | 67 ms |
+| Release EXE as QEMU runner | 24 | 28.62 | 54 ms | 104 ms | 560 ms |
+
+- [ ] Keep 30 FPS and sub-50 ms control latency under load. Confirm first-build times across more user sketches and library combinations.
 
 First simulation compile on Windows, Core i5-8350U, 24 GB RAM, Arduino ESP32 3.3.12. Each [benchmark](tests/esp-performance.rs) used a fresh board workspace and the verified prebuilt QEMU SDK. Times include SDK import, compilation, linking and image assembly. They exclude installation, preboot and hardware uploads.
 

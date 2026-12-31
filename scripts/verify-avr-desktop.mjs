@@ -66,6 +66,16 @@ async function readLog(page){
     }finally{db.close();}
   });
 }
+async function showViewControls(page){
+  const toggle=page.getByRole('button',{name:'Show view controls',exact:true});
+  if(await toggle.isVisible())await toggle.click();
+}
+async function selectCodeBoard(page,key,name){
+  const picker=page.getByRole('combobox',{name:'Board sketch',exact:true});
+  if(await picker.isVisible())await picker.selectOption(key);
+  else await page.locator('.sketch-tabs [title="'+name+'"]').click();
+  await page.locator('.sketch-switch[title="'+name+'"]').waitFor({state:'attached'});
+}
 async function checkBoards(page,button,open){
   await open('three-avr');
   await button('Hybrid').click();
@@ -116,14 +126,11 @@ async function checkBoards(page,button,open){
   }
   await button('Done').click();
   await button('Code').click();
-  const tabs=page.locator('.sketch-tabs [role=tab]');
-  const lit=page.locator('.sketch-tabs .lit');
-  await tabs.nth(2).waitFor();
+  const lit=page.locator('.sketch-switch option').filter({hasText:'· Running'});
+  await page.locator('.sketch-switch option').nth(2).waitFor({state:'attached'});
   assert.equal(await lit.count(),3);
-  for(const name of ['Arduino Uno R3','Arduino Uno R3 #2','Arduino Nano']){
-    const tab=page.locator('.sketch-tabs [title="'+name+'"]');
-    await tab.click();
-    await page.locator('.sketch-tabs [aria-selected=true][title="'+name+'"]').waitFor();
+  for(const [key,name] of [['uno','Arduino Uno R3'],['uno2','Arduino Uno R3 #2'],['nano','Arduino Nano']]){
+    await selectCodeBoard(page,key,name);
     await button('Stop tab').click();
     await button('Run tab').waitFor();
     assert.equal(await lit.count(),2);
@@ -370,6 +377,7 @@ if(only==='r4')await session(async(page,button)=>{
   console.log('PASS',body.match(/PinFlow-R4 ready at [\d.]+/)[0]);
   await button('Circuit').click();
   if(await monitor.getAttribute('aria-expanded')==='true')await monitor.click();
+  await showViewControls(page);
   await button('Fit all').click();
   const canvas=page.locator('.bench-view canvas').first();
   // Count the visible red pixels in the actual composited viewport. Serial
@@ -434,6 +442,7 @@ if(only==='fleet')await session(async(page,button)=>{
   await page.locator('.file-name').filter({hasText:sample.name}).waitFor();
   await page.locator('.bench-view canvas').first().waitFor();
   await page.locator('.bench-status').first().waitFor({state:'hidden'});
+  await showViewControls(page);
   await button('Orbit').click();await button('Top').click();
   assert.equal((await page.locator('button[title="Camera views"]').innerText()).trim(),'Top');
   await page.keyboard.press('Control+Shift+p');
@@ -448,6 +457,7 @@ if(only==='fleet')await session(async(page,button)=>{
     return box.x+box.width/2;
   }));
   const restoreView=async()=>{
+    await showViewControls(page);
     await page.locator('button[title="Camera views"]').click();
     await page.locator('.view-tools .studio-pop button').filter({hasText:/^Top$/}).click();
     await button('Mat size').click();await button('180 × 120 cm').click();
@@ -598,6 +608,7 @@ if(only==='tracer')await session(async(page,button)=>{
   await page.locator('.bench-view canvas').first().waitFor();
   await page.locator('.bench-status').first().waitFor({state:'hidden'});
   if(await button('Serial monitor').getAttribute('aria-expanded')!=='true')await button('Serial monitor').click();
+  await showViewControls(page);
   await button('Orbit').click();
   await button('Top').click();
   await button('Mat size').click();
@@ -663,6 +674,7 @@ if(only==='keypad')await session(async(page,button)=>{
   if(await button('Serial monitor').getAttribute('aria-expanded')!=='true')await button('Serial monitor').click();
   await button('Run simulation').click();
   await page.waitForFunction(()=>document.body.innerText.includes('Keypad ready'),undefined,{timeout:65000});
+  await showViewControls(page);
   await button('Orbit').click();
   await button('Top').click();
   await wait(750);
@@ -797,6 +809,7 @@ if(only==='router')await session(async(page,button)=>{
   // Top view makes the router case a stable target regardless of orbit.
   const canvas=page.locator('.bench-view canvas').first();
   const inspector=page.locator('.router-options');
+  await showViewControls(page);
   await button('Orbit').click();
   await button('Top').click();
   await wait(650);
@@ -822,10 +835,21 @@ if(only==='project-flow'){
     await open('trimmer-led');
     await button('Code').click();
     const code=page.getByLabel('Arduino sketch',{exact:true});
+    await code.waitFor();
+    assert.equal(await page.locator('.sketch-tabs').count(),0);
+    assert.equal(await page.locator('.source-bar button:visible').count(),3);
+    await button('Show output').click();
+    await page.getByRole('tab',{name:'Upload logs'}).click();
+    await page.locator('#panel-upload').waitFor();
+    await button('Hide output').click();
+    await button('Code tools').press('ArrowDown');
+    await button('Open code folder').waitFor();
+    await page.keyboard.press('Escape');
+    assert.ok(await button('Code tools').evaluate(el=>el===document.activeElement));
     const board=page.getByLabel('Board',{exact:true});
     await code.fill(original);
     await board.selectOption('nano');
-    await page.locator('.sketch-tabs [title="Arduino Nano"]').waitFor();
+    await page.locator('.sketch-switch[title="Arduino Nano"]').waitFor({state:'attached'});
     assert.notEqual(await code.inputValue(),original);
     await code.fill(other);
     await button('Circuit').click();
@@ -834,9 +858,12 @@ if(only==='project-flow'){
     assert.ok(await run.isDisabled());
     assert.match(await run.getAttribute('title'),/Place Arduino Nano/);
     await button('Code').click();
-    await page.locator('.sketch-tabs [title="Arduino Uno R3"]').click();
+    await selectCodeBoard(page,'uno','Arduino Uno R3');
     assert.equal(await code.inputValue(),original);
-    assert.equal((await read(page)).sketches.nano.code,other);
+    await page.waitForFunction(expected=>{
+      const saved=JSON.parse(localStorage.getItem('pinflow.session.1'));
+      return saved?.code===expected.original&&saved.sketches?.nano?.code===expected.other;
+    },{original,other},{timeout:10000});
     console.log('PASS independent Uno and Nano sketches, missing-board guard');
   });
   await session(async(page,button)=>{
@@ -869,11 +896,12 @@ if(only==='project-flow'){
     await button('Circuit').click();
     await tools();
     await button('Undo').click();
-    assert.ok(!(await read(page)).circuit.parts.dhtBlue?.holes);
+    await page.waitForFunction(()=>!JSON.parse(localStorage.getItem('pinflow.session.1')).circuit.parts.dhtBlue?.holes,null,{timeout:10000});
     await button('Blocks').click();
     await button('Circuit').click();
     await tools();
     await button('Redo').click();
+    await page.waitForFunction(()=>!!JSON.parse(localStorage.getItem('pinflow.session.1')).circuit.parts.dhtBlue?.holes,null,{timeout:10000});
     assert.deepEqual((await read(page)).circuit.parts.dhtBlue.holes,holes);
     console.log('PASS EXE restart, DHT11 mounted, cross-workspace undo and redo',holes);
   });

@@ -355,6 +355,7 @@ pub async fn compile_sketch(
     app: AppHandle,
     board: Board,
     source: String,
+    files: Option<crate::sketch_files::Files>,
     output: Channel<String>,
 ) -> Result<BuildResult, String> {
     let ticket=compiler::epoch();
@@ -383,9 +384,11 @@ pub async fn compile_sketch(
         fs::create_dir(&sketch).map_err(|error| format!("Could not create the sketch folder. {error}"))?;
         fs::write(sketch.join("PinFlowSketch.ino"), &source)
             .map_err(|error| format!("Could not write the sketch. {error}"))?;
+        let folder_args=files.as_ref().map(|f|crate::sketch_files::stage(&sketch,f,source.len()))
+            .transpose()?.unwrap_or_default();
         // Keep the upload snapshot private. Only the compiler workspace is shared
         // across projects, and Arduino CLI always validates the original source.
-        let cache=if esp {
+        let cache=if esp && files.is_none() {
             cache_directory(&app).ok().and_then(|base|
                 esp_sdk::Workspace::open(&base,board.fqbn(),&version,&cli).ok())
                 .filter(|ws|{
@@ -426,6 +429,7 @@ pub async fn compile_sketch(
                 let _=fs::remove_file(ws.build.join("index.json"));
             }
         }
+        args.extend(folder_args.iter().map(|arg|arg.as_os_str()));
         args.push(input.as_os_str());
         let _ = output.send(format!("Compiling {} (core {version})…\n", board.fqbn()));
         let status = run(&cli, &args, &output)?;
@@ -532,6 +536,59 @@ struct LibraryEntry {
 
 fn field(value: &serde_json::Value, key: &str) -> String {
     value[key].as_str().unwrap_or_default().into()
+}
+
+fn installed_headers(local: &serde_json::Value) -> Vec<String> {
+    let mut headers = std::collections::BTreeSet::new();
+    for entry in local["installed_libraries"].as_array().into_iter().flatten() {
+        let lib = &entry["library"];
+        let includes = lib["provides_includes"].as_array().map(Vec::as_slice).unwrap_or_default();
+        if !includes.is_empty() {
+            headers.extend(includes.iter().filter_map(|h| h.as_str().map(str::to_owned)));
+        } else if let Some(dir) = lib["source_dir"].as_str() {
+            // Some libraries (e.g. ArduinoJson) omit provides_includes. Only
+            // discover actual top-level headers, never guess from package names.
+            if let Ok(files) = fs::read_dir(dir) {
+                for file in files.flatten() {
+                    if file.file_type().is_ok_and(|t| t.is_file()) {
+                        headers.insert(file.file_name().to_string_lossy().into_owned());
+                    }
+                }
+            }
+        }
+    }
+    headers.into_iter().filter(|h| {
+        matches!(Path::new(h).extension().and_then(OsStr::to_str), Some("h" | "hpp" | "hh" | "hxx"))
+            && !h.contains("..") && h.chars().all(|c| c.is_alphanumeric() || "_+.-/ ".contains(c))
+    }).collect()
+}
+
+#[tauri::command]
+pub async fn library_headers(board: Board) -> Result<Vec<String>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let cli = arduino_cli()?;
+        // Include the selected core's bundled libraries. A missing platform
+        // should not prevent suggestions from the user's sketchbook.
+        let bytes = checked_output(&cli, &["lib", "list", "--all", "--fqbn", board.fqbn(), "--json"])
+            .or_else(|_| checked_output(&cli, &["lib", "list", "--json"]))?;
+        let local = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+        Ok::<_, String>(installed_headers(&local))
+    }).await.map_err(|error| error.to_string())?
+}
+
+#[cfg(test)]
+#[test]
+fn library_headers_use_real_names_and_handle_legacy_packages() {
+    let dir = tempfile::tempdir().unwrap();
+    for file in ["Sensor.hpp", "README.md", "Sensor.cpp"] {
+        fs::write(dir.path().join(file), "").unwrap();
+    }
+    let local = serde_json::json!({"installed_libraries":[
+        {"library":{"name":"Different name", "provides_includes":["One.h", "Two.hpp", "../bad.h"]}},
+        {"library":{"name":"Another", "provides_includes":["One.h"]}},
+        {"library":{"name":"Legacy", "source_dir":dir.path()}}
+    ]});
+    assert_eq!(installed_headers(&local), ["One.h", "Sensor.hpp", "Two.hpp"]);
 }
 
 #[tauri::command]

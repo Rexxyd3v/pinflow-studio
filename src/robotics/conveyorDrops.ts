@@ -81,7 +81,15 @@ export async function createDrops(){
     let awake=false;
     for(const [q,body] of falling){
       if(!loads.includes(q))remove(q,body);
-      else if(!body.isSleeping())awake=true;
+      else{
+        const mass=(q.massGrams??25)/1000;
+        if(Math.abs(body.mass()-mass)>1e-6){
+          body.collider(0).setMass(mass);
+          body.recomputeMassPropertiesFromColliders();
+          body.wakeUp();
+        }
+        if(!body.isSleeping())awake=true;
+      }
     }
     if(!awake)return false;
     remainder+=Math.min(seconds,.1);

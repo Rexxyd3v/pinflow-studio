@@ -1,14 +1,9 @@
 import type * as Blockly from 'blockly';
+import {sketchSymbols} from './cppSymbols.ts';
 
 type BlockState=Blockly.serialization.blocks.State;
 const root='pf_cpp_sketch';
 const raw='pf_cpp_raw';
-
-function maskedCpp(source:string) {
-  // Keep offsets stable while ignoring delimiters inside comments, directives and strings.
-  const token=/^[ \t]*#(?:[^\r\n\\]|\\(?:\r?\n|.))*|\/\*[\s\S]*?(?:\*\/|$)|\/\/[^\r\n]*|(?:u8|[uUL])?"(?:[^"\\\r\n]|\\[\s\S])*"|(?:[uUL])?'(?:[^'\\\r\n]|\\[\s\S])*'/gm;
-  return source.replace(token, match=>match.replace(/[^\r\n]/g,' '));
-}
 
 function nextChain(blocks:BlockState[]) {
   for(let index=blocks.length-2;index>=0;index--) {
@@ -19,8 +14,7 @@ function nextChain(blocks:BlockState[]) {
 
 function rawBlock(code:string):BlockState {return {type:raw,fields:{CODE:code}};}
 
-function statement(source:string):BlockState {
-  const masked=maskedCpp(source);
+function statement(source:string,masked:string):BlockState {
   const opening=masked.indexOf('(');
   if(opening<0) return rawBlock(source);
   const before=source.slice(0,opening);
@@ -54,7 +48,7 @@ function statements(source:string,masked:string):BlockState[] {
       case ']': bracket--;break;
       case ';':
         if(!paren&&!brace&&!bracket) {
-          parts.push(statement(source.slice(start,i+1)));
+          parts.push(statement(source.slice(start,i+1),masked.slice(start,i+1)));
           start=i+1;
         }
     }
@@ -76,32 +70,20 @@ export function cppWorkspace(source:string):ReturnType<typeof Blockly.serializat
     type:root,x:30,y:25,inputs:nextChain(blocks)
   }]}});
   if(!source) return make([]);
-  // Preprocessor branches and raw string literals can change lexical boundaries.
-  if(/^[ \t]*#\s*(?:if|ifdef|ifndef|elif|else|endif)\b/m.test(source) || /\b(?:u8|[uUL])?R"/.test(source)) return make([rawBlock(source)]);
-  const code=maskedCpp(source);
+  // A conditional directive may select different function boundaries.
+  if(/^[ \t]*#\s*(?:if|ifdef|ifndef|elif|else|endif)\b/m.test(source)) return make([rawBlock(source)]);
+  const {functions,masked,balanced}=sketchSymbols(source);
+  if(!balanced || !functions.length || functions.length>64) return make([rawBlock(source)]);
   const parts:BlockState[]=[];
-  const signatures=new Map<number,{start:number;name:string}>();
-  for(const match of code.matchAll(/\bvoid\s+(setup|loop)\s*\(\s*(?:void\s*)?\)\s*\{/g)) {
-    signatures.set(match.index!+match[0].length-1,{start:match.index!,name:match[1]});
+  let cursor=0,count=1;
+  for(const {start,open,end,name} of functions) {
+    if(start>cursor) parts.push(rawBlock(source.slice(cursor,start)));
+    const body=statements(source.slice(open+1,end),masked.slice(open+1,end));
+    count+=body.length;
+    if(count+parts.length+2>2000) return make([rawBlock(source)]);
+    parts.push({type:'pf_cpp_function',fields:{NAME:name,HEAD:source.slice(start,open+1)},inputs:nextChain(body)});
+    cursor=end+1;
   }
-  let cursor=0,level=0,found:{position:number;start:number;name:string}|undefined;
-  for(let i=0;i<code.length;i++) {
-    if(code[i]==='{') {
-      const signature=level===0?signatures.get(i):undefined;
-      if(signature) {
-        found={position:i,...signature};
-      }
-      level++;
-    }
-    if(code[i]==='}' && --level===0 && found) {
-      if(found.start>cursor) parts.push(rawBlock(source.slice(cursor,found.start)));
-      parts.push({type:'pf_cpp_function',fields:{NAME:found.name,HEAD:source.slice(found.start,found.position+1)},
-        inputs:nextChain(statements(source.slice(found.position+1,i),code.slice(found.position+1,i)))});
-      cursor=i+1;found=undefined;
-    }
-    if(level<0) return make([rawBlock(source)]);
-  }
-  if(level!==0 || !parts.length || parts.length>20) return make([rawBlock(source)]);
   if(cursor<source.length) parts.push(rawBlock(source.slice(cursor)));
   return make(parts);
 }
@@ -111,6 +93,10 @@ export const importedBlockTypes=[
 ] as const;
 
 export function cppLibraries(source:string):string[] {
-  const include=/^\s*#\s*include\s*[<"]([A-Za-z_][\w.+-]*\.h)[>"]/gm;
-  return [...new Set(Array.from(source.matchAll(include),match=>match[1].slice(0,-2)))].filter(name=>name!=='Arduino');
+  return libraryNames(sketchSymbols(source).headers);
+}
+
+export function libraryNames(headers:string[]) {
+  const names=headers.filter(h=>/^[A-Za-z_][\w.+-]*\.(?:h|hpp|hh|hxx)$/.test(h)).map(h=>h.slice(0,h.lastIndexOf('.')));
+  return [...new Set(names)].filter(name=>name!=='Arduino');
 }

@@ -106,8 +106,8 @@ export const Editor = memo(function Editor({ onReady, active,project,board,targe
 });
 
 const categoryIcons = ['events', 'control', 'digital', 'analog', 'logic', 'variable', 'serial','lcd','file'] as const;
-const keywords = ['setup program start', 'loop forever if else repeat wait delay ms', 'mode output input read write high low pin',
-  'read pwm servo distance ultrasonic map range scaling', 'number boolean true false compare and or', 'set get variable', 'print text start available read','lcd i2c display 1602 text row print clear backlight','cpp arduino library raw code call'];
+const keywords = ['setup program start', 'loop forever if else repeat wait delay ms millis micros elapsed delayMicroseconds', 'mode output input read write high low pin pinMode digitalRead digitalWrite tone noTone',
+  'read pwm servo distance ultrasonic map range scaling analogRead analogWrite', 'number boolean true false compare and or not negate math arithmetic add subtract multiply divide power', 'set get change variable', 'print println text start begin available read','lcd i2c display 1602 text row print clear backlight','cpp arduino library raw code call function'];
 
 export function BlockLibrary({ ws, focus }: {
   ws: Blockly.WorkspaceSvg | null; focus: (id: string) => void;
@@ -133,7 +133,7 @@ export function BlockLibrary({ ws, focus }: {
   }
 
   const matches = categories.map((category,i)=>({ ...category, i }))
-    .filter(({ name,i })=>(name+' '+keywords[i]).toLowerCase().includes(query.trim().toLowerCase()));
+    .filter(({ name,i })=>(name+' '+keywords[i]).toLowerCase().includes(query.trim().toLowerCase().replace(/^serial\./,'')));
   const program=ws?.getAllBlocks(true).filter(block=>['pf_setup','pf_loop','pf_cpp_function','pf_cpp_sketch'].includes(block.type))??[];
   const variables = ws?.getVariableMap().getAllVariables() ?? [];
   return <>
@@ -150,10 +150,12 @@ export function BlockLibrary({ ws, focus }: {
     <h3>Program</h3>
     {program.map(block=>{
       const setup=block.type==='pf_setup'||block.getFieldValue('NAME')==='setup';
-      const label=block.type==='pf_cpp_sketch'?'Arduino C++ sketch':setup?'Setup':'Loop';
-      const symbol=block.type==='pf_cpp_sketch'?'file':setup?'setup':'loop';
+      const loop=block.type==='pf_loop'||block.getFieldValue('NAME')==='loop';
+      const label=block.type==='pf_cpp_sketch'?'Arduino C++ sketch':setup?'Setup':loop?'Loop':block.getFieldValue('NAME')+'()';
+      const symbol=block.type==='pf_cpp_sketch'?'file':setup?'setup':loop?'loop':'function';
       return <button className="side-item" key={block.id} onClick={()=>focus(block.id)}>
-        <LibraryIcon name={symbol} />{label}<small>{block.getDescendants(false).filter(b=>!b.isShadow()).length-1}</small>
+        <LibraryIcon name={symbol} /><span className="truncate">{label}</span>
+        <small>{block.getInputTargetBlock('DO')?.getDescendants(false).filter(b=>!b.isShadow()).length??0}</small>
       </button>;
     })}
     {!program.length && <p className="aside-note">Start with Events or Control.</p>}

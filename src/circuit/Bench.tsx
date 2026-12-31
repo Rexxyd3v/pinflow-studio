@@ -21,6 +21,8 @@ import {TrackEditor} from './TrackEditor';
 import {SolderEditor} from './SolderEditor.tsx';
 import {circuitNotices,motionNotices,type CircuitNotice} from './circuitNotices';
 import {CircuitMap} from './CircuitMap';
+import {MotionReadout} from './MotionReadout';
+import type {RenderQuality} from './scene/motionQuality.ts';
 import {Grid2X2,Check,CircuitBoard,Map as MapIcon,SlidersHorizontal} from 'lucide-react';
 import {fitDrivetrain} from '../robotics/car.ts';
 import {avrName,channelName,channelStride,signals,type BoardDrive} from '../boards/boardSignals.ts';
@@ -82,7 +84,9 @@ type Drag = {x:number;y:number;id:number;moved?:boolean} & (
 const dropOffsets=Array.from({length:61*55},(_,i)=>({dx:(Math.floor(i/55)-30)*5,dz:(i%55-27)*5}))
   .sort((a,b)=>a.dx*a.dx+a.dz*a.dz-b.dx*b.dx-b.dz*b.dz);
 
-export default function Bench({visible,rate,restartId,air,session,confirmAction,saveProject,cameras,cameraControl,tracks,muteTracks,openSketch,feedback,layout,setLayout,avrKey,pullups,tx,rx,esp,buttons,tones,pwm,drives,servoPulseUs,frames,outputs,driven,running,starting,workerFor,dc,power,reportDigital,reportIssue,library,inspector,onPanel,onSnapshot}:{
+export default function Bench({quality,setQuality,alignment,visible,rate,clock,restartId,air,session,confirmAction,saveProject,cameras,cameraControl,tracks,muteTracks,openSketch,feedback,layout,setLayout,avrKey,pullups,tx,rx,esp,buttons,tones,pwm,drives,servoPulseUs,frames,outputs,driven,running,starting,workerFor,dc,power,reportDigital,reportIssue,library,inspector,onPanel,onSnapshot}:{
+  quality:RenderQuality;setQuality:(value:RenderQuality)=>void;alignment:boolean;
+  clock?:number;
   air:RadioNetwork;
   session:ReturnType<typeof import('./useCircuitSession.ts').useCircuitSession>;
   confirmAction:import('../app/ConfirmAction').ConfirmAction;
@@ -103,6 +107,9 @@ export default function Bench({visible,rate,restartId,air,session,confirmAction,
   const catalog=useCatalog();
   const [editingTrack,editTrack]=useState(false);
   const [toolsOpen,setToolsOpen]=useState(false);
+  const [viewOpen,setViewOpen]=useState(false);
+  const viewToggle=useRef<HTMLButtonElement>(null);
+  const viewLabel=viewOpen?'Hide view controls':'Show view controls';
   const [instrument,openInstrument]=useState<Tool>();
   const [leads,setLeads]=useState<Leads>({a:'',b:'',com:''});
   const [picking,pick]=useState<Lead>();
@@ -130,6 +137,7 @@ export default function Bench({visible,rate,restartId,air,session,confirmAction,
   }
   const [topView,setTopView]=useState(false);
   const [minimap,setMinimap]=useState<boolean>();
+  const [monitor,setMonitor]=useState(false);
   const [following,setFollowing]=useState('');
   function fitView(top=false,key='',vehiclesOnly=false){
     scene.current?.fit(top,key,vehiclesOnly);
@@ -266,6 +274,31 @@ export default function Bench({visible,rate,restartId,air,session,confirmAction,
   }
   const [previewAngles,previewServo]=useState<Record<string,number>>({});
   const drag=useRef<Drag|null>(null);
+  const axes=useRef<SVGSVGElement>(null);
+  function alignWithNeighbors(id:string,preview?:Layout){
+    const overlay=axes.current,engine=scene.current;
+    if(!overlay||!engine)return;
+    const p=preview?.parts[id];
+    overlay.replaceChildren();
+    if(!p||p.deck||p.holes||chosen.length>1)return;
+    const candidates=Object.entries(layout.parts).filter(([k,q])=>k!==id&&!q.hidden&&!q.deck&&!q.holes);
+    for(const axis of ['x','z'] as const){
+      let min=Infinity,end;
+      for(const [,q] of candidates){
+        if(Math.abs(q[axis]-p[axis])>1.28)continue;
+        const dist=Math.hypot(q.x-p.x,q.z-p.z);
+        if(dist<min){min=dist;end=q;}
+      }
+      if(!end)continue;
+      const a=engine.project(p.x,p.z),b=engine.project(end.x,end.z);
+      const dir=b.clone().sub(a).normalize().multiplyScalar(36);
+      a.sub(dir);b.add(dir);
+      const line=document.createElementNS('http://www.w3.org/2000/svg','line');
+      line.setAttribute('x1',String(a.x));line.setAttribute('y1',String(a.y));
+      line.setAttribute('x2',String(b.x));line.setAttribute('y2',String(b.y));
+      overlay.append(line);
+    }
+  }
   function releaseButton(pointer:number) {
     if(!held.has(pointer))return;
     contact(pointer);
@@ -337,7 +370,9 @@ export default function Bench({visible,rate,restartId,air,session,confirmAction,
     },100);
     return ()=>clearInterval(timer);
   },[hasPump,powered,rate,restartId]);
-  const linked=useMemo(()=>hover&&!adding&&!pending?connectedNet(result.links,hover):undefined,[hover,adding,pending,result.links]);
+  const netFocus=adding?'':hover||pending||selectedWire?.a;
+  const linked=useMemo(()=>netFocus?connectedNet(result.links,netFocus):undefined,[netFocus,result.links]);
+  const netWires=selectedWire&&linked&&netFocus===selectedWire.a?layout.wires.filter(w=>linked.has(net(w.a))).length:0;
   const visibleSockets=useMemo(()=>sockets.filter(s=>!isBoard(s.part)||s.id===hover||s.id===pending||
     marks.has(s.id)||guide.includes(s.id)||linked?.has(net(s.id))),[sockets,linked,hover,pending,guide,marks]);
   useEffect(()=>{scene.current?.positionLabels()},[visibleSockets,status,focus,adding,pending,running,inspector,library]);
@@ -389,7 +424,11 @@ export default function Bench({visible,rate,restartId,air,session,confirmAction,
     // I²C links may be annotated in the worker loop. Never share those.
     const snapshot=running&&!dc&&!layout.physics?.lineTrack&&drives&&!esp&&!result.wireLinks.length
       ?{layout,pressed,drives,result}:undefined;
-    feedback.current={distances,charge,failed,stepTrack:syncTrack?stepCircuit:undefined,snapshot};
+    feedback.current={distances,charge,failed,stepTrack:syncTrack?stepCircuit:undefined,snapshot,
+      advancePaused:()=>{
+        if(!syncTrack)stepCircuit();
+        scene.current?.stepPaused(stepSeconds*1000);
+      }};
     return ()=>{feedback.current=undefined;};
   },[distances,charge,failed,feedback,stepCircuit,syncTrack,layout,pressed,drives,result,running,dc,esp]);
   useEffect(()=>{
@@ -529,6 +568,10 @@ export default function Bench({visible,rate,restartId,air,session,confirmAction,
   useEffect(()=>{
     scene.current?.setPlaybackRate(rate);
   },[rate,status]);
+  useEffect(()=>{
+    scene.current?.setQuality(quality);
+    try{localStorage.setItem('pinflow.renderQuality',quality);}catch{/* session only */}
+  },[quality,status]);
   useEffect(()=>{
     if(!restartId)return;
     scene.current?.resetMotion();
@@ -800,6 +843,12 @@ export default function Bench({visible,rate,restartId,air,session,confirmAction,
       // A running simulation keeps the scene mounted in Code and Blocks. It must
       // never consume their Undo, Delete or movement shortcuts.
       if(!canvas.current||canvas.current.closest('[hidden]')||solderBoard||document.querySelector('dialog[open]'))return;
+      // Let view controls dismiss their own menus before Escape cancels circuit editing.
+      if(event.key==='Escape'&&event.target===document.body&&viewToggle.current?.getAttribute('aria-expanded')==='true'){
+        event.preventDefault();setMenu('');setViewOpen(false);viewToggle.current.focus();return;
+      }
+      if(event.target instanceof Element&&event.target.closest('.view-tools')&&
+        (event.key==='Escape'||event.key.startsWith('Arrow')))return;
       if(event.target instanceof Element&&event.target.closest('.components')&&
         (event.key.startsWith('Arrow')||event.key==='Escape'&&event.target.closest('input,[aria-expanded=true],.part-sort')))return;
       if(event.key==='Escape'&&!event.defaultPrevented) cancel();
@@ -1039,6 +1088,7 @@ export default function Bench({visible,rate,restartId,air,session,confirmAction,
       :'Choose an open spot on the mat.'};
   }
   function down(e:React.PointerEvent<HTMLDivElement>) {
+    if(viewOpen)setViewOpen(false);
     if(e.button===2)rightDown.current={x:e.clientX,y:e.clientY};
     if(status || e.button!==0 || drag.current || held.has(e.pointerId)) return;
     const engine=scene.current!;
@@ -1077,7 +1127,7 @@ export default function Bench({visible,rate,restartId,air,session,confirmAction,
       }
       return;
     }
-    if(target===undefined) {select(-1);tell('');return}
+    if(target===undefined) {select(-1);if(inspector==='all')onPanel('');tell('');return}
     e.stopPropagation();
     e.preventDefault();
     const start={x:e.clientX,y:e.clientY,id:e.pointerId};
@@ -1155,6 +1205,7 @@ export default function Bench({visible,rate,restartId,air,session,confirmAction,
     const engine=scene.current!;
     if(picking){highlight(engine.snapSocket(e.nativeEvent,layout,'',-1,true));return;}
     const d=drag.current;
+    if(axes.current?.childElementCount)axes.current.replaceChildren();
     if(d && d.id!==e.pointerId) return;
     if(d && Math.hypot(d.x-e.clientX,d.y-e.clientY)>=4)d.moved=true;
     if(d&&'router' in d)return;
@@ -1305,6 +1356,7 @@ export default function Bench({visible,rate,restartId,air,session,confirmAction,
       d.result=d.blocked?undefined:next;
       setPlacement(d.result?'ready':'blocked');
       engine.update(d.result ?? layout);
+      if(alignment)alignWithNeighbors(d.part,d.result);
       if(d.blocked){tell(d.blocked);return;}
       if(joined){tell('Release to join breadboards · Alt to place separately');return;}
       if(next&&old.deck&&!next.parts[d.part].deck){tell('Release to detach from the chassis');return;}
@@ -1478,6 +1530,7 @@ export default function Bench({visible,rate,restartId,air,session,confirmAction,
   const showLibrary=library&&!showInspector;
   const count=Object.values(layout.parts).filter(p=>!p.hidden).length;
   const showMap=minimap??count>=30;
+  const cameraLabel=following?carLabel(following):topView?'Top':'Orbit';
   const connected=(id:string)=>byId.get(id)?.part===focus||focus==='armBase'&&armKeys.includes(byId.get(id)?.part??'')||!!selectedProperties?.holes?.includes(id);
   return <div className="bench" data-panel={showLibrary?'library':showInspector?'inspector':'full'}>
     {showLibrary&&<ComponentLibrary catalog={catalog} disabled={!!status} close={()=>onPanel('')} adding={adding}
@@ -1597,6 +1650,7 @@ export default function Bench({visible,rate,restartId,air,session,confirmAction,
             hover===id && stripNames.has(net(id))?id+' · '+stripNames.get(net(id)):id}
           aria-label={id} onClick={()=>clickSocket(id)} onFocus={()=>highlight(id)} onBlur={()=>highlight('')}/>)}
         {bursts.map(key=><i key={key} data-burst={key} className="led-burst" aria-hidden="true"/>)}
+        {alignment&&<svg aria-hidden="true" ref={axes} style={{position:'absolute',inset:0,width:'100%',height:'100%',pointerEvents:'none',display:placement==='ready'?'block':'none',filter:'drop-shadow(0 1px 1px #003a33)'}} stroke="#91ffde" strokeWidth="1.5" strokeDasharray="6 4"/>}
         {status && <span className="bench-status">{status}</span>}
       </div>
 
@@ -1616,38 +1670,61 @@ export default function Bench({visible,rate,restartId,air,session,confirmAction,
         {carrier&&<button onClick={deleteAssembly}>Delete assembly…</button>}
       </div>}
       {!!cameras?.length&&<LiveCamera boards={cameras}/>}
-      <div className="view-tools" role="toolbar" aria-label="Camera controls">
+      {visible&&!instrument&&(monitor||layout.arm&&running)&&<MotionReadout scene={scene} monitor={monitor}
+        arm={!!layout.arm&&running} running={running} clock={clock} rate={rate}/>}
+      <div className="view-tools" data-open={viewOpen} onKeyDown={e=>{
+        if(e.key!=='Escape'||!viewOpen)return;
+        e.stopPropagation();
+        if(menu==='view'||menu==='mat'){
+          const opener=e.currentTarget.querySelector<HTMLButtonElement>('.tool-menu>button[aria-expanded=true]');
+          setMenu('');
+          opener?.focus();
+        }else{
+          setViewOpen(false);
+          viewToggle.current?.focus();
+        }
+      }}>
+        <button className="view-toggle" ref={viewToggle} aria-label={viewLabel} aria-expanded={viewOpen}
+          title={viewOpen?viewLabel:'Show view controls · Environment, mat, camera and zoom'}
+          aria-controls="view-options" onClick={()=>{setMenu('');setViewOpen(!viewOpen)}}><GripVertical/></button>
+        <div id="view-options" className="view-options" hidden={!viewOpen} role="toolbar" aria-label="Camera controls">
           <RoomControls open={menu==='room'} toggle={show=>setMenu(show?'room':'')} room={env.room} legacyLux={env.light}
             change={(room,dry)=>environment({room},dry)} sensors={result.sensorReadings} powered={powered}/>
-        <div className="tool-menu mat-menu" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setMenu('')}}>
-          <button title={'Mat size · '+matLabel(matSize)} aria-label="Mat size" aria-expanded={menu==='mat'}
-            onClick={()=>setMenu(menu==='mat'?'':'mat')}><Grid2X2/><span>Mat</span><ChevronDown/></button>
-          {menu==='mat'&&<div className="studio-pop">
-            <button onClick={()=>startAdding('lineTrack')}><MapIcon/>{env.lineTrack?'Edit line track':'Line tracer track'}</button>
-            <strong>Mat size</strong>
-            {matOptions.map(size=><button key={size} aria-pressed={size===matSize}
-              onClick={()=>chooseMat(size)}>{matLabel(size)}{size===matSize&&<Check/>}</button>)}
-          </div>}
+          <div className="tool-menu mat-menu" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setMenu('')}}>
+            <button title={'Mat size · '+matLabel(matSize)} aria-label="Mat size" aria-expanded={menu==='mat'}
+              onClick={()=>setMenu(menu==='mat'?'':'mat')}><Grid2X2/><span>Mat</span><ChevronDown/></button>
+            {menu==='mat'&&<div className="studio-pop">
+              <button onClick={()=>startAdding('lineTrack')}><MapIcon/>{env.lineTrack?'Edit line track':'Line tracer track'}</button>
+              <strong>Mat size</strong>
+              {matOptions.map(size=><button key={size} aria-pressed={size===matSize}
+                onClick={()=>chooseMat(size)}>{matLabel(size)}{size===matSize&&<Check/>}</button>)}
+            </div>}
+          </div>
+          <span className="hud-sep"/>
+          <div className="tool-menu" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setMenu('')}}>
+            <button aria-expanded={menu==='view'} title="Camera views" aria-label={cameraLabel}
+              onClick={()=>setMenu(menu==='view'?'':'view')}><Orbit/><span>{cameraLabel}</span><ChevronDown/></button>
+            {menu==='view'&&<div className="studio-pop" onClick={()=>setMenu('')}>
+              <button onClick={()=>fitView(true)}><ArrowUp/>Top</button>
+              <button aria-pressed={showMap} onClick={()=>setMinimap(!showMap)}><MapIcon/>Minimap{showMap&&<Check/>}</button>
+              <button onClick={()=>fitView()}><Box/>Orbit</button>
+              <button aria-pressed={monitor} onClick={()=>setMonitor(!monitor)}>Performance monitor{monitor&&<Check/>}</button>
+              <strong>Rendering quality</strong>
+              {(['auto','performance','high'] as const).map(q=><button key={q} aria-pressed={q===quality}
+                onClick={()=>setQuality(q)}>{q==='auto'?'Automatic':q==='performance'?'Performance':'High quality'}{quality===q&&<Check/>}</button>)}
+              {!!cars.length&&<button onClick={()=>fitView(false,'',true)}><Maximize/>Fit all vehicles</button>}
+              {!!cars.length&&<strong>Follow vehicle</strong>}
+              {cars.map(k=><button key={k} aria-pressed={following===k}
+                onClick={()=>fitView(false,k)}>{carLabel(k)}{selectedCar===k?' · Selected':''}{following===k&&<Check/>}</button>)}
+            </div>}
+          </div>
+          <span className="hud-sep"/>
+          <button title="Zoom out" aria-label="Zoom out" onClick={()=>zoomBy(.8)}><Minus/></button>
+          <output ref={zoomOutput}>100%</output>
+          <button title="Zoom in" aria-label="Zoom in" onClick={()=>zoomBy(1.25)}><Plus/></button>
+          <span className="hud-sep"/>
+          <button title="Fit all" aria-label="Fit all" onClick={()=>fitView()}><Maximize/></button>
         </div>
-        <span className="hud-sep"/>
-        <div className="tool-menu" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setMenu('')}}>
-          <button aria-expanded={menu==='view'} title="Camera views" onClick={()=>setMenu(menu==='view'?'':'view')}><Orbit/>{following?carLabel(following):topView?'Top':'Orbit'}<ChevronDown/></button>
-          {menu==='view'&&<div className="studio-pop" onClick={()=>setMenu('')}>
-            <button onClick={()=>fitView(true)}><ArrowUp/>Top</button>
-            <button aria-pressed={showMap} onClick={()=>setMinimap(!showMap)}><MapIcon/>Minimap{showMap&&<Check/>}</button>
-            <button onClick={()=>fitView()}><Box/>Orbit</button>
-            {!!cars.length&&<button onClick={()=>fitView(false,'',true)}><Maximize/>Fit all vehicles</button>}
-            {!!cars.length&&<strong>Follow vehicle</strong>}
-            {cars.map(k=><button key={k} aria-pressed={following===k}
-              onClick={()=>fitView(false,k)}>{carLabel(k)}{selectedCar===k?' · Selected':''}{following===k&&<Check/>}</button>)}
-          </div>}
-        </div>
-        <span className="hud-sep"/>
-        <button title="Zoom out" aria-label="Zoom out" onClick={()=>zoomBy(.8)}><Minus/></button>
-        <output ref={zoomOutput}>100%</output>
-        <button title="Zoom in" aria-label="Zoom in" onClick={()=>zoomBy(1.25)}><Plus/></button>
-        <span className="hud-sep"/>
-        <button title="Fit all" aria-label="Fit all" onClick={()=>fitView()}><Maximize/></button>
       </div>
       {(fault || failed.size>0) && <div role="alert" className="dc-alert">{fault || damage}
         <button className="locate-fault" onClick={inspectProblem}>{issuePart?'Locate part':'Inspect circuit'}</button>
@@ -1681,9 +1758,12 @@ export default function Bench({visible,rate,restartId,air,session,confirmAction,
               {probe.gate.inputs.some(n=>measured.levels[n]==='X')&&' · Undefined input. Check wiring and pull resistors.'}</>}
           </span>}
           {notice&&<span>{notice}</span>}
-        </> : chosen.length>1?<span>{chosen.length} components selected · {notice || 'Drag or use arrows · Ctrl+D duplicate'}</span>:selectedPart ? (selectedKind && isCarrier(selectedKind)?headerBoards[selectedKind].name:isChassis(selectedPart)?selectedKind==='chassisTwo'?'2WD chassis':'4WD chassis':selectedKind?deviceLabel(selectedKind,selectedPart).toUpperCase():selectedPart)+(mounted?' + mounted parts':'')+' · '+(notice || 'Arrows to move · Backspace to delete')
+        </> : chosen.length>1?<><span>{chosen.length} selected{notice?' · '+notice:''}</span>
+          {!clipped&&!chosen.includes('armBase')&&<button onClick={()=>apply(groupSelection(layout,chosen))} title="Ctrl+G">Group</button>}
+          {chosen.some(k=>layout.parts[k]?.group)&&<button onClick={()=>apply(groupSelection(layout,chosen,true))} title="Ctrl+Shift+G">Ungroup</button>}</>:selectedPart ? (selectedKind && isCarrier(selectedKind)?headerBoards[selectedKind].name:isChassis(selectedPart)?selectedKind==='chassisTwo'?'2WD chassis':'4WD chassis':selectedKind?deviceLabel(selectedKind,selectedPart).toUpperCase():selectedPart)+(mounted?' + mounted parts':'')+' · '+(notice || 'Arrows to move · Backspace to delete')
           : selectedWire ? <span className="wire-endpoints" title="Drag wire to bend · Backspace to delete">
             {selectedWire.a} → {selectedWire.b}
+            {net(selectedWire.a)===net(selectedWire.b)?<strong> · Both ends on the same strip</strong>:netWires>1&&<span> · {netWires} wires on this net</span>}
             {!!spacing?.overlaps&&<strong> · Check clearance with {spacing.overlaps} {spacing.overlaps===1?'wire':'wires'}</strong>}
             {!!spacing?.crossings&&<span> · {spacing.crossings} insulated {spacing.crossings===1?'crossing':'crossings'}</span>}
             {notice && <span> · {notice}</span>}

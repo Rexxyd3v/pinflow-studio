@@ -105,7 +105,18 @@
 .bench .pin-reference button {border:1px solid var(--line);font-size:12px;padding:4px 7px}
 .bench .pin-reference button:is(:hover,:focus) {background:var(--pine);color:var(--mint)}
 .bench .dc-alert .locate-fault {margin-left:8px;color:inherit;text-decoration:underline;text-underline-offset:3px}
-.view-tools .tool-menu:not(.mat-menu) .studio-pop {min-width:182px;max-height:min(340px,45vh);overflow:auto;left:auto;right:0}
+.view-tools .tool-menu:not(.mat-menu) .studio-pop {min-width:214px;max-height:min(380px,45vh);overflow:auto;left:auto;right:0}
+.motion-readout {
+  position:absolute;top:68px;left:18px;max-width:calc(100% - 36px);z-index:2;pointer-events:none;
+  display:flex;flex-direction:column;align-items:flex-start;gap:5px;font-size:12px;font-variant-numeric:tabular-nums
+}
+.motion-readout>div {
+  display:flex;align-items:center;flex-wrap:wrap;gap:4px 10px;background:var(--panel);color:var(--text);
+  border:1px solid var(--edge);border-radius:7px;padding:6px 10px;box-shadow:0 2px 7px var(--shadow)
+}
+.motion-readout b {font-weight:600;color:var(--mint)}
+.motion-readout [data-alert=true] {color:#ffb073}
+:root[data-theme=light] .motion-readout [data-alert=true] {color:#9a4504}
 .bench .part-row .part-star {width:30px;height:30px;margin-right:4px;padding:0;opacity:0;color:var(--muted)}
 .part-star svg {width:16px;height:16px}
 .bench .part-row:is(:hover,:focus-within) .part-star,.bench .part-row .part-star[aria-pressed=true] {opacity:1}
@@ -132,7 +143,12 @@
 .bench .open-parts,.bench .power-tool {min-height:38px;gap:8px;padding-inline:12px}
 .bench .power-tool {margin-left:auto}
 .edit-tools button,.view-tools button {min-width:35px;height:34px}
-.view-tools {right:18px;bottom:17px;z-index:2}
+.view-tools {right:18px;bottom:17px;z-index:2;max-width:calc(100% - 36px)}
+.view-toggle {order:1}
+.view-options {display:flex;align-items:center;gap:3px;min-width:0}
+@container (min-width:870px){
+  .bench .view-tools[data-open=true]~.bench-feedback {max-width:calc(100% - 690px)}
+}
 .view-tools output {min-width:45px;text-align:center;font:13px var(--mono)}
 .view-tools .studio-pop {top:auto;bottom:41px;left:0;min-width:140px}
 .mat-menu .studio-pop {min-width:174px}
@@ -140,7 +156,7 @@
 .mat-menu .studio-pop button {justify-content:space-between;white-space:nowrap}
 .wire-tools {top:67px;left:18px;flex-direction:column;align-items:flex-start;gap:8px;padding:10px;z-index:2}
 .wire-tools .swatches {margin:0;padding:0;border:0}
-.bench .bench-feedback {left:18px;bottom:17px;max-width:calc(100% - 442px);gap:6px;min-height:40px;max-height:48%;overflow:auto}
+.bench .bench-feedback {left:18px;bottom:17px;max-width:calc(100% - 98px);gap:6px;min-height:40px;max-height:48%;overflow:auto}
 .bench-feedback .wire-endpoints {font-weight:500;font-variant-numeric:tabular-nums;overflow-wrap:anywhere}
 .wire-endpoints span {font-weight:400;color:var(--muted)}
 .bench .bench-feedback[data-wire=true] {gap:4px;padding:5px 7px 5px 12px}
@@ -173,6 +189,9 @@
 @container (max-width:1030px){
   .bench .bench-feedback[data-wire=true] {bottom:68px;max-width:calc(100% - 36px)}
 }
+@container (max-width:869px){
+  .bench .view-tools[data-open=true]~.bench-feedback {bottom:68px;max-width:calc(100% - 36px)}
+}
 @container (max-width:805px){
   .open-parts span {display:none}
   .bench .bench-feedback:not(:has(.circuit-count)),.bench .bench-feedback:has(strong) {bottom:68px;max-width:calc(100% - 36px)}
@@ -184,9 +203,15 @@
   .circuit-tools {left:8px;right:8px;gap:4px;flex-wrap:wrap}
   .edit-tools button,.view-tools button,.bench .open-parts,.bench .power-tool {padding-inline:5px;min-width:28px}
   .edit-tools span:not(.hud-sep) {display:none}
-  .view-tools {right:9px}
+  .view-tools {right:9px;max-width:calc(100% - 18px)}
 }
 @container (max-width:480px){
+  .view-tools .view-options {flex-wrap:wrap;justify-content:flex-end}
+  .view-options .tool-menu>button :is(span,svg:last-child) {display:none}
+  .view-options .tool-menu>button {padding-inline:5px}
+  .view-options .tool-menu {position:static}
+  .view-tools .tool-menu .studio-pop {bottom:calc(100% + 8px)}
+  .view-options>.hud-sep {display:none}
   .circuit-count {display:none}
   .bench .bench-feedback {bottom:68px;max-width:calc(100% - 30px)}
 }

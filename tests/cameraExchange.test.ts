@@ -4,6 +4,14 @@ import {cameraExchange} from '../src/boards/esp/cameraExchange.ts';
 import {radioReply} from '../src/storage/sdBridge.ts';
 
 const request=(s:string)=>'radio '+Buffer.from('cam|'+s).toString('hex');
+test('a queued rover control preempts the next camera chunk without losing firmware events',async()=>{
+  let passes=0;
+  const events=await cameraExchange([request('frame|320|12'),'serial 41'],async()=>{
+    passes++;return ['gpio 4 1',request('read|0')];
+  },()=>Uint8Array.of(3),()=>true,()=>passes>0);
+  assert.equal(passes,1);
+  assert.deepEqual(events,['serial 41','gpio 4 1',request('read|0')]);
+});
 
 test('Custom camera requests preserve firmware data, controls and event order',async()=>{
   const sent:string[]=[];

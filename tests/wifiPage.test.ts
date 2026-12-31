@@ -19,6 +19,18 @@ function fixture(){
   return {air,url,read,start};
 }
 
+test('control delivery does not overtake other radio traffic or lose its reply',async()=>{
+  const {air,url,read}=fixture(),page=wifiPage(air,url);
+  air.devices.get('espDev')!.send('earlier');
+  const job=page.request('POST','/drive?dir=S','');
+  assert.equal(air.takeControl('espDev'),'');
+  assert.equal(read(),'earlier');
+  assert.equal(air.takeControl('espDev'),'radio '+packet('http|80|1|POST|/drive?dir=S|')+'\n');
+  assert.equal(air.takeControl('espDev'),'');
+  air.receive('espDev',packet('reply|1|200|text/plain|S'));
+  assert.equal((await job).body,'S');
+});
+
 test('MJPEG continuations preserve query and forward only permitted response headers',async()=>{
   const {air,url,read}=fixture(),page=wifiPage(air,url);
   const job=page.request('GET','/live?a=b','',73);

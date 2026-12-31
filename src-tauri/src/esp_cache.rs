@@ -224,6 +224,10 @@ pub fn build_dir(root:&Path)->PathBuf{
 mod esp_direct;
 
 pub fn build_args(root:&Path,cli:&Path,jobs:usize,log:impl Fn(&str))->Result<Option<Vec<std::ffi::OsString>>,String>{
+    project_args(root,cli,jobs,&Default::default(),log)
+}
+
+pub fn project_args(root:&Path,cli:&Path,jobs:usize,files:&std::collections::BTreeMap<String,String>,log:impl Fn(&str))->Result<Option<Vec<std::ffi::OsString>>,String>{
     let ws=crate::esp_sdk::Workspace::simulation(root).map_err(|e|e.to_string())?;
     let mut args=vec!["compile".into(),"--jobs".into(),jobs.to_string().into(),"--fqbn".into(),FQBN.into(),
         "--build-property".into(),runtime_flags().into()];
@@ -237,7 +241,7 @@ pub fn build_args(root:&Path,cli:&Path,jobs:usize,log:impl Fn(&str))->Result<Opt
             log("Loaded verified ESP32 QEMU SDK\n");
         }
         if let Ok(Some(properties))=crate::sdk_bundle::prepare_files(&ws,"3.3.12"){
-            match esp_direct::build(root,jobs,&properties,&log){
+            match esp_direct::build(root,jobs,&properties,files,&log){
                 Ok(true)=>return Ok(None),
                 Err(e) if e.kind()==io::ErrorKind::Interrupted=>return Err("Compilation cancelled.".into()),
                 Err(e)=>log(&format!("Using Arduino CLI ({e})…\n")),

@@ -14,7 +14,7 @@ try {
   const a=await ctx.newPage(),b=await ctx.newPage();
   const url=v.resolvedUrls.local[0];
   await a.goto(url);console.log('first tab');await a.locator('.file-name').first().waitFor({timeout:60000});
-  await b.goto(url);console.log('second tab');await b.getByText('PinFlow Studio is already open.',{exact:false}).waitFor();
+  await b.goto(url);console.log('second tab');await b.getByText('PinFlow is already open.',{exact:false}).waitFor();
   await a.getByRole('button',{name:'Project menu'}).click();
   await a.getByLabel('Project name').fill('QA recovery');
   await a.waitForFunction(()=>JSON.parse(localStorage.getItem('pinflow.session.1')||'{}').name==='QA recovery');

@@ -45,20 +45,26 @@ import type { BoardId } from './boards/boards.ts';
 import { desktop, message, native } from './app/desktop.ts';
 import type { Build, Port, Toolchain } from './app/desktop.ts';
 import { BlockLibrary, Editor, fitBlocks } from './editor/Editor.tsx';
-import { CodeLibrary, Source } from './editor/Code.tsx';
+import { BuildLog, CodeLibrary, Source, revealLine } from './editor/Code.tsx';
+import {EditorSessions} from './editor/documentHistory.ts';
 import { ProjectMenu, type ExampleId } from './app/ProjectMenu.tsx';
+import {Preferences,preferences,type KeyAction} from './app/Preferences.tsx';
+import {loadVersion} from './app/projectHistory.ts';
 import { Appearance, OutputDivider } from './app/Workbench.tsx';
 import { Inspector } from './circuit/Circuit.tsx';
 import { useSimulation, elapsed } from './simulation/useSimulation.ts';
 import {useEspPreparation} from './boards/esp/useEspPreparation';
 import type {CircuitNotice} from './circuit/circuitNotices';
 import {StudioDialog,type Problem,type Command} from './editor/StudioDialog';
-import { TriangleAlert,CircleAlert,Pause,Search, Globe, ArrowUpRight, Gauge, LibraryBig, CircuitBoard, Blocks, Check, ChevronDown, ChevronUp, CircleCheck, CodeXml, Cpu, Link2, PanelLeft, PanelRight, Play, RefreshCw, Square, Terminal, Upload, X } from 'lucide-react';
-import {cppWorkspace,cppLibraries} from './editor/cppImport.ts';
+import { Scan,TriangleAlert,CircleAlert,Pause,Search, Globe, ArrowUpRight, Gauge, LibraryBig, CircuitBoard, Blocks, Check, ChevronDown, ChevronUp, CircleCheck, CodeXml, Cpu, Link2, PanelLeft, PanelRight, Play, RefreshCw, Square, Terminal, Upload, X } from 'lucide-react';
+import {cppWorkspace,libraryNames} from './editor/cppImport.ts';
+import {sketchSymbols} from './editor/cppSymbols.ts';
+import {readSketchFolder,folderIndex,changeFile,type FileAction,type SketchFolder} from './editor/sketchFolder.ts';
+import {useLibraryHeaders} from './editor/useCompletions.tsx';
 import { generate } from './editor/generator.ts';
 import { createProject, maxProjectBytes, parseProject, projectFilename, restoreProject, serializeProject } from './app/projects.ts';
 import type { Project } from './app/projects.ts';
-import { blankProject, previousSession, saveSession, startSession } from './app/session.ts';
+import { blankProject, previousSession, saveSession, saveBackground, readSession, startSession } from './app/session.ts';
 import {useCircuitSession} from './circuit/useCircuitSession.ts';
 import { emptyBench, pin as socketId, initial, powerExample, lcdExample, recoveryBench, rememberBench, partCount, kindOf, type Layout } from './circuit/bench';
 import { SerialMonitor } from './simulation/SerialMonitor.tsx';
@@ -117,7 +123,10 @@ export function App() {
   const changeCounter = useRef(0);
   const created = useRef(boot.metadata.createdAt);
   const [librariesOpen,setLibrariesOpen]=useState(false);
+  const [libraryRevision,setLibraryRevision]=useState(0);
   const [draft,setDraft]=useState<string>();
+  const [folder,setFolder]=useState<SketchFolder|undefined>(boot.folder);
+  const [openPath,setOpenPath]=useState('');
 
   const [preview,setPreview]=useState<'closed'|'visible'|'minimized'>('closed');
   const webOpen=preview==='visible';
@@ -126,6 +135,9 @@ export function App() {
   const [legacy,setLegacy]=useState<{backup?:Layout}>();
   const circuitSession=useCircuitSession();
   const [projectEpoch, setProjectEpoch] = useState(0);
+  const documents=useMemo(()=>new EditorSessions(),[projectEpoch]);
+  const openFiles=useMemo(()=>new Map<string,string>(),[projectEpoch]);
+  const [importRevision,bumpImport]=useState(0);
   const [revision, setRevision] = useState(0);
   const [name, setName] = useState(boot.name);
   const [part,setPart]=useState<string>(()=>boot.activePart??boardKey(layout,boot.board)??defaultKey(boot.board));
@@ -147,7 +159,7 @@ export function App() {
   const [tab, setTab] = useState<Tab>('build');
   const [mode, setMode] = useState<Mode>(boot.view);
   const [collapsed, collapse] = useState(true);
-  const [showInspector, toggleInspector] = useState(()=>window.innerWidth>=1020);
+  const [showInspector, toggleInspector] = useState(false);
   const [showLibrary, toggleLibrary] = useState(true);
   const [pin, setPin] = useState(isUnoFamily(boot.board)?'13':'2');
   const benchOpen=mode==='circuit';
@@ -160,22 +172,57 @@ export function App() {
     setPanel(previous=>next===''&&previous==='part'?'library':next);
   }
   const [circuitSerial,showCircuitSerial]=useState(false);
+  const [focus,setFocus]=useState<{panel:typeof panel;library:boolean;inspector:boolean;serial:boolean;collapsed:boolean;web:boolean}>();
+  // Explicitly opening a panel leaves focus mode. Restore the other panels
+  // without hiding the one the user opened or reviving a closed preview.
+  useLayoutEffect(()=>{
+    if(!focus||!(panel||showLibrary||showInspector||circuitSerial||!collapsed||webOpen))return;
+    if(!panel&&!webOpen)setPanel(focus.panel);
+    if(focus.library)toggleLibrary(true);
+    if(focus.inspector&&window.innerWidth>=1020)toggleInspector(true);
+    if(focus.serial)showCircuitSerial(true);
+    if(!focus.collapsed)collapse(false);
+    if(focus.web&&!panel&&preview==='minimized')setPreview('visible');
+    setFocus(undefined);
+  },[focus,panel,showLibrary,showInspector,circuitSerial,collapsed,webOpen,preview]);
+  function toggleFocus(){
+    if(focus){
+      setPanel(focus.panel);toggleLibrary(focus.library);toggleInspector(focus.inspector);
+      showCircuitSerial(focus.serial);collapse(focus.collapsed);
+      if(focus.web&&preview==='minimized')setPreview('visible');
+      setFocus(undefined);
+    }else{
+      setFocus({panel,library:showLibrary,inspector:showInspector,serial:circuitSerial,collapsed,web:webOpen});
+      setPanel('');toggleLibrary(false);toggleInspector(false);showCircuitSerial(false);collapse(true);
+      if(webOpen)setPreview('minimized');
+    }
+  }
   const [circuitIssues,setCircuitIssue]=useState<CircuitNotice[]>([]);
   const [dc,setDC]=useState(false);
   const [restartId,restart]=useState(0);
   const [studioDialog,setStudioDialog]=useState<'commands'|'diagnostics'>();
+  const [extraDialog,setExtraDialog]=useState<'settings'|'history'>();
+  const [options,setOptions]=useState(preferences);
+  useEffect(()=>{
+    try{
+      localStorage.setItem('pinflow.options',JSON.stringify(options));
+      localStorage.setItem('pinflow.renderQuality',options.quality);
+    }catch{/* preferences apply for this session */}
+  },[options]);
   const [digital,setDigital]=useState(false);
   useEffect(()=>{setDC(false)},[benchOpen,board]);
   const [status, setStatus] = useState('');
   const [error, setError] = useState(session.warning??'');
   const [buildLog, setBuildLog] = useState('');
+  const [staleDiagnostics,setStaleDiagnostics]=useState(false);
+  const [attempt,setAttempt]=useState<{key:string;source:string;folder?:SketchFolder}>();
   const [uploadLog, setUploadLog] = useState('');
   const [busy, setBusy] = useState<'compile' | 'upload' | ''>('');
-  const [compiled, setCompiled] = useState<{ board: BoardId; source: string; build: Build } | null>(null);
+  const [compiled, setCompiled] = useState<{ board: BoardId; source: string; folder?:SketchFolder; build: Build } | null>(null);
 
   useEffect(() => {
     const wide = window.matchMedia('(min-width: 1020px)');
-    const adjust = () => toggleInspector(wide.matches);
+    const adjust = () => !wide.matches&&toggleInspector(false);
     wide.addEventListener('change', adjust);
     return () => wide.removeEventListener('change', adjust);
   }, []);
@@ -207,9 +254,19 @@ export function App() {
   }, [changed, boot]);
 
   const generated=useMemo(()=>canvas.current?generate(canvas.current,board):undefined,[board,revision]);
-  const result=useMemo(()=>draft===undefined?generated:{
-    code:draft, diagnostics:[], pins:{}, libraries:cppLibraries(draft)
-  },[draft,generated]);
+  const sourceText=mode==='code'||draft!==undefined||folder ? draft??generated?.code??'' : '';
+  const symbols=useMemo(()=>sketchSymbols(sourceText),[sourceText]);
+  const extra=folder&&Object.hasOwn(folder.files,openPath)?folder.files[openPath]:undefined;
+  const fileSymbols=useMemo(()=>extra===undefined?symbols:sketchSymbols(extra),[extra,symbols]);
+  // While a secondary file is open, only that file changes in folder.files.
+  // Re-index its siblings on navigation, import, load or main sketch changes.
+  const otherSources=extra===undefined?folder:sourceText;
+  const codeIndex=useMemo(()=>folder?folderIndex(folder,sourceText,extra===undefined?folder.main:openPath):undefined,
+    [otherSources,part,projectEpoch,openPath]);
+  const result=useMemo(()=>{
+    const base=draft===undefined?generated:{code:draft,diagnostics:[],pins:{},libraries:libraryNames(symbols.headers)};
+    return base&&codeIndex?{...base,libraries:libraryNames(codeIndex.libraries(fileSymbols.headers))}:base;
+  },[draft,generated,symbols,fileSymbols,codeIndex]);
   const canUpload = Boolean(desktop && result?.code && !result.diagnostics.some(d=>d.severity==='error') && port);
   const currentKey=part;
   const candidate=partner(layout,board);
@@ -244,7 +301,13 @@ export function App() {
       if(view==='blocks'&&!exact) view='code';
       setDraft(exact?undefined:code);
       ws.clearUndo();
-      const next={...sketches,[currentKey]:{code:sourceFor(currentKey),workspace:previous}};
+      const next:NonNullable<Project['sketches']>={...sketches,[currentKey]:{code:sourceFor(currentKey),workspace:previous,folder}};
+      const incoming=sketches[key]?.folder;
+      openFiles.set(currentKey,extra===undefined?'':openPath);
+      const last=openFiles.get(key)??'';
+      setFolder(incoming);
+      setOpenPath(incoming&&Object.hasOwn(incoming.files,last)?last:'');
+      setAttempt(undefined);setStaleDiagnostics(false);
       delete next[key];
       if(removal&&hybrid&&pairKey&&(key===pairKey||!present(pairKey)||isUnoFamily(target)===isUnoFamily(hybrid.board))){
         if(key!==pairKey&&!next[pairKey])next[pairKey]={code:sourceFor(pairKey)};
@@ -265,8 +328,12 @@ export function App() {
   }
   const mountedKeys=keys.filter(k=>layout.parts[k]&&!layout.parts[k].hidden);
   const sources=Object.fromEntries(keys.map(k=>[k,sourceFor(k)]));
+  const folders=Object.fromEntries(keys.map(k=>[k,k===currentKey?folder:sketches[k]?.folder]));
   const sim=useSimulation(currentKey,sources,layout,simulationFirmware,
-    line=>setBuildLog(old=>capped(old,line)),projectEpoch,()=>setCompiled(null),dc);
+    line=>{
+        if(staleDiagnostics&&/Compiling .+simulation firmware/.test(line)){setStaleDiagnostics(false);setBuildLog(line);}
+        else setBuildLog(old=>capped(old,line));
+      },projectEpoch,()=>setCompiled(null),dc,folders);
   const runKey=sim.focus;
   const scene=sim.frame;
   const mainAvr=scene.drives.find(d=>!d.esp);
@@ -275,7 +342,12 @@ export function App() {
   const filename = keys.length>1?tabLabel(currentKey).replaceAll(' ','_')+'.ino':projectFilename(name).replace(/\.pinflow\.json$/, '.ino').replaceAll(' ', '_');
   const diagnostics = result?.diagnostics ?? [];
   const errors = diagnostics.filter(note=>note.severity==='error');
-  const isCurrent = compiled?.source===result?.code && compiled?.board===board;
+  const activeFilename=extra!==undefined?openPath:folder?.main??filename;
+  const isCurrent = compiled?.source===result?.code && compiled?.board===board && compiled.folder===folder;
+  const outdated=!!attempt&&attempt.key===currentKey&&(attempt.source!==result?.code||attempt.folder!==folder);
+  const stale=staleDiagnostics||outdated;
+  const buildStatus=outdated&&/^(Build (succeeded|failed)|Upload (succeeded|failed))/.test(status)
+    ?'Code changed · Recompile':status;
 
   function focusBlock(id: string) {
     setMode('blocks');
@@ -367,7 +439,7 @@ export function App() {
     setLegacy(undefined);
     if(!hybrid&&keys.length===1&&!mountedKeys.length&&!busy&&!sim.running&&!sim.starting){
       const first=firstController(layout,next);
-      if(first&&first.key!==currentKey&&hasSketch(sourceFor(currentKey)))switchSketch(first.key,mode);
+      if(first&&first.key!==currentKey&&(folder||hasSketch(sourceFor(currentKey))))switchSketch(first.key,mode);
       else if(first&&first.key!==currentKey){
         setPart(first.key);
         setBoard(first.board);
@@ -403,7 +475,10 @@ export function App() {
     const generatedCode=generate(workspace,project.board).code;
     const pendingCode=project.code===generatedCode?undefined:project.code;
     setDraft(pendingCode);
+    setFolder(project.folder);
+    setOpenPath('');
     setLegacy(project.circuit===undefined?{backup:recoveryBench()}:undefined);
+    if(focus){toggleLibrary(focus.library);toggleInspector(focus.inspector);setFocus(undefined);}
     setPreview('closed');
     setLayout(project.circuit ?? emptyBench());
     circuitSession.reset();
@@ -433,6 +508,7 @@ export function App() {
     setStatus(design?text+' · '+partCount(design)+' parts · '+design.wires.length+' wires':text);
     setError('');
     setTab('build');
+    setAttempt(undefined);setStaleDiagnostics(false);
     setBuildLog('');
     setUploadLog('');
   }
@@ -455,6 +531,15 @@ export function App() {
       load(saved.project,null,'Restored previous autosave');
       setDirty(true);
     }catch(error){setError(message(error))}
+  }
+
+  async function restoreVersion(id:number){
+    try{
+      const {project}=readSession(await loadVersion(id));
+      if(!await confirmAction('Restore saved version?', 'Open a copy of “'+project.name+'” from '+new Date(project.metadata.updatedAt).toLocaleString()+'? This replaces the current workspace.','Restore version'))return;
+      load(project,null,'Restored a local version');
+      setDirty(true);
+    }catch(e){setError(message(e));}
   }
 
   async function loadExample(example: ExampleId) {
@@ -678,7 +763,7 @@ void loop() {
     event.target.value = '';
     if (!selected) return;
     try {
-      if (selected.size > maxProjectBytes) throw new Error('Project files are limited to 2 MB.');
+      if (selected.size > maxProjectBytes) throw new Error('Project files are limited to 8 MB.');
       load(parseProject(await selected.text()), null, 'Project opened');
     } catch (failure) {
       setError(message(failure));
@@ -695,10 +780,15 @@ void loop() {
       Blockly.serialization.workspaces.load(cppWorkspace(draft),workspace,{recordUndo:false});
       const roundTrip=generate(workspace,board);
       if(roundTrip.code!==draft) throw new Error('The converted sketch differs from the source. Your code is still in the editor.');
+      // The project stores both the source and its editable blocks.
+      const converted={...snapshotProject(workspace),view:'blocks',dirty:false};
+      if(new TextEncoder().encode(JSON.stringify(converted)).length>maxProjectBytes)
+        throw new Error('Adding blocks would exceed the 8 MB project limit. Your sketch is still editable in Code.');
       workspace.clearUndo();
       setDraft(undefined);
       setError('');
-      setRevision(value=>value+1);
+      // Applying a saved text draft replaces the editable workspace too.
+      changed();
       setStatus('Code applied to Blocks');
       requestAnimationFrame(()=>fitBlocks(workspace));
       return true;
@@ -712,8 +802,63 @@ void loop() {
   }
 
   function editCode(source:string) {
-    setDraft(source===generated?.code?undefined:source);
+    if(buildLog||busy)setStaleDiagnostics(true);
+    if(folder && extra!==undefined) setFolder({...folder,files:{...folder.files,[openPath]:source}});
+    else setDraft(source===generated?.code?undefined:source);
     changed();
+  }
+
+  function manageSource(action:FileAction,name:string){
+    const ws=canvas.current;
+    if(!ws||fileBusy||busy)return;
+    const base=folder??{main:filename,name:filename.replace(/\.ino$/i,''),files:{}};
+    const current=result?.code??'';
+    const next=changeFile(base,current,activeFilename,action,name);
+    parseProject(JSON.stringify({...snapshotProject(ws),folder:next.folder,code:next.code,dirty:true}));
+    if(next.code!==current)setDraft(next.code);
+    if(action==='delete'||action==='rename'&&activeFilename!==base.main)documents.forget(currentKey,activeFilename);
+    if(action==='rename')bumpImport(n=>n+1);
+    setFolder(next.folder);
+    setOpenPath(next.path===next.folder.main?'':next.path);
+    setCompiled(null);setBuildLog('');setError('');changed();
+  }
+  function jumpToBuild(path:string,line:number,column:number){
+    setOpenPath(path===folder?.main?'':path);
+    openMode('code');
+    requestAnimationFrame(()=>revealLine(line,column));
+  }
+
+  async function openFolder(files:File[]){
+    setFileBusy(true);
+    try{
+      const imported=await readSketchFolder(files);
+      // hasSketch ignores comments for simulation, but notes and invalid
+      // blocks still belong to the user and must not be silently discarded.
+      const hasEdits=folder||draft!==undefined||hasSketch(sourceFor(currentKey))||
+        canvas.current?.getAllBlocks(false).some(b=>b.type!=='pf_setup'&&b.type!=='pf_loop');
+      if(hasEdits && !await confirmAction('Replace this board’s code?',
+        'Import a copy of “'+imported.folder.name+'” into '+tabLabel(currentKey)+'. Its current code and blocks will be replaced. The original folder stays unchanged.','Import folder')) return;
+      const ws=canvas.current;
+      if(!ws)return;
+      const snapshot=snapshotProject(ws);
+      // Verify it fits the project and can reopen before replacing any edits.
+      const next={...snapshot,workspace:{},folder:imported.folder,code:imported.code};
+      parseProject(JSON.stringify(next));
+      Blockly.Events.disable();
+      try{ws.clear();ws.clearUndo();}finally{Blockly.Events.enable();}
+      documents.forget(currentKey);
+      bumpImport(n=>n+1);
+      setAttempt(undefined);
+      setFolder(imported.folder);
+      setOpenPath('');
+      setDraft(imported.code);
+      setCompiled(null);
+      setError('');
+      setBuildLog('');
+      setStatus('Imported '+imported.folder.name+' · Save to keep edits in this project');
+      changed();
+    }catch(failure){setError(message(failure));}
+    finally{setFileBusy(false);}
   }
 
   function openMode(next:Mode) {
@@ -725,30 +870,43 @@ void loop() {
     const generation=generate(workspace,board);
     const project={
       ...createProject(name,board,Blockly.serialization.workspaces.save(workspace),generation,created.current),
-      circuit,activePart:currentKey,sketches,
+      circuit,activePart:currentKey,sketches,folder,
       hybrid:hybrid&&pairKey?{...hybrid,key:pairKey,code:sourceFor(pairKey)}:undefined,
       code:draft ?? generation.code,
       view:mode,
     };
-    if(draft!==undefined) project.requiredLibraries=cppLibraries(draft);
+    if((draft!==undefined||folder)&&result) project.requiredLibraries=result.libraries;
     return project;
   }
 
-  // A WebView may close without an unload event. Commit edits synchronously,
-  // and capture any queued Blockly changes when leaving the page.
+  // Coalesce typing and drag edits. Flush pending changes on exit.
+  const unsavedSince=useRef(0);
   useLayoutEffect(() => {
     const workspace = canvas.current;
     if (!workspace || !revision || (session.warning && !changeCounter.current)) return;
+    let live=true,complete=false;
     const persist = () => {
+      if(complete)return true;
       try {
         saveSession(snapshotProject(workspace), dirty);
+        complete=true;
         return true;
       } catch (failure) {
         setError('Autosave failed. Save your project manually. ' + message(failure));
         return false;
       }
     };
-    persist();
+    unsavedSince.current||=performance.now();
+    const timer=window.setTimeout(()=>{
+      unsavedSince.current=0;
+      try{
+        saveBackground(snapshotProject(workspace),dirty,error=>{
+          if(!live)return;
+          complete=!error;
+          if(error)setError('Project storage · '+message(error));
+        });
+      }catch(e){setError('Autosave failed. '+message(e));}
+    },Math.max(0,Math.min(380,2000-performance.now()+unsavedSince.current)));
     const closing = (event: BeforeUnloadEvent) => {
       if (!persist() && dirty) event.preventDefault();
     };
@@ -757,11 +915,12 @@ void loop() {
     window.addEventListener('pagehide', persist);
     document.addEventListener('visibilitychange', hidden);
     return () => {
+      live=false;clearTimeout(timer);
       window.removeEventListener('beforeunload', closing);
       window.removeEventListener('pagehide', persist);
       document.removeEventListener('visibilitychange', hidden);
     };
-  }, [revision,layout,mode,board,currentKey,sketches,hybrid,draft,name,dirty,projectEpoch,session]);
+  }, [revision,layout,mode,board,currentKey,sketches,hybrid,draft,folder,name,dirty,projectEpoch,session]);
 
   async function save(as: boolean, circuit=layout) {
     const workspace = canvas.current;
@@ -816,7 +975,9 @@ void loop() {
     setError('');
     setCompiled(null);
     if(!simulating)sim.invalidateFirmware();
+    setStaleDiagnostics(false);
     setTab('build');
+    setAttempt({key:currentKey,source:current.code??'',folder});
     collapse(false);
     if (!current.code) {
       setBuildLog(current.diagnostics.map(({ severity, message: detail }) => `${severity}: ${detail}`).join('\n'));
@@ -836,10 +997,10 @@ void loop() {
         if(line.includes('Checking '))setCompileProgress(10);
         if(line.includes('Compiling '))setCompileProgress(25);
         if(line.includes('Sketch uses '))setCompileProgress(90);
-      });
+      },folder);
       request.signal.throwIfAborted();
       setCompileProgress(100);
-      setCompiled({ board, source: current.code, build: built });
+      setCompiled({ board, source: current.code, folder, build: built });
       setBuildLog((previous) => capped(previous, `\nBuild succeeded. Firmware files\n${built.artifacts.join('\n')}\n`));
       setStatus('Build succeeded');
       return built;
@@ -860,8 +1021,7 @@ void loop() {
   }
 
   async function simulationFirmware() {
-    const current = compiled && compiled.board === board && compiled.source === result?.code;
-    const build = current ? compiled.build : await compile(true);
+    const build = isCurrent && compiled ? compiled.build : await compile(true);
     return build?.unoHex;
   }
 
@@ -869,7 +1029,7 @@ void loop() {
     if (!canUpload || locked || sim.starting) return;
     const startedAt=changeCounter.current;
     // Upload always belongs to the source and target currently selected.
-    const ready=compiled && compiled.source===result?.code && compiled.board===board ? compiled.build : await compile();
+    const ready=isCurrent && compiled ? compiled.build : await compile();
     if(!ready) return;
     if(changeCounter.current!==startedAt) {
       setStatus('Project changed during compilation. Click Upload to build the latest code.');
@@ -905,6 +1065,7 @@ void loop() {
   const portPlaceholder = !desktop ? 'Windows app only'
     : portBusy ? 'Detecting ports…' : ports.length ? 'Select a port' : 'No ports detected';
   const core = toolchain?.[board==='unoWifi'?'unoWifi':isUnoFamily(board)?'uno':'esp32'];
+  const libraryHeaders=useLibraryHeaders(board,libraryRevision,core,mode==='code');
   const install = board==='unoWifi'?'arduino-cli core update-index\narduino-cli core install arduino:renesas_uno':isUnoFamily(board) ? 'arduino-cli core update-index\narduino-cli core install arduino:avr'
     : `arduino-cli core update-index --additional-urls ${espIndex}\narduino-cli core install esp32:esp32 --additional-urls ${espIndex}`;
 
@@ -912,7 +1073,10 @@ void loop() {
     : core ? boards[board].core + ' ' + core : toolchain ? 'Board core missing' : 'Toolchain unavailable';
   const locked = fileBusy || !!busy;
   const active=dc||sim.running;
-  const sdk=useEspPreparation(board==='unoWifi'?'esp32':board,result?.code??'',toolchain?.esp32,
+  const sdkHeaders=useMemo(()=>codeIndex?.libraries(fileSymbols.headers)??
+    (sourceText===result?.code?fileSymbols.headers:sketchSymbols(result?.code??'').headers),
+    [codeIndex,fileSymbols,sourceText,result?.code]);
+  const sdk=useEspPreparation(board==='unoWifi'?'esp32':board,sdkHeaders,toolchain?.esp32,
     !!(locked||active||sim.starting||sim.preparing==='Preparing firmware…'||librariesOpen||pairOpen));
   const issue=circuitIssues.find(note=>!note.warning);
   const visibleParts=Object.keys(layout.parts).filter(k=>!layout.parts[k].hidden).map(kindOf);
@@ -951,7 +1115,7 @@ void loop() {
   if(sim.error)problems.push({source:'Simulation',message:sim.error,action:buildOutput});
   if(error)problems.push({source:'Workspace',message:error,action:inspect});
   if(toolError)problems.push({source:'Toolchain',message:toolError,action:buildOutput});
-  if(status==='Build failed'||status==='Upload failed'){
+  if(!outdated&&(status==='Build failed'||status==='Upload failed')){
     const uploadFailed=status==='Upload failed';
     const lines=(uploadFailed?uploadLog:buildLog).split('\n');
     const message=lines.find(line=>/fatal|error:|failed to|exceeds available/i.test(line))||lines.filter(Boolean).at(-1)||status;
@@ -960,6 +1124,8 @@ void loop() {
   if(placementHint)problems.push({source:'Board',message:placementHint,action:inspect,warning:true});
   const problemCount=problems.filter(p=>!p.warning).length;
   const commands:Command[]=[
+    {label:'Preferences',run:()=>setExtraDialog('settings')},
+    {label:'Version history',run:()=>setExtraDialog('history'),disabled:locked},
     {label:'Open project',run:openProject,disabled:locked},
     {label:'Save project',run:()=>save(false),shortcut:'Ctrl+S',disabled:locked},
     {label:'Save project as…',run:()=>save(true),shortcut:'Ctrl+Shift+S',disabled:locked},
@@ -968,21 +1134,41 @@ void loop() {
     {label:'Code editor',run:()=>openMode('code')},
     {label:'Search components',shortcut:'Ctrl+K',run:()=>{openMode('circuit');changePanel('library');requestAnimationFrame(()=>document.querySelector<HTMLInputElement>('.components input[type=search]')?.focus());}},
     inspect,{label:'Diagnostics',run:()=>setStudioDialog('diagnostics')},
+    {label:focus?'Exit focus mode':'Focus mode',run:toggleFocus},
     {label:'Serial monitor',run:()=>{if(benchOpen)showCircuitSerial(true);else showOutput('serial');}},
     {label:'Web preview',run:()=>{openMode('circuit');setPreview('visible');}},
     {label:'Compile sketch',run:()=>compile(),disabled:!desktop||locked||sim.starting},
     buildOutput,{label:active||sim.starting?'Stop simulation':'Run simulation',run:toggleRun,disabled:cannotRun},
     {label:pauseLabel,run:()=>sim.setPaused(!sim.paused),disabled:!active||sim.starting},
+    {label:'Step simulation 20 ms',run:sim.stepFrame,disabled:!sim.canStep,shortcut:options.keys.step},
     {label:'Restart simulation',run:restartRun,disabled:!active||sim.starting||locked},
   ];
+  useEffect(()=>{
+    function action(e:KeyboardEvent){
+      if(!e.defaultPrevented&&!e.altKey&&!e.isComposing&&(e.ctrlKey||e.metaKey)&&e.shiftKey&&e.key.toLowerCase()==='f'&&!document.querySelector('dialog[open]')){
+        e.preventDefault();if(!e.repeat)toggleFocus();return;
+      }
+      if(e.repeat||e.defaultPrevented||e.metaKey||e.ctrlKey||e.shiftKey||e.altKey||e.isComposing||document.querySelector('dialog[open]'))return;
+      const match=(Object.keys(options.keys) as KeyAction[]).find(k=>options.keys[k]===e.key);
+      if(!match)return;
+      e.preventDefault();
+      if(match==='step'&&sim.canStep)sim.stepFrame();
+      if(match==='run'&&!cannotRun)toggleRun();
+      if(match==='compile'&&desktop&&!locked&&!sim.starting)void compile();
+      if(match==='pause'&&active&&!sim.starting)sim.setPaused(!sim.paused);
+    }
+    window.addEventListener('keydown',action);
+    return ()=>window.removeEventListener('keydown',action);
+  });
   return (
-    <main>
+    <main data-guides={options.guides} style={{'--editor-size':options.font+'px'} as React.CSSProperties}>
+      {extraDialog&&<Preferences mode={extraDialog} options={options} change={setOptions} restore={restoreVersion} close={()=>setExtraDialog(undefined)}/>}
       {studioDialog&&<StudioDialog key={studioDialog} mode={studioDialog} problems={problems} commands={commands} close={()=>setStudioDialog(undefined)}/>}
       <header className="topbar">
         <div className="identity">
           <img className="logo" src="/pinflow.svg" alt="" width="29" height="29" />
           <strong>PinFlow</strong>
-          <ProjectMenu updates={()=>showUpdates(true)} name={name} rename={v=>{setName(v);changed();}} dirty={dirty} locked={locked} restorePrevious={restorePrevious}
+          <ProjectMenu preferences={()=>setExtraDialog('settings')} history={()=>setExtraDialog('history')} updates={()=>showUpdates(true)} name={name} rename={v=>{setName(v);changed();}} dirty={dirty} locked={locked} restorePrevious={restorePrevious}
             exportPack={exportPack} importPack={()=>packInput.current?.click()}
             create={newProject} open={openProject} recover={!partCount(layout)?recoverCircuit:undefined} example={loadExample} save={save} />
           <input type="file" accept=".pinflowpack" hidden ref={packInput} onChange={importPack}/>
@@ -1018,8 +1204,10 @@ void loop() {
               {active&&<>
                 <button disabled={locked||sim.starting} onClick={restartRun}><RefreshCw/>Restart simulation</button>
                 <strong>{sim.realtime?'Speed · ESP32 real time':'Simulation speed'}</strong>
-                <div className="sim-rates">{[.25,.5,1,2].map(speed=><button key={speed} disabled={sim.realtime} aria-pressed={speed===sim.speed}
+                <div className="sim-rates">{[.1,.25,.5,1,2].map(speed=><button key={speed} disabled={sim.realtime} aria-pressed={speed===sim.speed}
                   onClick={()=>sim.setSpeed(speed)}>{speed}×</button>)}</div>
+                <button disabled={!sim.canStep} onClick={e=>{e.stopPropagation();sim.stepFrame();}}
+                  title={sim.realtime?'ESP32 runs in real time':'Pause to step one frame'}>Step 20 ms <kbd>{options.keys.step}</kbd></button>
               </>}
               {multiple&&<><strong>{tabLabel(currentKey)}</strong>
               <button disabled={!desktop||dc||locked||missingBoard||sim.keys.includes(currentKey)||!!sim.unavailable}
@@ -1036,7 +1224,7 @@ void loop() {
       {confirmation}
       {desktop&&<ReleaseNotice open={updates} blocked={dirty||locked||active||sim.starting} review={()=>showUpdates(true)} close={()=>showUpdates(false)}/>}
       {librariesOpen && <Suspense fallback={null}><LibraryManager close={()=>setLibrariesOpen(false)} required={result?.libraries??[]}
-        architecture={boards[board].core.split(':')[1]} onInstalled={()=>{setCompiled(null);sim.invalidateFirmware();sdk.invalidate();}}/></Suspense>}
+        architecture={boards[board].core.split(':')[1]} onInstalled={()=>{setLibraryRevision(n=>n+1);setCompiled(null);sim.invalidateFirmware();sdk.invalidate();}}/></Suspense>}
 
       {legacy && <div className="circuit-recovery" role="status">
         <span>This file has no circuit. {legacy.backup?'The last local design may belong to another project.':'No local design is available.'}</span>
@@ -1055,7 +1243,8 @@ void loop() {
         <button className="quiet" aria-label="Dismiss" onClick={()=>error?setError(''):sim.clearError()}><X /></button></div>}
 
       <div className="web-layout" hidden={!benchOpen}>{(benchOpen||sim.running||sim.starting||sim.cameras.length>0) && <Suspense fallback={<div style={{flex:1}}>Loading circuit…</div>}>
-        <Bench rate={active?sim.rate:1} restartId={restartId} visible={benchOpen} air={sim.air} session={circuitSession} confirmAction={confirmAction} saveProject={locked?undefined:save} cameras={sim.cameras} cameraControl={key=>{
+        <Bench quality={options.quality} setQuality={quality=>setOptions(old=>({...old,quality}))} alignment={options.alignment}
+          rate={active?sim.rate:1} clock={sim.latest?.ms} restartId={restartId} visible={benchOpen} air={sim.air} session={circuitSession} confirmAction={confirmAction} saveProject={locked?undefined:save} cameras={sim.cameras} cameraControl={key=>{
           const rover=roverPreview(sources[key]??'',roverSketch);
           if(!rover&&sources[key]?.trim()!==cameraSketch.trim())return;
           const port=sim.portFor(key);
@@ -1076,24 +1265,34 @@ void loop() {
       <div hidden={benchOpen && !circuitSerial} className={benchOpen?'circuit-terminal':'workspace'+(showInspector?' with-inspector':'')+(showLibrary?'':' no-library')}>
         <aside className="library" aria-label="Library" hidden={benchOpen || !showLibrary}>
           {mode==='blocks' && <BlockLibrary ws={canvas.current} focus={focusBlock} />}
-          {mode==='code' && <CodeLibrary filename={filename} code={result?.code ?? ''} />}
+          {mode==='code' && <CodeLibrary filename={activeFilename} symbols={fileSymbols} folder={folder} choose={setOpenPath} />}
         </aside>
         <div className="work-area">
           <section className="stage" aria-label="Editor" hidden={benchOpen}>
             <Editor project={name} target={board} board={tabLabel(currentKey)} viewCode={()=>openMode('code')} onReady={onReady} active={mode==='blocks'} revision={revision} />
-            {mode==='code' && <Source key={currentKey} sketchKeys={keys} current={currentKey} select={switchSketch}
+            {mode==='code' && <Source sessions={documents} key={JSON.stringify([projectEpoch,importRevision,currentKey,extra===undefined?'':activeFilename])} sketchKeys={keys} current={currentKey} select={switchSketch}
+              output={collapsed&&<>
+                <button className="quiet" aria-label="Show output" title="Show output" onClick={()=>collapse(false)}>
+                  <Terminal/>Output<ChevronUp/>
+                </button>
+                {isCurrent&&<span className="passed"><CircleCheck/>Build passed</span>}
+              </>}
+              mainCode={result?.code??''} manage={manageSource} log={stale?'':buildLog} jump={jumpToBuild} showHelp={options.help}
+              board={board} {...libraryHeaders} symbols={fileSymbols} helpers={codeIndex?.helpers}
+              folder={folder} choose={setOpenPath} openFolder={openFolder}
               running={sim.keys} locked={locked} reset={()=>sim.resetBoard(currentKey)}
               run={runTab} disabled={!desktop||locked||dc||!result?.code?.trim()||!mountedKeys.includes(currentKey)}
-              filename={filename} code={result?.code ?? ''} blocks={openBlocks} edit={editCode} pending={draft!==undefined} />}
+              filename={activeFilename} code={extra??result?.code??''} blocks={openBlocks} edit={editCode} pending={draft!==undefined} />}
           </section>
 
-          <section className={benchOpen?'panels serial':'panels'+(collapsed?' folded':'')+(tab==='serial'?' serial':'')} aria-label="Outputs">
+          <section className={benchOpen?'panels serial':'panels'+(collapsed?' folded':'')+(tab==='serial'?' serial':'')} aria-label="Outputs" hidden={mode==='code'&&collapsed}>
             <OutputDivider />
             <div className="tabs" role="tablist" aria-label="Output tabs" hidden={benchOpen}>
               <Terminal aria-hidden="true" />
               {tabs.map(([key,label])=><button key={key} id={'tab-'+key} role="tab" aria-controls={'panel-'+key}
                 aria-selected={!collapsed && key===tab} onClick={()=>{setTab(key);collapse(false);}}>{label}{key==='serial'&&sim.running&&keys.length>1?' · '+tabLabel(runKey):''}</button>)}
               {isCurrent && <span className="passed"><CircleCheck />Build passed</span>}
+              {outdated&&!busy&&<span className="outdated-build" title="Code has changed since the last compilation">Previous build</span>}
               <button className="fold" aria-label={collapsed?'Show output':'Hide output'} onClick={()=>collapse(!collapsed)}>
                 {collapsed?<ChevronUp />:<ChevronDown />}</button>
             </div>
@@ -1103,7 +1302,7 @@ void loop() {
                 {note.blockId ? <button className="text-button" onClick={()=>focusBlock(note.blockId!)}>{note.message}</button> : note.message}
               </li>)}</ul>}
               {busy==='compile'&&<div className="compile-progress" role="status"><progress aria-label="Estimated compilation progress" value={compileProgress} max={100}/><span>{compileProgress}% · Estimated build stage</span></div>}
-              <pre className="console-body" tabIndex={0}>{buildLog || toolError ||
+              <pre className="console-body" tabIndex={0}>{buildLog?stale?buildLog:<BuildLog log={buildLog} main={folder?.main??filename} folder={folder} jump={jumpToBuild}/>:toolError ||
                 (!desktop ? 'Use the Windows app to compile, upload and simulate.' : toolchain && !core ? install :
                   errors.length ? 'Resolve the errors above before compiling.' : 'Ready to compile for '+boards[board].name+'.')}</pre>
             </div>
@@ -1185,9 +1384,9 @@ void loop() {
             <button aria-label="Arduino Library Manager" title={desktop?'Arduino Library Manager':'Open the Windows app to manage Arduino libraries'}
               disabled={!desktop||locked||sim.starting} onClick={()=>setLibrariesOpen(true)}><LibraryBig/><span>Libraries</span></button>
         {(mountedKeys.length>1||hybrid)&&<button aria-pressed={sim.keys.length>1} title="Manage board simulations" onClick={()=>{setPairOpen(true);pairDialog.current?.showModal();}}><Link2/>Hybrid</button>}
-        <div className="status" role="status" title={placementHint || status || sim.unavailable || 'Ready'}>
+        <div className="status" role="status" title={placementHint || buildStatus || sim.unavailable || 'Ready'}>
           <i className={active?'dot lit':'dot'} />
-          <span className="truncate">{active&&sim.paused?'Paused':dc?'DC simulation · No code':sim.keys.length>1?sim.runningKeys.length+'/'+sim.keys.length+' running · '+(sim.link||sim.phase):sim.running&&keys.length>1?tabLabel(runKey)+' running':sim.running&&board==='unoWifi'?'UNO R4 · Compatibility mode':sim.latest?.esp?'ESP32 firmware · QEMU':sim.running?'Simulation running':sim.starting?sim.phase||'Preparing simulation…':placementHint||sim.preparing||sdk.status||status||'Ready'}</span>
+          <span className="truncate">{active&&sim.paused?'Paused':dc?'DC simulation · No code':sim.keys.length>1?sim.runningKeys.length+'/'+sim.keys.length+' running · '+(sim.link||sim.phase):sim.running&&keys.length>1?tabLabel(runKey)+' running':sim.running&&board==='unoWifi'?'UNO R4 · Compatibility mode':sim.latest?.esp?'ESP32 firmware · QEMU':sim.running?'Simulation running':sim.starting?sim.phase||'Preparing simulation…':placementHint||sim.preparing||(outdated&&buildStatus)||sdk.status||buildStatus||'Ready'}</span>
           {sim.latest && (!showInspector || mode === 'circuit') && <code>{elapsed(sim.latest.ms)}</code>}
         </div>
         <button className={'health '+(problemCount?'problem':problems.length?'warning':'')} aria-label="Diagnostics" title={problems.length?problems.map(p=>p.message).join('\n'):'Diagnostics · No issues reported'} onClick={()=>setStudioDialog('diagnostics')}>
@@ -1200,7 +1399,7 @@ void loop() {
           <label className="board-picker"><Cpu /><select title={boards[board].name} aria-label="Board" value={board} disabled={locked||!!peer||sim.starting} onChange={e=>{
             const id=e.target.value as BoardId;
             const key=boardKey(layout,id)??defaultKey(id);
-            if(keys.includes(key)||keys.length>1||mountedKeys.length||hasSketch(code))switchSketch(key,mode);
+            if(keys.includes(key)||keys.length>1||mountedKeys.length||folder||hasSketch(code))switchSketch(key,mode);
             else {setPart(key);setBoard(id);setPin(isUnoFamily(id)?'13':'2');setStatus('');setBuildLog('');setUploadLog('');changed();}
           }}>{supportedBoards.map(id=><option key={id} value={id}>{boards[id].name}</option>)}</select></label>
           {board==='nano'&&<label title="Nano upload profile"><select aria-label="Nano bootloader" disabled={locked}
@@ -1216,6 +1415,7 @@ void loop() {
           <button title="Refresh ports" aria-label="Refresh ports" onClick={refreshPorts} disabled={!desktop||locked||connected||portBusy}>
             <RefreshCw className={portBusy?'spin':''} /></button>
           <Appearance />
+          <button title={(focus?'Exit focus mode':'Focus mode')+' (Ctrl+Shift+F)'} aria-label="Focus mode" aria-pressed={!!focus} onClick={toggleFocus}><Scan/></button>
           <button title="Toggle inspector" aria-label="Toggle inspector" aria-pressed={benchOpen?!webOpen&&(panel==='part'||panel==='all'):showInspector} onClick={()=>{
             if(benchOpen)changePanel(!webOpen&&(panel==='all'||panel==='part')?'library':'all');
             else toggleInspector(!showInspector);

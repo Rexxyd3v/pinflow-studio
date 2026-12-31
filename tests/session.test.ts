@@ -4,6 +4,18 @@ import {blankProject, saveSession, startSession,previousSession} from '../src/ap
 import {rememberBench, partCount, recoveryBench} from '../src/circuit/bench.ts';
 import {cppWorkspace} from '../src/editor/cppImport.ts';
 import {carExample} from '../src/robotics/car.ts';
+import {unpackSession,packSession} from '../src/app/packSession.ts';
+test('large snapshots round trip Unicode and small snapshots stay compatible',()=>{
+  const json=JSON.stringify({code:'// µs °C '.repeat(310000)});
+  const packed=packSession(json);
+  assert.ok(packed.length<json.length);
+  assert.equal(unpackSession(packed),json);
+  assert.equal(packSession('{}'),'{}');
+  assert.throws(()=>unpackSession('pfz1:*'));
+  const corrupted=Buffer.from(packed.slice(5),'base64');
+  corrupted[corrupted.length-1]^=1;
+  assert.throws(()=>unpackSession('pfz1:'+corrupted.toString('base64')),/Damaged autosave/);
+});
 
 function memory(t: import('node:test').TestContext) {
   const previous=Object.getOwnPropertyDescriptor(globalThis,'localStorage');

@@ -24,6 +24,14 @@ The built-in examples range from a blinking LED to a four-axis arm, two- and fou
 
 Build a sketch with blocks or paste Arduino C++ into the editor. PinFlow converts supported statements into visual blocks and keeps other syntax in editable C++ blocks.
 
+In **Code**, choose **Code tools** (…) → **Open code folder** to import a copy of a sketch, including headers and nested `src` files. Select a file in the project tree or the file menu above the editor. Compile and Run use the board's whole sketch. Blocks edits the main file. Saving keeps the files inside the PinFlow project and leaves the original folder untouched.
+
+Type `#` for directives or press **Ctrl+Space** for suggestions. Use the arrow keys and **Enter** or **Tab** to insert a suggestion, or **Esc** to dismiss it. The desktop app reads headers from installed Arduino libraries and the selected board core.
+
+Open **Code tools** (…) to manage project files, apply code to blocks, download the current file, or export all source files as a ZIP. Use **Ctrl+F** to find text, **Ctrl+H** to replace it and **Ctrl+T** to format the active file. Select **Output** to see build results, serial output and upload logs. Click a linked compiler message to jump to its location.
+
+In Circuit, open **Camera views** (Orbit) for the performance monitor and rendering quality. With the arm running, the grip readout shows estimated force per jaw, payload and grip capacity. It also reports why the claw released a box.
+
 | Blocks | Code |
 | --- | --- |
 | ![Visual programming workspace with an LCD sketch and circuit preview](docs/screenshots/blocks.png) | ![Arduino C++ editor with syntax highlighting and a sketch outline](docs/screenshots/code.png) |
