@@ -526,6 +526,7 @@ pub async fn upload_sketch(
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct LibraryEntry {
+    missing: Vec<String>,
     name: String,
     author: String,
     description: String,
@@ -538,13 +539,37 @@ fn field(value: &serde_json::Value, key: &str) -> String {
     value[key].as_str().unwrap_or_default().into()
 }
 
+fn missing_headers(lib:&serde_json::Value)->Vec<String>{
+    let Some(dir)=lib["source_dir"].as_str() else{return vec![]};
+    let base=std::path::Path::new(dir);
+    let mut missing=Vec::new();
+    for header in lib["provides_includes"].as_array().into_iter().flatten().filter_map(|v|v.as_str()){
+        if header.contains(['/', '\\', ':']) || !header.ends_with(".h")&&!header.ends_with(".hpp"){continue;}
+        if !base.join(header).is_file(){missing.push(header.to_owned());}
+    }
+    if lib["name"]=="ArduinoJson" && !base.join("ArduinoJson.h").is_file() && !missing.iter().any(|n|n=="ArduinoJson.h"){
+        missing.push("ArduinoJson.h".into());
+    }
+    missing
+}
+
+#[test]
+fn detect_incomplete_installation(){
+    let dir=tempfile::tempdir().unwrap();
+    let item=serde_json::json!({"source_dir":dir.path(),"name":"ArduinoJson"});
+    assert_eq!(missing_headers(&item),["ArduinoJson.h"]);
+    fs::write(dir.path().join("ArduinoJson.h"),"").unwrap();
+    assert!(missing_headers(&item).is_empty());
+}
+
 fn installed_headers(local: &serde_json::Value) -> Vec<String> {
     let mut headers = std::collections::BTreeSet::new();
     for entry in local["installed_libraries"].as_array().into_iter().flatten() {
         let lib = &entry["library"];
         let includes = lib["provides_includes"].as_array().map(Vec::as_slice).unwrap_or_default();
         if !includes.is_empty() {
-            headers.extend(includes.iter().filter_map(|h| h.as_str().map(str::to_owned)));
+            let missing=missing_headers(lib);
+            headers.extend(includes.iter().filter_map(|h| h.as_str().map(str::to_owned)).filter(|h|!missing.contains(h)));
         } else if let Some(dir) = lib["source_dir"].as_str() {
             // Some libraries (e.g. ArduinoJson) omit provides_includes. Only
             // discover actual top-level headers, never guess from package names.
@@ -563,6 +588,32 @@ fn installed_headers(local: &serde_json::Value) -> Vec<String> {
     }).collect()
 }
 
+// CLI --fqbn can omit a legacy library whose architecture metadata is
+// incomplete even though GCC resolves it from the sketchbook.
+fn include_legacy_headers(local:&mut serde_json::Value, root:&Path) {
+    let Ok(dirs)=fs::read_dir(root) else{return};
+    let Some(entries)=local["installed_libraries"].as_array_mut() else{return};
+    for dir in dirs.flatten(){
+        let path=dir.path();
+        if !dir.file_type().is_ok_and(|kind|kind.is_dir()) ||
+           path.join("src").is_dir() || !path.join("library.properties").is_file(){continue;}
+        if entries.iter().any(|e|e["library"]["install_dir"].as_str().map(Path::new)==Some(path.as_path())){continue;}
+        entries.push(serde_json::json!({"library":{"source_dir":path}}));
+    }
+}
+
+#[test]
+fn unlisted_legacy_headers_are_checked_on_disk(){
+    let folder=tempfile::tempdir().unwrap();
+    let lib=folder.path().join("LiquidCrystal_I2C");
+    fs::create_dir(&lib).unwrap();
+    fs::write(lib.join("library.properties"),"architectures=all").unwrap();
+    fs::write(lib.join("LiquidCrystal_I2C.h"),"#pragma once").unwrap();
+    let mut list=serde_json::json!({"installed_libraries":[]});
+    include_legacy_headers(&mut list,folder.path());
+    assert_eq!(installed_headers(&list),["LiquidCrystal_I2C.h"]);
+}
+
 #[tauri::command]
 pub async fn library_headers(board: Board) -> Result<Vec<String>, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -572,6 +623,8 @@ pub async fn library_headers(board: Board) -> Result<Vec<String>, String> {
         let bytes = checked_output(&cli, &["lib", "list", "--all", "--fqbn", board.fqbn(), "--json"])
             .or_else(|_| checked_output(&cli, &["lib", "list", "--json"]))?;
         let local = serde_json::from_slice(&bytes).map_err(|error| error.to_string())?;
+        let mut local=local;
+        if let Some(root)=crate::native_cache::user_libraries(){include_legacy_headers(&mut local,&root);}
         Ok::<_, String>(installed_headers(&local))
     }).await.map_err(|error| error.to_string())?
 }
@@ -609,6 +662,8 @@ pub async fn search_libraries(query: String) -> Result<impl Serialize, String> {
                 .map(|item| field(item, "version")).collect()
         };
         let query = query.trim();
+        let missing=|name:&str|installed.iter().map(|i|&i["library"])
+            .filter(|lib|lib["name"].as_str()==Some(name)).flat_map(missing_headers).collect::<Vec<_>>();
         let catalog = if query.is_empty() { serde_json::Value::Null }
             else { parse(&["lib", "search", "--json", "--", query])? };
         let architectures = |value: &serde_json::Value| -> Vec<String> {
@@ -634,7 +689,7 @@ pub async fn search_libraries(query: String) -> Result<impl Serialize, String> {
                     .map(str::to_owned).collect();
                 if !preferred.is_empty() { versions.insert(0, preferred); }
                 results.push(LibraryEntry {
-                    installed: find_installed(&name), name, versions, author: field(latest, "author"),
+                    missing:missing(&name),installed: find_installed(&name), name, versions, author: field(latest, "author"),
                     description: field(latest, "sentence"), architectures: architectures(latest),
                 });
             }
@@ -646,7 +701,7 @@ pub async fn search_libraries(query: String) -> Result<impl Serialize, String> {
                     .any(|header| header.eq_ignore_ascii_case(query));
             if matches && !results.iter().any(|entry| entry.name == name) {
                 results.push(LibraryEntry {
-                    installed: find_installed(&name), name, versions: Vec::new(),
+                    missing:missing_headers(item),installed: find_installed(&name), name, versions: Vec::new(),
                     author: field(item, "author"), description: field(item, "sentence"),
                     architectures: architectures(item),
                 });

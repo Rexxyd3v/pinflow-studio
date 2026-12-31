@@ -91,8 +91,8 @@ export function saveSession(project:SessionProject,dirty:boolean){
 export function saveBackground(project:SessionProject,dirty:boolean,done:(error?:unknown)=>void){
   const seq=++sequence;
   const fallback=()=>{
-    worker?.terminate();worker=undefined;
     if(seq!==sequence)return;
+    worker?.terminate();worker=undefined;
     try{saveSession(project,dirty);done();}catch(error){done(error);}
   };
   try{
@@ -121,18 +121,24 @@ export function saveBackground(project:SessionProject,dirty:boolean,done:(error?
   }catch{fallback();}
 }
 let archived:ReturnType<typeof readSession>|undefined;
+let archiveFailed=false;
 export async function prepareSession(){
+  archived=undefined;
+  archiveFailed=false;
   try{
     const id=localStorage.getItem(historyKey);
     if(id)archived=readSession(await loadVersion(Number(id)));
-  }catch{/* use the last local recovery copy */}
+  }catch{archiveFailed=true;}
 }
 
 export function startSession(): { project: SessionProject; dirty: boolean; warning?: string } {
   if(archived)return archived;
   try {
     const json = localStorage.getItem(sessionKey);
-    if(json)return readSession(json);
+    if(json){
+      const local=readSession(json);
+      return archiveFailed?{...local,dirty:true,warning:'Latest archived autosave could not be opened. Recovered a local copy. Check version history before saving.'}:local;
+    }
     const previous=previousSession();
     if(previous)return {...previous,dirty:true,warning:'Latest autosave was missing. Restored the previous version. Save a new copy.'};
   } catch {
@@ -140,5 +146,5 @@ export function startSession(): { project: SessionProject; dirty: boolean; warni
     if(previous)return {...previous,dirty:true,warning:'Latest autosave was unreadable. Restored the previous version. Save a new copy.'};
     return { project: blankProject(), dirty: false, warning: 'Could not restore the last project. Open a saved file or start a new project.' };
   }
-  return { project: blankProject(), dirty: false };
+  return { project: blankProject(), dirty: false, ...(archiveFailed?{warning:'Archived autosave unavailable. Check project history before editing.'}:{}) };
 }

@@ -12,6 +12,7 @@ export function MotionReadout({scene,monitor,arm,rate,clock,running}:{
 }){
   const [grip,setGrip]=useState<GripReading>();
   const [fps,setFps]=useState(0);
+  const [render,setRender]=useState('');
   const [speed,setSpeed]=useState<number>();
   const sample=useRef(clock);
   sample.current=clock;
@@ -24,6 +25,7 @@ export function MotionReadout({scene,monitor,arm,rate,clock,running}:{
       if(arm)setGrip(data.grip);
       if(!monitor)return;
       setFps(data.fps);
+      setRender(data.submissionMs.toFixed(1)+' ms CPU · '+data.calls+' draws · '+Math.round(data.triangles/1000)+'k triangles');
       const now=performance.now(),ms=sample.current;
       if(now-start>=1000){
         setSpeed(running&&ms!==undefined&&previous!==undefined&&ms>=previous?(ms-previous)/(now-start):undefined);
@@ -38,6 +40,7 @@ export function MotionReadout({scene,monitor,arm,rate,clock,running}:{
     {monitor&&<div><b>{fps?fps+' FPS':'Idle'}</b>
       <span>{!running?'Stopped':!rate?'Paused':speed===undefined?'Target '+rate+'×':speed.toFixed(2)+'× / '+rate+'× target'}</span>
     </div>}
+    {monitor&&render&&<div title="Last 3D scene submission on the CPU. Excludes GPU and simulation time.">{render}</div>}
     {arm&&grip&&<div>
       <b>Grip</b>
       {grip.held>=0?<><span>{grip.force.toFixed(2)} N per jaw</span>

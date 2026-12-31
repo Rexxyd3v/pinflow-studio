@@ -11,13 +11,13 @@ export function projectZip(folder:SketchFolder,code:string){
 }
 
 export function compilerLocation(line:string,main:string,folder?:SketchFolder){
-  const clean=line.replace(/\x1b\[[0-9;]*m/g,'').replaceAll('\\','/');
+  const clean=line.replace(/^\s*(?:In file included from|from)\s+/i,'').replace(/\x1b\[[0-9;]*m/g,'').replaceAll('\\','/');
   const parts=clean.match(/^(.+?\.(?:ino|cpp|cc|cxx|c|s|h|hh|hpp|hxx|inl|inc|tpp)):(\d+)(?::(\d+))?(?=[:,\s]|$)/i);
   if(!parts||!Number(parts[2]))return;
-  const origin=parts[1].trim().toLowerCase();
+  const origin=parts[1].trim().toLowerCase().replace(/^\.\//,'');
   const files=folder?folderPaths(folder):[main];
   const external=/(?:^|\/)(?:libraries|packages|cores|variants)\//.test(origin);
-  const staged=origin.match(/(?:^|\/)(?:pinflowsketch|simulation|sketch)\/(.+)$/)?.[1];
+  const staged=origin.match(/(?:^|\/)(?:pinflowsketch|simulation|sketch)\/(.+)$/)?.[1]?.replace(/^\.\//,'');
   if(external&&!staged&&!files.some(f=>origin===f.toLowerCase()))return;
   // Absolute paths from vendor include trees can share a header basename.
   const fromFolder=folder&&origin.split('/').at(-2)===folder.name.toLowerCase();

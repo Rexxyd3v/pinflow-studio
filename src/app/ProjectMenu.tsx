@@ -68,11 +68,15 @@ function Flyout({label, children, close}: {label:string; children:ReactNode; clo
 function Examples({choose, locked}: {choose:Props['example']; locked:boolean}) {
   const [open,setOpen]=useState(false);
   const [group,setGroup]=useState('');
+  const [search,setSearch]=useState('');
+  const query=search.trim().toLowerCase();
+  const results=exampleGroups.flatMap(([category,entries])=>entries.map(([id,label])=>({category,id,label})))
+    .filter(({category,id,label})=>query.split(/\s+/).every(word=>(category+' '+label+' '+id).toLowerCase().includes(word)));
   const pending=useRef<number | undefined>(undefined);
   const lastX=useRef(0);
   const cancelPending=()=>window.clearTimeout(pending.current);
   useEffect(()=>cancelPending,[]);
-  const close=()=>{cancelPending();setOpen(false);setGroup('')};
+  const close=()=>{cancelPending();setOpen(false);setGroup('');setSearch('')};
   function branch(name:string,expanded:boolean,show:()=>void,hide:()=>void,icon?:ReactNode){
     return <button className="quiet" aria-expanded={expanded} disabled={locked}
       onPointerEnter={e=>{
@@ -113,7 +117,14 @@ function Examples({choose, locked}: {choose:Props['example']; locked:boolean}) {
   }}>
     {branch('Examples',open,()=>setOpen(true),close,<BookOpen/>)}
     {open&&<Flyout label="Examples" close={close}>
-      {exampleGroups.map(([name,entries])=><Fragment key={name}>
+      <input type="search" aria-label="Search examples" placeholder="Search examples" value={search}
+        onChange={e=>{setSearch(e.target.value);setGroup('')}}
+        onKeyDown={e=>{
+          if(e.key==='ArrowLeft'||e.key==='ArrowRight')e.stopPropagation();
+          if(e.key==='Enter'&&query&&results.length&&!locked){e.preventDefault();choose(results[0].id)}
+        }}/>
+      {query&&!results.length&&<small role="status">No matching examples</small>}
+      {query?results.map(({id,label})=><button className="quiet" key={id} disabled={locked} onClick={()=>choose(id)}>{label}</button>):exampleGroups.map(([name,entries])=><Fragment key={name}>
         {branch(name,group===name,()=>setGroup(name),()=>setGroup(''))}
         {group===name&&<Flyout label={name} close={()=>setGroup('')}>
           {entries.map(([id,label])=><button className="quiet" key={id} disabled={locked} onClick={()=>choose(id)}>{label}</button>)}

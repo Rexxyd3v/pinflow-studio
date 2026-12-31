@@ -45,6 +45,15 @@ test('ESP-NOW preserves binary payloads, checks channel and reports unicast fail
   emit('a','nowSend|ffffffffffff|ff');assert.equal(read('a'),'nowSent|ffffffffffff|1');assert.equal(read('b'),'');
   air.remove('b');all('a');emit('a','nowSend|'+b.mac+'|ff');assert.equal(read('a'),'nowSent|'+b.mac+'|0');
 });
+test('disconnect discards undelivered BLE writes before a reconnect',()=>{
+  const {air,emit,all}=setup();const a=air.devices.get('a')!;
+  emit('a','ble|Sensor');emit('a','char|0|ffe0|ffe1|7|');emit('a','advertise');
+  emit('b','bleConnect|1|'+a.mac);all('a');all('b');
+  emit('b','bleWrite|3|0|007cff');
+  assert.equal(a.queue.length,1);
+  air.remove('b');
+  assert.ok(!all('a').some(text=>text.startsWith('centralWrite|')));
+});
 test('BLE central discovers a server, reads/writes binary characteristics, subscribes and disconnects',()=>{
   const {air,emit,read,all}=setup();const a=air.devices.get('a')!,b=air.devices.get('b')!;
   emit('a','ble|Sensor');emit('a','char|0|ffe0|ffe1|7|');emit('a','advertise');

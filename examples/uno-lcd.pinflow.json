@@ -113,6 +113,55 @@
       ]
     }
   },
+  "circuit": {
+    "parts": {
+      "uno": {
+        "x": -58,
+        "z": 0
+      },
+      "lcd": {
+        "x": 55,
+        "z": 0
+      },
+      "breadboard": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "led": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      },
+      "resistor": {
+        "x": 0,
+        "z": 0,
+        "hidden": true
+      }
+    },
+    "wires": [
+      {
+        "a": "GND",
+        "b": "LCD GND",
+        "color": "#303239"
+      },
+      {
+        "a": "5V",
+        "b": "LCD VCC",
+        "color": "#e43738"
+      },
+      {
+        "a": "A4",
+        "b": "LCD SDA",
+        "color": "#159569"
+      },
+      {
+        "a": "A5",
+        "b": "LCD SCL",
+        "color": "#eaa615"
+      }
+    ]
+  },
   "pinConfiguration": {},
   "requiredLibraries": [
     "Wire",

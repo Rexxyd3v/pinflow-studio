@@ -53,6 +53,8 @@ export function calculator(rows:string[][]){
             if(!Number.isFinite(n))continue;
             sum+=n;count++;min=Math.min(n,min);max=Math.max(n,max);
           }
+          if(!count&&(t==='AVG'||t==='AVERAGE'))throw Error('#DIV/0!');
+          if(!count)return 0;
           return t==='COUNT'?count:t==='SUM'?sum:t==='MIN'?min:t==='MAX'?max:sum/count;
         }
         const ref=address(t);
@@ -62,7 +64,7 @@ export function calculator(rows:string[][]){
         let n=primary();
         while(tokens[i]==='*'||tokens[i]==='/'){
           const op=tokens[i++],b=primary();
-          if(op==='/'&&!b)throw Error('#DIV/0!');
+          if(op==='/'&&b===0)throw Error('#DIV/0!');
           n=op==='*'?n*b:n/b;
         }
         return n;

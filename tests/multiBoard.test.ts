@@ -71,6 +71,18 @@ test('same-model UART0 is isolated and requires wired returns',()=>{
   }
 });
 
+test('three boards keep rapid independent pin changes synchronized through repeated transitions',()=>{
+  const {wire,run,boards}=setup(['uno','espDev','espDev2']);
+  wire('ESP D23','D4');wire('ESP2 D23','D5');
+  wire('ESP GND1','GND');wire('ESP2 GND1','GND 1');
+  for(let i=0;i<1000;i++){
+    boards[1].state.esp!.gpio[23]=i&1?'high':'low';
+    boards[2].state.esp!.gpio[23]=i&2?'high':'low';
+    const pins=run().ports.get('uno')!.digital.nets;
+    assert.equal(pins.find(n=>n.pins.includes(4))?.level,!!(i&1));
+    assert.equal(pins.find(n=>n.pins.includes(5))?.level,!!(i&2));
+  }
+});
 test('an Uno and two ESP32s share voltage and keep identical GPIO numbers independent',()=>{
   const {wire,run,boards}=setup(['uno','espDev','espDev2']);
   wire('ESP D23','D4');wire('ESP2 D23','D5');

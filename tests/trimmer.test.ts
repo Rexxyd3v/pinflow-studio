@@ -92,7 +92,11 @@ test('opening a legacy file or clearing the canvas preserves a recoverable circu
     else Reflect.deleteProperty(globalThis,'localStorage');
   });
   assert.equal(recoveryBench(),undefined);
-  const legacy=parseProject(readFileSync(new URL('../examples/uno-led-blink.pinflow.json',import.meta.url),'utf8'));
+  const blink=readFileSync(new URL('../examples/uno-led-blink.pinflow.json',import.meta.url),'utf8');
+  assert.ok(parseProject(blink).circuit?.parts.led);
+  const oldFile=JSON.parse(blink);
+  delete oldFile.circuit;
+  const legacy=parseProject(JSON.stringify(oldFile));
   assert.equal(legacy.circuit,undefined);
   rememberBench(divider(40));
   rememberBench(emptyBench());

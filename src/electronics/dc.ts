@@ -13,7 +13,7 @@ import {trackInputs} from '../robotics/lineTrack.ts';
 import {resistance as equivalentResistance} from './instruments.ts';
 import {boardProtection,routedOhms,pwmRipple,spread,thermalStep,wireTemperature} from './physicalEffects.ts';
 import {silence,bridgeLoad,coilResistance,type AudioLoad} from './speaker.ts';
-import {cellVoltage,initialCapacity,pinLoads,filteredPwm} from './electronics.ts';
+import {cellVoltage,cellResistance,initialCapacity,pinLoads,filteredPwm} from './electronics.ts';
 import {wireRoutes} from '../simulation/i2c.ts';
 import {avrWidth,avrName,channelStride,outputMode,avrPin,signals,serialRoutes,type BoardDrive} from '../boards/boardSignals.ts';
 import {stampEsp,readEsp} from '../boards/esp/espCircuit.ts';
@@ -112,6 +112,7 @@ function solvePass(layout:Layout,outputs:number,driven:number,failed:ReadonlySet
   const contacts=new Set<string>();
   const closedKeys=new Set<string>();
   const env=layout.physics;
+  const ambient=env?.room?.temperature??25;
   const protectedBoards:ReturnType<typeof boardProtection>[]=[];
   const clock=charge['$time']??0;
   const sources:string[]=[];
@@ -1203,8 +1204,8 @@ const modules:{key:string;kind:SensorKind;terminal:(n:string)=>string}[]=[];
   const thermal:{key:string;watts:number;temperature:number;limit:number;burned:boolean}[]=[];
   // First-order thermal RCs for representative parts, not manufacturer limits.
   function heat(key:string,watts:number,resistance:number,tau:number,limit:number){
-    const id=key+':temp',old=charge[id]??25;
-    const temperature=charges[id]=thermalStep(old,watts,resistance,tau,dt);
+    const id=key+':temp',old=charge[id]??ambient;
+    const temperature=charges[id]=thermalStep(old,watts,resistance,tau,dt,ambient);
     const burned=temperature>=limit||failed.has(key);
     if(burned)charges[key+':burned']=1;
     thermal.push({key,watts,temperature,limit,burned});
@@ -1267,7 +1268,7 @@ const modules:{key:string;kind:SensorKind;terminal:(n:string)=>string}[]=[];
     if(kind==='diode'&&!failed.has(key))heat(key,Math.abs(reading.volts*reading.ma)/1000,p.diode==='1N4148'?300:70,12,150);
     if(kind==='buck'||kind==='boost'){
       const id=key+':'+kind+'Temp',loss=Math.max(0,(reading.inputMa??current(key))*reading.volts-(reading.output??0)*reading.ma)/1000;
-      const temp=reading.temperature=charges[id]=thermalStep(charge[id]??25,loss,48,28,dt);
+      const temp=reading.temperature=charges[id]=thermalStep(charge[id]??ambient,loss,48,28,dt,ambient);
       charges[key+':hot']=Number(temp>=135||!!charge[key+':hot']&&temp>95);
       if(charge[key+':hot']){next[key]=0;next[key+':load']=0;reading.enabled=false;reading.issue='Thermal shutdown';}
     }
@@ -1299,7 +1300,7 @@ const modules:{key:string;kind:SensorKind;terminal:(n:string)=>string}[]=[];
         for(const q of Object.values(layout.parts))if(!q.hidden&&q.support===key)grams+=q.massGrams??25;
         load=Math.min(100,load+4+grams*.025);
       }
-      charges[key+':rpm']=advanceMotor(reading,charge,dt,jammed?100:load,kind==='conveyor'||!!(p.wheel||p.rearWheel));
+      charges[key+':rpm']=advanceMotor(reading,charge,dt,jammed?100:load,kind==='conveyor'||!!(p.wheel||p.rearWheel),ambient);
       if(jammed&&direction){
         reading.rpm=charges[key+':rpm']=0;
         reading.stalled=true;reading.issue='Blocked · stalled motor';
@@ -1336,19 +1337,19 @@ const modules:{key:string;kind:SensorKind;terminal:(n:string)=>string}[]=[];
     }
     if(isHolder(kind)){
       const capacity=capacityOf(p),id=key+':mah';
-      const start=Math.min(capacity,charge[id]??initialCapacity(p));
+      const start=Math.max(0,Math.min(capacity,charge[id]??initialCapacity(p)));
       reading.remainingMah=charges[id]=Math.min(capacity,Math.max(0,start-(reading.ma<0?reading.ma*.94:reading.ma)*dt/3600));
       reading.soc=100*charges[id]/capacity;
       const pack=kind==='battery'?1:kind==='batteryPair'?2:kind==='batteryTriple'?3:4;
       reading.openCircuitVolts=cellVoltage(start/capacity)*pack;
-      reading.sag=Math.max(0,reading.openCircuitVolts-reading.volts);
+      reading.sag=reading.enabled&&start>0?Math.max(0,reading.openCircuitVolts-reading.volts):0;
       const old=charge[key+':sag']??0;
       charges[key+':sag']=old+(.02*pack*Math.max(0,reading.ma)/1000-old)*(-Math.expm1(-dt/.8));
       const cellStress=Math.max(0,-reading.volts,reading.volts/pack-4.21,Math.abs(reading.ma)/capacity-(reading.ma<0?1:5));
       charges[key+':stress']=Math.max(0,(charge[key+':stress']??0)+dt*(cellStress?cellStress**2:-.5));
       if(charges[key+':stress']>2)charges[key+':burned']=1;
-      heat(key,(reading.ma/1000)**2*.05,24,110,85);
-      if(!start&&reading.enabled&&reading.ma>=0){reading.enabled=false;reading.issue='Battery depleted';}
+      heat(key,(reading.ma/1000)**2*cellResistance(p,start/capacity)*pack,24,110,85);
+      if(!reading.remainingMah&&reading.enabled&&!reading.issue&&reading.ma>=0){reading.enabled=false;reading.issue='Battery depleted';}
     }
     if(kind==='relay'&&charge[key+':contact']!==undefined){
       const id=key+':contact',target=Number(reading.enabled);
@@ -1389,7 +1390,7 @@ const modules:{key:string;kind:SensorKind;terminal:(n:string)=>string}[]=[];
     const aux=Math.max(0,delivered(pin(board.key,'3V3')));
     const load=Math.max(0,delivered(board.rail))+aux;
     const loss=(usb?0:(family==='unoWifi'?voltage*.12:Math.max(0,vin-voltage))*load/1000)+1.7*aux/1000;
-    const protection=boardProtection(board.key,family,usb,load,loss,currents,charge,charges,dt);
+    const protection=boardProtection(board.key,family,usb,load,loss,currents,charge,charges,dt,ambient);
     protectedBoards.push(protection);
     const issue=fault||tripped?'Supply fault':protection.issue|| (voltage<2.7?'Brownout · supply below 2.7 V':
       voltage>5.5?'5 V overvoltage':heldReset?'RESET held low':voltage<4.5?'Low 5 V supply':usage.overload||portOverload?'GPIO current overload':'');
@@ -1419,7 +1420,7 @@ const modules:{key:string;kind:SensorKind;terminal:(n:string)=>string}[]=[];
     const inputMa=Math.max(0,delivered(vin));
     const loss=kind==='nano'&&usb?0:Math.max(0,b.input-b.volts)*railMa/1000;
     const currents=Array.from({length:40},(_,n)=>current(key+':io'+n));
-    const protection=boardProtection(key,kind,usb,kind==='nano'?railMa:inputMa,loss,currents,charge,charges,dt);
+    const protection=boardProtection(key,kind,usb,kind==='nano'?railMa:inputMa,loss,currents,charge,charges,dt,ambient);
     protectedBoards.push(protection);
     if(protection.issue&&!fault)b.issue=protection.issue;
     for(const c of b.contacts)if(c.adc&&c.v!==undefined)
@@ -1427,7 +1428,7 @@ const modules:{key:string;kind:SensorKind;terminal:(n:string)=>string}[]=[];
   }
   const wireLoss=components.filter(c=>c.key.startsWith('$wire')).map(c=>{
     const index=Number(c.key.slice(5)),ma=Math.abs(milliamps(c));
-    const temperature=wireTemperature(layout.wires[index],ma,charge,charges,dt);
+    const temperature=wireTemperature(layout.wires[index],ma,charge,charges,dt,ambient);
     return {index,ohms:c.ohms,drop:Math.abs(drop(c)),ma,temperature};
   });
   // Lazy, read-only probes. Never short the two selected nodes to measure current.

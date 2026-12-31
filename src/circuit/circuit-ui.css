@@ -280,3 +280,12 @@
   .bench .circuit-map {top:66px;bottom:auto}
   .bench .selection-bar {left:12px;transform:none}
 }
+.bench .circuit-debug>div {padding:9px 0;border-top:1px solid color-mix(in srgb,currentColor 14%,transparent);overflow-wrap:anywhere}
+.bench .circuit-debug p {margin:4px 0;line-height:1.45}
+.bench .circuit-debug button {margin:3px 5px 0 0;min-height:28px}
+.bench .circuit-debug button[aria-pressed=true] {outline:2px solid #e99539}
+.bench [data-socket][data-traced=true] {outline:3px solid #ff9526!important;box-shadow:0 0 0 5px #25150499!important;opacity:1!important}
+.example-flyout input[type=search] {width:100%;min-width:0;box-sizing:border-box;margin:3px 0 6px;padding:7px 9px}
+.bench .bench-list .inspect-group>summary {padding-block:7px}
+.bench .bench-list .inspect-group {margin-block:4px
+}

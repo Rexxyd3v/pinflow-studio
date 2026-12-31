@@ -42,7 +42,8 @@ export function pourWater(layout:Layout,source:string,target:string,dose:number)
 }
 
 export function transfer(layout:Layout,source:string,target:string|undefined,dose:number,available:number){
-  if(!Number.isInteger(dose)||dose<=0||source===target||available<=0)return;
+  if(!layout.parts[source]||!Number.isFinite(available)||!Number.isInteger(dose)||dose<=0||source===target||available<=0)return;
+  // Return flow into the same reservoir leaves both volume and spill unchanged.
   const ml=Math.min(available,dose);
   const parts={...layout.parts,[source]:{...layout.parts[source],waterMl:available-ml}};
   const next={...layout,parts};
@@ -51,9 +52,9 @@ export function transfer(layout:Layout,source:string,target:string|undefined,dos
   const dest=layout.parts[target],kind=kindOf(target) as keyof typeof capacity|'waterTank';
   const wet=wetness(layout,target);
   const room=kind==='waterTank'?tankCapacity-tankWater(dest):Math.ceil((100-wet)*capacity[kind]/100);
-  const retained=Math.min(ml,room);
+  const retained=Math.min(ml,Math.max(0,room));
   // Saturated soil drains into the saucer before any water reaches the mat.
-  const drained=kind==='basil'?Math.min(ml-retained,saucerCapacity-(dest.saucerMl??0)):0;
+  const drained=kind==='basil'?Math.min(ml-retained,Math.max(0,saucerCapacity-(dest.saucerMl??0))):0;
   if(!retained&&!drained)return {next,ml,level:100,spill:ml};
   const level=kind==='waterTank'?Math.round((tankWater(dest)+retained)*100/tankCapacity):
     Math.min(100,Math.round(wet+100*retained/capacity[kind]));

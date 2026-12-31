@@ -8,7 +8,7 @@ export function useEspPreparation(board:BoardId,headers:readonly string[],versio
   const [status,setStatus]=useState('');
   const [generation,refresh]=useState(0);
   const prepared=useRef(new Set<string>());
-  const profile=isAvr(board)?null:JSON.stringify([...new Set(headers.filter(h=>/^[\w.+/-]+\.h(?:pp)?$/.test(h)))].sort());
+  const profile=isAvr(board)?null:JSON.stringify([...new Set(headers.filter(h=>/^[\w.+/-]+\.h(?:pp)?$/.test(h)))]);
 
   useEffect(()=>{
     if(!desktop||!version||parseInt(version,10)<3||paused)return;
@@ -24,6 +24,7 @@ export function useEspPreparation(board:BoardId,headers:readonly string[],versio
         const result=await native.prepareEspSdk(isAvr(board)?'esp32':board,profile===null?null:JSON.parse(profile));
         if(stopped)return;
         if(result==='ready'){
+          if(prepared.current.size>=32)prepared.current.delete(prepared.current.values().next().value!);
           prepared.current.add(key);
           timer=window.setTimeout(()=>setStatus(''),3000);
         }

@@ -28,7 +28,7 @@ export const tankFloor=3;
 export type Part = 'armBase' | 'conveyor' | 'waterPump' | 'waterTank' | 'waterHose' | 'waterBottle' | 'basil' | ScalePlate | ControllerModule | StripKind | SensorKind | TransistorKind | 'stepStick' | LogicKind | 'oled' | 'oledSpi' | PerfKind | 'irRemote' | 'keypad' | 'router' | 'parcel' | 'camMb' | 'ovLens' | 'dfPlayer' | 'sdModule' | 'microSd' | 'speaker' | HeaderKind | typeof carParts[number] | 'ttMotor' | 'wheel' | 'driver' | 'capacitor' | 'diode' | 'ldr' | 'battery' | 'batteryPair' | 'batteryTriple' | 'batteryQuad' | 'buck' | 'relay' | 'trimmer' | 'activeBuzzer' | 'passiveBuzzer' | 'button' | 'rgb' | 'sonar' | 'servo' | 'lcd' | 'halfboard' | 'fullboard' | 'breadboard' | 'mega' | 'unoWifi' | 'uno' | 'led' | 'resistor';
 export type CablePoint={x:number;z:number};
 export type CableEnd=CablePoint & {turn?:number};
-export type Point = SensorOptions & TransistorSettings & EspSettings & { cableEnd?:CableEnd; cableBends?:CablePoint[]; pumpId?:string; outletId?:string; waterMl?:number; saucerMl?:number; massGrams?:number; armJoint?:number; x: number; z: number; pinCount?:number; regulator?:boolean; enableA?:boolean; enableB?:boolean; router?:RouterSettings; solder?:Joint[]; support?:string; rise?:number; upright?:boolean; tilt?:number; host?:string; cardId?:string; pickup?:{board:string;pin:2|3}; usbDrive?:string; usbInserted?:boolean; reader?:string; deck?:string; clips?:string[]; group?:string; hidden?: boolean; ledColor?:LedColor; resistance?:number; resistorWatts?:ResistorWatts; leadBends?:number[]; speakerOhms?:4|8|16; wiper?:number; lcdAddress?:number; loadPercent?:number; motorStop?:boolean; idlerStop?:boolean; wheel?:string; rearWheel?:string; capacityMah?:number; chargePercent?:number; uf?:number; rating?:number; diode?:Diode; coil?:5|12; lux?:number; cells?:number; setpoint?:number; showInput?:boolean; activeLow?:boolean; turn?: number; flipped?:boolean; holes?: string[] };
+export type Point = SensorOptions & TransistorSettings & EspSettings & { cableEnd?:CableEnd; cableBends?:CablePoint[]; pumpId?:string; outletId?:string; waterMl?:number; saucerMl?:number; massGrams?:number; armJoint?:number; x: number; z: number; pinCount?:number; regulator?:boolean; enableA?:boolean; enableB?:boolean; router?:RouterSettings; solder?:Joint[]; support?:string; rise?:number; upright?:boolean; tilt?:number; host?:string; cardId?:string; pickup?:{board:string;pin:2|3}; usbDrive?:string; usbInserted?:boolean; reader?:string; deck?:string; clips?:string[]; group?:string; hidden?: boolean; ledColor?:LedColor; resistance?:number; resistorWatts?:ResistorWatts; leadBends?:number[]; speakerOhms?:4|8|16; wiper?:number; lcdAddress?:number; loadPercent?:number; motorStop?:boolean; idlerStop?:boolean; wheel?:string; rearWheel?:string; healthPercent?:number; leakPercent?:number; capacityMah?:number; chargePercent?:number; uf?:number; rating?:number; diode?:Diode; coil?:5|12; lux?:number; cells?:number; setpoint?:number; showInput?:boolean; activeLow?:boolean; turn?: number; flipped?:boolean; holes?: string[] };
 export type Wire = { a: string; b: string; color: string; solid?:boolean; bends?: Pick<Point,"x"|"z">[]; flat?:boolean };
 export type Environment={room?:Room;losses?:boolean;variation?:boolean;bounce?:boolean;sonar?:boolean;lineTrack?:boolean;trackDesign?:TrackDesign;light?:number;grip?:number;payload?:number;traction?:number};
 export type Layout = { matSize?:MatSize; physics?:Environment; arm?:boolean; parts: Record<string, Point>; wires: Wire[]; flat?:boolean };
@@ -1037,6 +1037,8 @@ function componentValues(part:Point|undefined) {
     ...(part?.idlerStop!==undefined?{idlerStop:part.idlerStop}:{}),
     ...(part?.loadPercent!==undefined?{loadPercent:part.loadPercent}:{}),
     ...(part?.chargePercent!==undefined?{chargePercent:part.chargePercent}:{}),
+    ...(part?.healthPercent!==undefined?{healthPercent:part.healthPercent}:{}),
+    ...(part?.leakPercent!==undefined?{leakPercent:part.leakPercent}:{}),
     ...(part?.capacityMah!==undefined?{capacityMah:part.capacityMah}:{}),
     ...(part?.uf!==undefined?{uf:part.uf}:{}),
     ...(part?.rating!==undefined?{rating:part.rating}:{}),
@@ -1828,6 +1830,8 @@ export function parseBench(value:unknown):Layout {
       if(p.speakerOhms!==undefined&&(kind!=='speaker'||![4,8,16].includes(p.speakerOhms)))return invalid();
       for(const stop of [p.motorStop,p.idlerStop])if(stop!==undefined&&(kind!=='conveyor'||typeof stop!=='boolean'))return invalid();
       if(p.loadPercent!==undefined && ((kind!=='servo'&&kind!=='ttMotor'&&kind!=='conveyor')||!Number.isInteger(p.loadPercent)||p.loadPercent<0||p.loadPercent>100))return invalid();
+      if(p.healthPercent!==undefined&&(!isHolder(kind)||!Number.isInteger(p.healthPercent)||p.healthPercent<40||p.healthPercent>100))return invalid();
+      if(p.leakPercent!==undefined&&(kind!=='waterHose'||!Number.isInteger(p.leakPercent)||p.leakPercent<0||p.leakPercent>100))return invalid();
       if(p.capacityMah!==undefined && (!isHolder(kind)||!Number.isInteger(p.capacityMah)||p.capacityMah<100||p.capacityMah>5000))return invalid();
       if(p.coil!==undefined && (kind!=='relay'||![5,12].includes(p.coil))) return invalid();
       if(p.lux!==undefined && (kind!=='ldr'||!Number.isFinite(p.lux)||p.lux<0||p.lux>100000)) return invalid();

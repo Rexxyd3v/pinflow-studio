@@ -5,7 +5,7 @@ import {diodeProfiles,capacitorRatings,type Diode} from '../electronics/componen
 import {installedCells,holderSlots,isHolder,terminals,type Point} from './bench';
 import type {PowerReading} from '../electronics/powerParts';
 
-type Options=Pick<Point,'motorStop'|'idlerStop'|'enableA'|'enableB'|'regulator'|'loadPercent'|'chargePercent'|'capacityMah'|'uf'|'rating'|'coil'|'diode'|'lux'|'cells'|'setpoint'|'showInput'|'activeLow'>;
+type Options=Pick<Point,'motorStop'|'idlerStop'|'enableA'|'enableB'|'regulator'|'loadPercent'|'chargePercent'|'healthPercent'|'capacityMah'|'uf'|'rating'|'coil'|'diode'|'lux'|'cells'|'setpoint'|'showInput'|'activeLow'>;
 const volts=(v:number)=>v.toFixed(2)+' V';
 type Props={
   sceneLux?:number;
@@ -48,6 +48,8 @@ export function PowerSettings({reading:r,point:p,change,sceneLux}:Props){
     {slots>0 && <>
       {slider('Cells',cells+' / '+slots,cells,0,slots,1,cells=>({cells}))}
       {slider('Capacity',(p.capacityMah??2500)+' mAh',p.capacityMah??2500,100,5000,100,capacityMah=>({capacityMah}))}
+      {slider('Battery health',(p.healthPercent??100)+'%',p.healthPercent??100,40,100,5,healthPercent=>({healthPercent}))}
+      <small>Simulated aging · {Math.round((p.capacityMah??2500)*(p.healthPercent??100)/100)} mAh usable</small>
       {slider('Initial charge',(p.chargePercent??60)+'%',p.chargePercent??60,0,100,1,chargePercent=>({chargePercent}))}
     </>}
     {kind==='ldr' && <>

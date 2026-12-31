@@ -1,6 +1,21 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {blankProject, saveSession, startSession,previousSession} from '../src/app/session.ts';
+import {prepareSession} from '../src/app/session.ts';
+
+test('unavailable archive warns before edits replace the local fallback',async t=>{
+  const values=memory(t);
+  saveSession({...blankProject(),name:'Fallback'},false);
+  values.set('pinflow.session.archive','3');
+  await prepareSession();
+  const recovered=startSession();
+  values.delete('pinflow.session.archive');
+  await prepareSession();
+  assert.equal(recovered.project.name,'Fallback');
+  assert.equal(recovered.dirty,true);
+  assert.match(recovered.warning!,/archived/i);
+  assert.equal(startSession().warning,undefined);
+});
 import {rememberBench, partCount, recoveryBench} from '../src/circuit/bench.ts';
 import {cppWorkspace} from '../src/editor/cppImport.ts';
 import {carExample} from '../src/robotics/car.ts';

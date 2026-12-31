@@ -101,6 +101,7 @@ export class CameraBridge{
   private nextPaint=-Infinity;
   private paintedFrame=-1;
   private sentFrame=-1;
+  private cancelFrame?:()=>void;
   private encoded?:string;
   private streamed?:{width:number;quality:number;url:string};
   private scaledReady=false;
@@ -122,6 +123,10 @@ export class CameraBridge{
   }
   private previewFrame(width:number,still=false){
     if(!this.sensor||!this.source||(this.virtual&&!sceneCapture))return;
+    if(this.video){
+      const track=(this.video.srcObject as MediaStream|null)?.getVideoTracks()[0];
+      if(!track||track.readyState!=='live'||track.muted||!track.enabled||this.video.readyState<2)return;
+    }
     const now=performance.now();
     // One render/readback per frame, shared by the circuit and Wi-Fi viewers.
     if(width>320)this.largeUntil=now+150;
@@ -171,7 +176,14 @@ export class CameraBridge{
     return output.canvas;
   }
   private pace=previewPacer();
-  async nextJpeg(){
+  private acquiring?:Promise<string|undefined>;
+  nextJpeg(){
+    // Concurrent viewers share a single readback and camera callback.
+    if(this.acquiring)return this.acquiring;
+    const task=this.acquireJpeg().finally(()=>{if(this.acquiring===task)this.acquiring=undefined;});
+    return this.acquiring=task;
+  }
+  private async acquireJpeg(){
     const generation=this.generation;
     const rest=this.pace(performance.now());
     if(rest)await new Promise(resolve=>setTimeout(resolve,rest));
@@ -183,11 +195,19 @@ export class CameraBridge{
     if(video&&this.sentFrame>0&&video.getVideoPlaybackQuality?.().totalVideoFrames===this.sentFrame
        &&typeof video.requestVideoFrameCallback==='function'){
       await new Promise<void>(resolve=>{
-        const id=video.requestVideoFrameCallback(()=>{clearTimeout(timer);resolve();});
-        const timer=setTimeout(()=>{video.cancelVideoFrameCallback(id);resolve();},36);
+        const finish=()=>{
+          if(this.cancelFrame!==cancel)return;
+          this.cancelFrame=undefined;
+          clearTimeout(timer);
+          resolve();
+        };
+        const cancel=()=>{video.cancelVideoFrameCallback(id);finish();};
+        this.cancelFrame=cancel;
+        const id=video.requestVideoFrameCallback(finish);
+        const timer=setTimeout(cancel,34);
       });
     }
-    if(video&&this.video!==video)return;
+    if(this.generation!==generation||video&&this.video!==video)return;
     const data=this.liveJpeg();
     if(data)this.sentFrame=this.paintedFrame;
     return data;
@@ -222,7 +242,9 @@ export class CameraBridge{
   }
   disconnect(){
     this.generation++;
+    this.cancelFrame?.();
     this.pace=previewPacer();
+    this.acquiring=undefined;
     this.lastCapture=undefined;
     this.virtual=false;
     this.paintedFrame=this.sentFrame=-1;

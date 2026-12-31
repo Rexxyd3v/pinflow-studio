@@ -3,14 +3,15 @@ import {Download, RefreshCw, X} from 'lucide-react';
 import {message,native,type ArduinoLibrary} from '../app/desktop.ts';
 import './libraries.css';
 
-export function LibraryManager({close,required,architecture,onInstalled}:{
+export function LibraryManager({close,required,architecture,onInstalled,initialQuery=''}:{
+  initialQuery?:string;
   close:()=>void;
   required:string[];
   architecture:string;
   onInstalled:()=>void;
 }) {
   const dialog=useRef<HTMLDialogElement>(null);
-  const [query,setQuery]=useState('');
+  const [query,setQuery]=useState(initialQuery);
   const [results,setResults]=useState<ArduinoLibrary[]>([]);
   const [versions,setVersions]=useState<Record<string,string>>({});
   const [status,setStatus]=useState('Loading installed libraries…');
@@ -40,7 +41,7 @@ export function LibraryManager({close,required,architecture,onInstalled}:{
   useEffect(()=>{
     const element=dialog.current!;
     element.showModal();
-    void load('');
+    void load(initialQuery);
     return ()=>element.close();
   },[]);
 
@@ -85,6 +86,7 @@ export function LibraryManager({close,required,architecture,onInstalled}:{
             {library.author && <small>{library.author}</small>}
             <p>{library.description}</p>
             {library.installed.length>0 && <small>Installed {library.installed.join(', ')}</small>}
+            {!!library.missing?.length&&<small className="manager-warning">Incomplete installation · missing {library.missing.join(', ')}. Restore these headers or reinstall the library.</small>}
             {!compatible && <small className="manager-warning">Listed architectures for latest release · {library.architectures.join(', ')}</small>}
           </div>
           {version && <div className="library-install">

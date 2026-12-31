@@ -45,9 +45,7 @@ export function GestureControl({camera,send}:{camera:CameraBridge;send?:(text:st
       try{
         const view=camera.gestureFrame();
         if(!view){
-          if(last!=='None'){
-            last='None';filter=gestureFilter();setGesture('None');setLabel('No camera frame');
-          }
+          last='';filter=gestureFilter();setGesture('None');setLabel('No camera frame');
           timer=window.setTimeout(next,150);return;
         }
         const frame=await createImageBitmap(view,{resizeWidth:320,resizeHeight:240});

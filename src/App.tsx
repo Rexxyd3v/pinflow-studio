@@ -46,6 +46,7 @@ import { desktop, message, native } from './app/desktop.ts';
 import type { Build, Port, Toolchain } from './app/desktop.ts';
 import { BlockLibrary, Editor, fitBlocks } from './editor/Editor.tsx';
 import { BuildLog, CodeLibrary, Source, revealLine } from './editor/Code.tsx';
+import {buildAdvice,unlistedLibraries} from './editor/buildAdvice.ts';
 import {EditorSessions} from './editor/documentHistory.ts';
 import { ProjectMenu, type ExampleId } from './app/ProjectMenu.tsx';
 import {Preferences,preferences,type KeyAction} from './app/Preferences.tsx';
@@ -123,6 +124,7 @@ export function App() {
   const changeCounter = useRef(0);
   const created = useRef(boot.metadata.createdAt);
   const [librariesOpen,setLibrariesOpen]=useState(false);
+  const [librarySearch,setLibrarySearch]=useState('');
   const [libraryRevision,setLibraryRevision]=useState(0);
   const [draft,setDraft]=useState<string>();
   const [folder,setFolder]=useState<SketchFolder|undefined>(boot.folder);
@@ -346,6 +348,7 @@ export function App() {
   const isCurrent = compiled?.source===result?.code && compiled?.board===board && compiled.folder===folder;
   const outdated=!!attempt&&attempt.key===currentKey&&(attempt.source!==result?.code||attempt.folder!==folder);
   const stale=staleDiagnostics||outdated;
+  const advice=useMemo(()=>stale?undefined:buildAdvice(buildLog),[stale,buildLog]);
   const buildStatus=outdated&&/^(Build (succeeded|failed)|Upload (succeeded|failed))/.test(status)
     ?'Code changed · Recompile':status;
 
@@ -1073,9 +1076,23 @@ void loop() {
     : core ? boards[board].core + ' ' + core : toolchain ? 'Board core missing' : 'Toolchain unavailable';
   const locked = fileBusy || !!busy;
   const active=dc||sim.running;
+  // Open once for actual serial output. Respect dismissal until the next run.
+  const serialSeen=useRef(false);
+  const outputKey=sim.serialOutput?runKey:sim.runningKeys.find(key=>sim.outputFor(key));
+  useEffect(()=>{
+    if(!sim.running){serialSeen.current=false;return;}
+    if(serialSeen.current||!outputKey)return;
+    if(focus||webOpen||sim.cameras.length)return;
+    serialSeen.current=true;
+    if(!sim.manualMonitor&&outputKey!==runKey)sim.selectMonitor(outputKey);
+    if(benchOpen)showCircuitSerial(true);
+    else if(tab!=='upload'){setTab('serial');collapse(false);}
+  },[sim.running,outputKey,benchOpen,focus,webOpen,sim.cameras.length,tab,runKey]);
   const sdkHeaders=useMemo(()=>codeIndex?.libraries(fileSymbols.headers)??
     (sourceText===result?.code?fileSymbols.headers:sketchSymbols(result?.code??'').headers),
     [codeIndex,fileSymbols,sourceText,result?.code]);
+  const unlisted=useMemo(()=>libraryHeaders.ready&&mode==='code'&&!isCurrent?
+    unlistedLibraries(sdkHeaders,libraryHeaders.installed):[],[libraryHeaders.ready,mode,isCurrent,sdkHeaders,libraryHeaders.installed]);
   const sdk=useEspPreparation(board==='unoWifi'?'esp32':board,sdkHeaders,toolchain?.esp32,
     !!(locked||active||sim.starting||sim.preparing==='Preparing firmware…'||librariesOpen||pairOpen));
   const issue=circuitIssues.find(note=>!note.warning);
@@ -1135,6 +1152,7 @@ void loop() {
     {label:'Search components',shortcut:'Ctrl+K',run:()=>{openMode('circuit');changePanel('library');requestAnimationFrame(()=>document.querySelector<HTMLInputElement>('.components input[type=search]')?.focus());}},
     inspect,{label:'Diagnostics',run:()=>setStudioDialog('diagnostics')},
     {label:focus?'Exit focus mode':'Focus mode',run:toggleFocus},
+    {label:'Circuit debugger',run:()=>{openMode('circuit');changePanel('all')}},
     {label:'Serial monitor',run:()=>{if(benchOpen)showCircuitSerial(true);else showOutput('serial');}},
     {label:'Web preview',run:()=>{openMode('circuit');setPreview('visible');}},
     {label:'Compile sketch',run:()=>compile(),disabled:!desktop||locked||sim.starting},
@@ -1152,6 +1170,8 @@ void loop() {
       const match=(Object.keys(options.keys) as KeyAction[]).find(k=>options.keys[k]===e.key);
       if(!match)return;
       e.preventDefault();
+      if(match==='serial'){if(benchOpen)showCircuitSerial(open=>!open);else showOutput('serial');}
+      if(match==='debug'){openMode('circuit');changePanel('all');}
       if(match==='step'&&sim.canStep)sim.stepFrame();
       if(match==='run'&&!cannotRun)toggleRun();
       if(match==='compile'&&desktop&&!locked&&!sim.starting)void compile();
@@ -1162,7 +1182,7 @@ void loop() {
   });
   return (
     <main data-guides={options.guides} style={{'--editor-size':options.font+'px'} as React.CSSProperties}>
-      {extraDialog&&<Preferences mode={extraDialog} options={options} change={setOptions} restore={restoreVersion} close={()=>setExtraDialog(undefined)}/>}
+      {extraDialog&&<Preferences snapshot={()=>canvas.current?snapshotProject(canvas.current):undefined} mode={extraDialog} options={options} change={setOptions} restore={restoreVersion} close={()=>setExtraDialog(undefined)}/>}
       {studioDialog&&<StudioDialog key={studioDialog} mode={studioDialog} problems={problems} commands={commands} close={()=>setStudioDialog(undefined)}/>}
       <header className="topbar">
         <div className="identity">
@@ -1171,7 +1191,7 @@ void loop() {
           <ProjectMenu preferences={()=>setExtraDialog('settings')} history={()=>setExtraDialog('history')} updates={()=>showUpdates(true)} name={name} rename={v=>{setName(v);changed();}} dirty={dirty} locked={locked} restorePrevious={restorePrevious}
             exportPack={exportPack} importPack={()=>packInput.current?.click()}
             create={newProject} open={openProject} recover={!partCount(layout)?recoverCircuit:undefined} example={loadExample} save={save} />
-          <input type="file" accept=".pinflowpack" hidden ref={packInput} onChange={importPack}/>
+          <input type="file" accept=".pinflowpack,.pinflow" hidden ref={packInput} onChange={importPack}/>
           <input ref={fileInput} type="file" accept=".json,application/json" onChange={openBrowserFile} hidden />
         </div>
         <nav className="modes" aria-label="Workspace">
@@ -1223,7 +1243,7 @@ void loop() {
 
       {confirmation}
       {desktop&&<ReleaseNotice open={updates} blocked={dirty||locked||active||sim.starting} review={()=>showUpdates(true)} close={()=>showUpdates(false)}/>}
-      {librariesOpen && <Suspense fallback={null}><LibraryManager close={()=>setLibrariesOpen(false)} required={result?.libraries??[]}
+      {librariesOpen && <Suspense fallback={null}><LibraryManager initialQuery={librarySearch} close={()=>{setLibrariesOpen(false);setLibrarySearch('')}} required={result?.libraries??[]}
         architecture={boards[board].core.split(':')[1]} onInstalled={()=>{setLibraryRevision(n=>n+1);setCompiled(null);sim.invalidateFirmware();sdk.invalidate();}}/></Suspense>}
 
       {legacy && <div className="circuit-recovery" role="status">
@@ -1240,10 +1260,12 @@ void loop() {
       </div>}
 
       {(error || sim.error) && <div className="inline-error" role="alert">{error || sim.error}
+        {!error&&advice&&<button className="text-button" onClick={()=>{openMode('code');setTab('build');collapse(false)}}>View build output</button>}
         <button className="quiet" aria-label="Dismiss" onClick={()=>error?setError(''):sim.clearError()}><X /></button></div>}
 
       <div className="web-layout" hidden={!benchOpen}>{(benchOpen||sim.running||sim.starting||sim.cameras.length>0) && <Suspense fallback={<div style={{flex:1}}>Loading circuit…</div>}>
         <Bench quality={options.quality} setQuality={quality=>setOptions(old=>({...old,quality}))} alignment={options.alignment}
+          activity={busy==='compile'?{target:tabLabel(attempt?.key??currentKey),label:'Compiling sketch'}:sim.activity}
           rate={active?sim.rate:1} clock={sim.latest?.ms} restartId={restartId} visible={benchOpen} air={sim.air} session={circuitSession} confirmAction={confirmAction} saveProject={locked?undefined:save} cameras={sim.cameras} cameraControl={key=>{
           const rover=roverPreview(sources[key]??'',roverSketch);
           if(!rover&&sources[key]?.trim()!==cameraSketch.trim())return;
@@ -1297,6 +1319,10 @@ void loop() {
                 {collapsed?<ChevronUp />:<ChevronDown />}</button>
             </div>
             <div className="panel" role="tabpanel" id="panel-build" hidden={benchOpen||collapsed||tab!=='build'} aria-labelledby="tab-build">
+              {!advice&&!busy&&unlisted.length>0&&<div className="diagnostics">Not found in library index · {unlisted.map(header=>
+                <button key={header} className="text-button" disabled={locked||sim.starting} onClick={()=>{setLibrarySearch(header);setLibrariesOpen(true)}}>{header}</button>)}</div>}
+              {advice&&<div className="diagnostics" role="status">{advice.message} {desktop&&advice.header&&
+                <button className="text-button" disabled={locked||sim.starting} onClick={()=>{setLibrarySearch(advice.header!);setLibrariesOpen(true)}}>Find library</button>}</div>}
               {diagnostics.length>0 && <ul className="diagnostics">{diagnostics.map((note,i)=><li className={note.severity} key={i}>
                 <strong>{note.severity==='error'?'Error · ':'Warning · '}</strong>
                 {note.blockId ? <button className="text-button" onClick={()=>focusBlock(note.blockId!)}>{note.message}</button> : note.message}

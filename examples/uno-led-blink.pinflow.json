@@ -43,6 +43,51 @@
       ]
     }
   },
+  "circuit": {
+    "parts": {
+      "uno": {
+        "x": -30,
+        "z": 0
+      },
+      "breadboard": {
+        "x": 44,
+        "z": 0
+      },
+      "resistor": {
+        "x": 37.65,
+        "z": -7.62,
+        "holes": [
+          "BB D4",
+          "BB D9"
+        ]
+      },
+      "led": {
+        "x": 50.35,
+        "z": -10.16,
+        "holes": [
+          "BB C11",
+          "BB C12"
+        ]
+      }
+    },
+    "wires": [
+      {
+        "a": "D13",
+        "b": "BB A4",
+        "color": "#e43738"
+      },
+      {
+        "a": "BB B9",
+        "b": "BB A11",
+        "color": "#eaa615"
+      },
+      {
+        "a": "BB E12",
+        "b": "GND 2",
+        "color": "#2475dd"
+      }
+    ]
+  },
   "pinConfiguration": { "13": ["output"] },
   "requiredLibraries": [],
   "metadata": { "createdAt": "2026-12-13T00:00:00.000Z", "updatedAt": "2026-12-13T00:00:00.000Z" }

@@ -1,0 +1,43 @@
+.build-activity {
+  position:absolute;
+  z-index:3;
+  left:50%;
+  top:50%;
+  transform:translate(-50%,-50%);
+  display:flex;
+  align-items:center;
+  width:max-content;
+  max-width:calc(100% - 20px);
+  gap:16px;
+  padding:17px 12px 17px 18px;
+  border:1px solid var(--edge);
+  border-radius:14px;
+  background:var(--panel);
+  box-shadow:0 12px 40px #021c1633,0 2px 6px var(--shadow);
+  pointer-events:none;
+}
+.build-activity > svg { color:var(--mint); flex:none }
+.build-activity > div { min-width:0; min-inline-size:min(144px,38cqi) }
+.build-activity strong,.build-activity span {
+  display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+}
+.build-activity strong { font-size:16px; letter-spacing:-.02em }
+.build-activity span { margin-top:3px; font-size:13px; color:var(--muted) }
+.build-activity button.quiet {
+  pointer-events:auto; align-self:flex-start; min-height:30px; width:30px;
+  margin-top:-6px; padding:0; color:var(--muted);
+}
+@container (max-width:350px) {
+  .build-activity { gap:8px; padding:12px 6px 12px 10px }
+  .build-activity > svg { width:46px }
+  .build-activity strong { font-size:14px }
+}
+@media (prefers-reduced-motion:no-preference) {
+  .build-activity { animation:build-enter .16s ease-out }
+  .build-signal { stroke-dasharray:36 128; stroke-dashoffset:36; animation:build-flow 1.8s linear infinite }
+  @keyframes build-enter { from { opacity:0; translate:0 4px } }
+  @keyframes build-flow {
+    0% { stroke-dashoffset:36 }
+    36%,100% { stroke-dashoffset:-100 }
+  }
+}

@@ -22,6 +22,7 @@ import {SolderEditor} from './SolderEditor.tsx';
 import {circuitNotices,motionNotices,type CircuitNotice} from './circuitNotices';
 import {CircuitMap} from './CircuitMap';
 import {MotionReadout} from './MotionReadout';
+import {BuildActivity,type BuildStatus} from './BuildActivity';
 import type {RenderQuality} from './scene/motionQuality.ts';
 import {Grid2X2,Check,CircuitBoard,Map as MapIcon,SlidersHorizontal} from 'lucide-react';
 import {fitDrivetrain} from '../robotics/car.ts';
@@ -64,19 +65,20 @@ import {RoomControls} from './RoomControls';
 import {roomLux} from './room';
 import {SensorMonitor} from './SensorMonitor';
 import {uprightHeader} from './bench.ts';
-import {soilHeight,soilMoisture,probeParts,isBareSensor,isSensor} from '../electronics/sensors.ts';
+import {soilHeight,soilMoisture,probeParts,isBareSensor,isSensor,sensors} from '../electronics/sensors.ts';
 import {TransistorMonitor} from './TransistorMonitor';
 import {isTransistor} from '../electronics/transistors';
 import {catalogItem,deviceLabel,partName,thumbnail,type Item,isDiodePreset,diodePresets} from './componentCatalog';
 import {Copy, Ellipsis, Hand, MousePointer2, Orbit, PanelLeftOpen, Redo2, Spline, Star} from 'lucide-react';
 import './circuit-ui.css';
+import {debugCircuit,faultPath} from './debugCircuit.ts';
 
 type Drag = {x:number;y:number;id:number;moved?:boolean} & (
   {router:string;control:RouterButton;since:number} |
   {cable:string;bend?:{slot:number;replace:boolean};height:number;origin:Point;result?:Layout;blocked?:string} |
   {probe:string;bend?:{slot:number;replace:boolean};height:number;origin:Point;result?:Layout} |
   {dial:string; initial:number; changed?:boolean; screw?:ScrewDrag} |
-  {part:string; origin:Point; result?:Layout; blocked?:string; watering?:string; joining?:boolean} | {start:string;index:number} |
+  {part:string; origin:Point; result?:Layout; blocked?:string; watering?:string; joining?:boolean; groupTarget?:string} | {start:string;index:number} |
   {index:number; height:number; slot:number; replace:boolean; result?:Layout}
 );
 
@@ -84,7 +86,8 @@ type Drag = {x:number;y:number;id:number;moved?:boolean} & (
 const dropOffsets=Array.from({length:61*55},(_,i)=>({dx:(Math.floor(i/55)-30)*5,dz:(i%55-27)*5}))
   .sort((a,b)=>a.dx*a.dx+a.dz*a.dz-b.dx*b.dx-b.dz*b.dz);
 
-export default function Bench({quality,setQuality,alignment,visible,rate,clock,restartId,air,session,confirmAction,saveProject,cameras,cameraControl,tracks,muteTracks,openSketch,feedback,layout,setLayout,avrKey,pullups,tx,rx,esp,buttons,tones,pwm,drives,servoPulseUs,frames,outputs,driven,running,starting,workerFor,dc,power,reportDigital,reportIssue,library,inspector,onPanel,onSnapshot}:{
+export default function Bench({activity,quality,setQuality,alignment,visible,rate,clock,restartId,air,session,confirmAction,saveProject,cameras,cameraControl,tracks,muteTracks,openSketch,feedback,layout,setLayout,avrKey,pullups,tx,rx,esp,buttons,tones,pwm,drives,servoPulseUs,frames,outputs,driven,running,starting,workerFor,dc,power,reportDigital,reportIssue,library,inspector,onPanel,onSnapshot}:{
+  activity?:BuildStatus;
   quality:RenderQuality;setQuality:(value:RenderQuality)=>void;alignment:boolean;
   clock?:number;
   air:RadioNetwork;
@@ -216,6 +219,9 @@ export default function Bench({quality,setQuality,alignment,visible,rate,clock,r
   const [dose,setDose]=useState(25);
   const [guide,guideTo]=useState<string[]>([]);
   const [hover,highlight]=useState('');
+  const [trace,tracePin]=useState('');
+  const [wireFilter,filterWires]=useState('');
+  useEffect(()=>filterWires(''),[focus,inspector]);
 
   const [status,setStatus]=useState('Loading models…');
   const [test,setTest]=useState(false);
@@ -370,7 +376,10 @@ export default function Bench({quality,setQuality,alignment,visible,rate,clock,r
     },100);
     return ()=>clearInterval(timer);
   },[hasPump,powered,rate,restartId]);
-  const netFocus=adding?'':hover||pending||selectedWire?.a;
+  const diagnostics=useMemo(()=>inspector==='all'?debugCircuit(layout,result):[],[inspector,layout,result]);
+  const finding=diagnostics.find(d=>d.pins.includes(trace))??(!trace?diagnostics[0]:undefined);
+  const traced=finding?.pins.includes(trace)?trace:finding?.pins[0]??'';
+  const netFocus=hover||pending||(adding?'':traced||selectedWire?.a);
   const linked=useMemo(()=>netFocus?connectedNet(result.links,netFocus):undefined,[netFocus,result.links]);
   const netWires=selectedWire&&linked&&netFocus===selectedWire.a?layout.wires.filter(w=>linked.has(net(w.a))).length:0;
   const visibleSockets=useMemo(()=>sockets.filter(s=>!isBoard(s.part)||s.id===hover||s.id===pending||
@@ -599,13 +608,23 @@ export default function Bench({quality,setQuality,alignment,visible,rate,clock,r
   useEffect(()=>scene.current?.display(result.bus,frames??{},powered,new Set(result.displays.filter(d=>'light' in d&&!d.light).map(d=>d.key))),[result.bus,result.displays,frames,powered,status]);
   useEffect(()=>{scene.current?.mark(chosen.length>1?chosen:selection)},[selection,chosen,status]);
   useEffect(()=>{
-    setSpacing(selectedWire?scene.current?.wireSpacing(selected):undefined);
-  },[layout,selected,selectedWire,status]);
+    if(!selectedWire){setSpacing(undefined);return;}
+    const refresh=()=>{
+      const value=scene.current?.wireSpacing(selected);
+      setSpacing(old=>old?.overlaps===value?.overlaps&&old?.crossings===value?.crossings?old:value);
+    };
+    refresh();
+    if(!powered||!visible||!Object.keys(layout.parts).some(isChassis))return;
+    const timer=setInterval(refresh,400);
+    return ()=>clearInterval(timer);
+  },[layout,selected,selectedWire,status,powered,visible]);
   useEffect(()=>{
-    const indices=new Set<number>();
-    if(linked)layout.wires.forEach(({a},i)=>{if(linked.has(net(a)))indices.add(i)});
-    scene.current?.highlightWires(indices);
-  },[linked,layout.wires,status]);
+    const fault=!!traced&&netFocus===traced;
+    const short=finding?.reason==='Data and clock shorted'||finding?.reason==='Supply short'||finding?.reason==='Both legs on one net';
+    const indices=fault&&short?faultPath(layout,result.links,finding.pins):new Set<number>();
+    if(linked&&!indices.size)layout.wires.forEach(({a},i)=>{if(linked.has(net(a)))indices.add(i)});
+    scene.current?.highlightWires(indices,fault);
+  },[linked,layout.wires,status,traced,netFocus,finding,result.links]);
   useEffect(()=>{if(running)setTest(false)},[running]);
 
   useEffect(()=>{scene.current?.panMode(pan)},[pan]);
@@ -1299,6 +1318,18 @@ export default function Bench({quality,setQuality,alignment,visible,rate,clock,r
       if(!d.moved)return;
       const p=engine.ground(e.nativeEvent);
       const old=layout.parts[d.part];
+      if(e.ctrlKey||e.metaKey){
+        const target=engine.pickPart(e.nativeEvent,d.part);
+        const ids=selectionSet(layout,[d.part,...chosen]);
+        d.result=undefined;d.joining=false;d.watering=undefined;
+        d.groupTarget=target&&!ids.has(target)&&![...selectionSet(layout,[...ids,target])].some(k=>k==='armBase'||layout.parts[k].armJoint!==undefined)?target:undefined;
+        d.blocked=d.groupTarget?undefined:'Ctrl + drag onto another component to group';
+        engine.update(layout);
+        setPlacement(d.groupTarget?'ready':'blocked');
+        tell(d.groupTarget?'Release to group with '+partName(kindOf(d.groupTarget))+' · Positions stay fixed':d.blocked!);
+        return;
+      }
+      d.groupTarget=undefined;
       if((kindOf(d.part)==='waterHose'||kindOf(d.part)==='waterPump')&&!moveAsGroup(d.part)){
         const hit=engine.pickPart(e.nativeEvent,d.part);
         const dropped=hit&&waterDrop(layout,d.part,hit);
@@ -1334,6 +1365,19 @@ export default function Bench({quality,setQuality,alignment,visible,rate,clock,r
       const {dx,dz}=dragDelta(layout,chosen.length>1?chosen:[d.part],p.x-d.origin.x,p.z-d.origin.z);
       highlight('');
       const moving={x:old.x+dx,z:old.z+dz};
+      if(alignment&&!e.altKey&&!old.deck&&!old.holes&&!isBoard(d.part)&&chosen.length<=1&&!boardAt(layout,moving)&&!deckAt(layout,moving)){
+        // Snap only on the free mat. Never displace a valid breadboard seat.
+        const snap={...moving};
+        for(const axis of ['x','z'] as const){
+          let best=1.28;
+          for(const [id,q] of Object.entries(layout.parts)){
+            if(id===d.part||q.hidden||q.deck||q.holes)continue;
+            const gap=Math.abs(q[axis]-moving[axis]);
+            if(gap<best){snap[axis]=q[axis];best=gap;}
+          }
+        }
+        if((snap.x!==moving.x||snap.z!==moving.z)&&!boardAt(layout,snap)&&!deckAt(layout,snap)&&placeNear(layout,d.part,snap))Object.assign(moving,snap);
+      }
       const top=engine.ground(e.nativeEvent,deckTop);
       const onDeck=deckAt(layout,top);
       const reader=kindOf(d.part)==='microSd'&&engine.uprightReaderAt(e.nativeEvent);
@@ -1356,7 +1400,7 @@ export default function Bench({quality,setQuality,alignment,visible,rate,clock,r
       d.result=d.blocked?undefined:next;
       setPlacement(d.result?'ready':'blocked');
       engine.update(d.result ?? layout);
-      if(alignment)alignWithNeighbors(d.part,d.result);
+      if(alignment)alignWithNeighbors(d.part,e.altKey?undefined:d.result);
       if(d.blocked){tell(d.blocked);return;}
       if(joined){tell('Release to join breadboards · Alt to place separately');return;}
       if(next&&old.deck&&!next.parts[d.part].deck){tell('Release to detach from the chassis');return;}
@@ -1429,6 +1473,13 @@ export default function Bench({quality,setQuality,alignment,visible,rate,clock,r
     }
     if('part' in d) {
       guideTo([]);
+      if(moved&&d.groupTarget){
+        const ids=[...selectionSet(layout,[d.part,...chosen,d.groupTarget])];
+        if(apply(groupSelection(layout,ids))){
+          selectOne(d.part);setChosen(ids);tell('Grouped '+ids.length+' parts · Ctrl+Shift+G to ungroup');
+        }
+        return;
+      }
       if(d.watering&&moved){
         pour(d.part,d.watering);
         return;
@@ -1519,7 +1570,12 @@ export default function Bench({quality,setQuality,alignment,visible,rate,clock,r
   const issuePart=fault?result.faultSource:failed.values().next().value;
   function inspectProblem(){
     cancel();
-    if(!issuePart||!layout.parts[issuePart]){onPanel('all');return;}
+    if(!issuePart||!layout.parts[issuePart]){
+      const first=debugCircuit(layout,result).find(d=>d.pins.length);
+      tracePin(first?.pins[0]??'');onPanel('all');
+      if(first)requestAnimationFrame(()=>{scene.current?.focusPart(first.part);setZoom(scene.current?.zoomPercent()??100)});
+      return;
+    }
     select(issuePart);
     onPanel('part');
     requestAnimationFrame(()=>{
@@ -1532,6 +1588,13 @@ export default function Bench({quality,setQuality,alignment,visible,rate,clock,r
   const showMap=minimap??count>=30;
   const cameraLabel=following?carLabel(following):topView?'Top':'Orbit';
   const connected=(id:string)=>byId.get(id)?.part===focus||focus==='armBase'&&armKeys.includes(byId.get(id)?.part??'')||!!selectedProperties?.holes?.includes(id);
+  const connections=showInspector?layout.wires.flatMap((wire,i)=>!focus||connected(wire.a)||connected(wire.b)?[{wire,i}]:[]):[];
+  const terms=wireFilter.toLowerCase().trim().split(/\s+/);
+  const matches=wireFilter?connections.filter(({wire})=>{
+    const name=(id:string)=>byId.get(id)?.part??'';
+    const text=[wire.a,wire.b,name(wire.a),name(wire.b)].join(' ').toLowerCase();
+    return terms.every(word=>text.includes(word));
+  }):connections;
   return <div className="bench" data-panel={showLibrary?'library':showInspector?'inspector':'full'}>
     {showLibrary&&<ComponentLibrary catalog={catalog} disabled={!!status} close={()=>onPanel('')} adding={adding}
       cancel={cancel} startAdding={startAdding} bounds={()=>canvas.current!.getBoundingClientRect()}
@@ -1590,6 +1653,7 @@ export default function Bench({quality,setQuality,alignment,visible,rate,clock,r
           <div className="tool-menu" onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setMenu('')}}>
             <button title="More circuit tools" aria-label="More circuit tools" aria-expanded={menu==='more'} onClick={()=>setMenu(menu==='more'?'':'more')}><Ellipsis/></button>
             {menu==='more'&&<div className="studio-pop" onClick={()=>setMenu('')}>
+              <button onClick={()=>{cancel();tracePin('');onPanel('all');requestAnimationFrame(()=>monitorList.current?.scrollTo(0,0))}}>Circuit debugger</button>
               <button onClick={()=>onPanel('all')}>Circuit inspector</button>
               {(['Multimeter','Oscilloscope'] as const).map(t=><button key={t} onClick={()=>{cancel();chooseInstrument(t)}}>{t}</button>)}
               {cars.length>1&&<button disabled={!selectedCar} onClick={()=>scene.current?.resetMotion(selectedCar)}>Reset selected{selectedCar?' · '+carLabel(selectedCar):''}</button>}
@@ -1643,7 +1707,7 @@ export default function Bench({quality,setQuality,alignment,visible,rate,clock,r
         onLostPointerCapture={e=>{releaseButton(e.pointerId);if(drag.current?.id===e.pointerId)cancel()}}
         onPointerLeave={()=>{highlight('');guideTo([]);if(!drag.current)setPlacement('');if((pending||placement==='join')&&!drag.current)scene.current?.update(layout)}}>
         <canvas tabIndex={-1} ref={canvas} aria-label="3D circuit" />
-        {visibleSockets.map(({id})=><button hidden={!!status || (!marks.has(id)&&!picking&&!guide.includes(id) && !linked?.has(net(id)) && !available(layout,byId.get(id)!))} data-linked={!!linked?.has(net(id))} disabled={!available(layout,byId.get(id)!)} data-guide={guide.includes(id)} key={id} data-socket={id} data-hover={hover===id}
+        {visibleSockets.map(({id})=><button hidden={!!status || (!marks.has(id)&&!picking&&!guide.includes(id) && !linked?.has(net(id)) && !available(layout,byId.get(id)!))} data-linked={!!linked?.has(net(id))} disabled={!available(layout,byId.get(id)!)} data-traced={traced===id} data-guide={guide.includes(id)} key={id} data-socket={id} data-hover={hover===id}
           data-probe={marks.has(id)?id===leads.com?'com':id===leads.a?'a':'b':undefined}
           data-caption={hover===id&&isScrewTerminal(id)&&!pending?
             id+' · '+layout.wires.filter(w=>w.a===id||w.b===id).length+' connected · Click to add wire':
@@ -1653,6 +1717,7 @@ export default function Bench({quality,setQuality,alignment,visible,rate,clock,r
         {alignment&&<svg aria-hidden="true" ref={axes} style={{position:'absolute',inset:0,width:'100%',height:'100%',pointerEvents:'none',display:placement==='ready'?'block':'none',filter:'drop-shadow(0 1px 1px #003a33)'}} stroke="#91ffde" strokeWidth="1.5" strokeDasharray="6 4"/>}
         {status && <span className="bench-status">{status}</span>}
       </div>
+      {visible&&!status&&activity&&<BuildActivity {...activity}/>}
 
       {context&&selectedPart&&<div className="studio-pop part-context" role="group" aria-label="Component actions" style={context}
         onBlur={e=>{if(!e.currentTarget.contains(e.relatedTarget))setContext(undefined)}}
@@ -1833,6 +1898,17 @@ export default function Bench({quality,setQuality,alignment,visible,rate,clock,r
     </div>
     {showInspector && <aside className="bench-list" ref={monitorList} aria-label="Inspector">
       <h2 className="inspector-heading">Inspector<button aria-label="Close inspector" onClick={()=>{cancel();onPanel('')}}><X/></button></h2>
+      {inspector==='all'&&<details className="inspect-group circuit-debug" open>
+        <summary>Circuit debugger · {diagnostics.length}</summary>
+        {!diagnostics.length&&<p>No obvious wiring issues detected.{!powered&&' Run to check loads.'}</p>}
+        {diagnostics.map(({part,pins,reason,fix},i)=><div key={part+reason+i}>
+          <strong>{part&&part+' · '}{reason}</strong><p>{fix}</p>
+          {(pins.length?pins:part?[part]:[]).map(id=><button key={id} aria-pressed={traced===id} onClick={()=>{
+            tracePin(id===traced||!pins.length?'off':id);
+            scene.current?.focusPart(part);setZoom(scene.current?.zoomPercent()??100);
+          }}>{pins.length?id:'Locate part'}</button>)}
+        </div>)}
+      </details>}
       {info&&<>
         <div className="part-heading"><img src={thumbnail(catalogPart??info)} alt=""/><div><strong>{armJoint?armJoint+' servo':partName(catalogPart??info)}</strong>
           <small>{armJoint?'SG90 · 180°':deviceLabel(info,focus)}</small></div></div>
@@ -2043,12 +2119,18 @@ export default function Bench({quality,setQuality,alignment,visible,rate,clock,r
       </details></>}
       {focus&&sockets.some(s=>s.part===focus)&&!breadboard&&<details className="inspect-group" key={focus}>
         <summary>Pin reference</summary>
+        {info&&isLogic(info)&&<p>{partNumber(info)} · {logicChips[info].description}<br/>{logicChips[info].min}–{logicChips[info].max} V · Supply pin {logicChips[info].supply} · Ground pin {logicChips[info].ground}{logicChips[info].openDrain?' · Outputs need pull-ups':''}</p>}
+        {info&&isSensor(info)&&<p>{sensors[info].name}<br/>Minimum simulated supply {sensors[info].min} V · {sensors[info].ma} mA nominal<br/>{sensors[info].pins.join(' · ')}</p>}
+        {info&&['lcd','oled','pcaPwm','motionImu'].includes(info)&&<p>I²C · Connect SDA and SCL to the matching board pins and share ground. Use unique addresses for independent devices.</p>}
+        {info&&['tft','oledSpi','sdModule'].includes(info)&&<p>SPI · Share clock and data lines. Give each module its own CS pin. SDA on this display is MOSI.</p>}
+        {info==='relay'&&<p>Connect VCC, GND and IN to the control side. The external load switches between COM and NO or NC.</p>}
+        {info==='servo'&&<p>Use a suitable 5 V servo supply. Connect signal to a controller output and share ground.</p>}
         <div className="pin-reference">{sockets.filter(s=>s.part===focus).map(s=>
           <button key={s.id} title={'Highlight '+s.id} onPointerEnter={()=>highlight(s.id)} onPointerLeave={()=>highlight('')}
             onFocus={()=>highlight(s.id)} onBlur={()=>highlight('')}
             onClick={()=>{scene.current?.focusPart(focus);setZoom(scene.current?.zoomPercent()??100);highlight(s.id)}}>{s.id}</button>)}</div>
       </details>}
-      <details className="inspect-group readings" open key={'readings-'+focus}>
+      <details className="inspect-group readings" open={!!focus||!diagnostics.length} key={'readings-'+focus}>
       <summary>{focus?'Live readings':'Circuit readings'}</summary>
       {Object.entries(layout.parts).filter(([id,p])=>kindOf(id)==='microSd'&&!p.hidden&&accepts(id)).map(([id,p])=>
         <section className="lcd-monitor" key={id}>
@@ -2339,11 +2421,13 @@ export default function Bench({quality,setQuality,alignment,visible,rate,clock,r
       {!focus&&!powered && <p>{result.esp.length?'Select the matching board below to run a sketch. Use DC power for manual GPIO.':'Use DC power for 5V and 3V3 without code.'}</p>}
       </>}
       </details>
-      <details className="inspect-group wire-list" open key={'wires-'+focus}>
-      <summary>{focus?'Connections':'Jumpers'} · {layout.wires.filter(w=>!focus||connected(w.a)||connected(w.b)).length}</summary>
+      <details className="inspect-group wire-list" open={connections.length<=6||!!wireFilter} key={'wires-'+focus}>
+      <summary>{focus?'Connections':'Jumpers'} · {wireFilter?matches.length+' / ':''}{connections.length}</summary>
+      {(connections.length>6||wireFilter)&&<input type="search" aria-label="Filter connections" placeholder="Filter by part or pin" value={wireFilter} style={{width:'100%',marginBottom:6}} onChange={e=>filterWires(e.target.value)}/>}
+      {wireFilter&&!matches.length&&<p>No matching connections.</p>}
       {focus&&selectedProperties?.holes&&<p>{holeSummary(selectedProperties.holes)}</p>}
       {focus&&!selectedProperties?.holes&&!layout.wires.some(w=>connected(w.a)||connected(w.b))&&<p>No direct connections</p>}
-      {layout.wires.map((wire,i)=>(!focus||connected(wire.a)||connected(wire.b))&&<div key={i}>
+      {matches.map(({wire,i})=><div key={i}>
         <button aria-pressed={selected===i} onClick={()=>{cancel();select(i)}}><i style={{background:wire.color}}/>{wire.a} → {wire.b}</button>
         <button aria-label={'Remove '+wire.a+' to '+wire.b} onClick={()=>remove(i)}><Trash2/></button>
       </div>)}
@@ -2355,7 +2439,7 @@ export default function Bench({quality,setQuality,alignment,visible,rate,clock,r
       <h3>Controls</h3>
       <p>Click one socket, then another to connect. The green ring shows where the plug will land.</p>
       <p>Drag a wire to bend it or a plug to reconnect it. Select a wire or part and press Backspace or Delete to remove it.</p>
-      <p>Use the arrow keys to move a selected part one hole at a time. Shift+click parts to select several. Ctrl+D duplicates, Ctrl+G groups, Ctrl+Shift+G ungroups. Press R to rotate a part or Shift+R to reverse. Drag empty space to orbit. Right-drag to pan. Scroll to zoom. Esc cancels wiring.</p>
+      <p>Use the arrow keys to move a selected part one hole at a time. Ctrl+drag onto another part to group without moving it. Shift+click parts to select several. Ctrl+D duplicates, Ctrl+G groups, Ctrl+Shift+G ungroups. Press R to rotate a part or Shift+R to reverse. Drag empty space to orbit. Right-drag to pan. Scroll to zoom. Esc cancels wiring.</p>
       <p>Save the project to keep this circuit with its code and blocks.</p></details>}
     </aside>}
   </div>;

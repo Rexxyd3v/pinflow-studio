@@ -5,8 +5,8 @@ import {flatRouter,jumperPath,jumperCurve,wireEnd} from '../circuit/flatWires.ts
 import {perfKind} from '../circuit/perfboard.ts';
 
 // Educational model parameters. Time in seconds, current in mA, temperature in °C.
-export function thermalStep(old:number,watts:number,kPerW:number,tau:number,dt:number){
-  return old+(25+Math.max(0,watts)*kPerW-old)*(-Math.expm1(-dt/tau));
+export function thermalStep(old:number,watts:number,kPerW:number,tau:number,dt:number,ambient=25){
+  return old+(ambient+Math.max(0,watts)*kPerW-old)*(-Math.expm1(-dt/tau));
 }
 export function spread(id:string,step=0){
   let seed=2166136261;
@@ -36,13 +36,13 @@ const copperScale=(temperature:number)=>1+.00393*(temperature-25);
 
 // Per metre of insulated wire in still air. Approximate heat loss through
 // a 1.5 mm jacket. Length cancels in the distributed heat balance.
-export function wireTemperature(w:Wire,ma:number,old:Charge,next:Record<string,number>,dt:number){
-  const key=wireThermalKey(w),temp=old[key]??25;
+export function wireTemperature(w:Wire,ma:number,old:Charge,next:Record<string,number>,dt:number,ambient=25){
+  const key=wireThermalKey(w),temp=old[key]??ambient;
   const area=copperArea(w);
   const wattsPerMetre=(ma/1000)**2*.0172*copperScale(temp)/area;
   const kPerW=1/(10*Math.PI*.0015);
   const tau=3.45*area*kPerW;
-  return next[key]=thermalStep(temp,wattsPerMetre,kPerW,tau,dt);
+  return next[key]=thermalStep(temp,wattsPerMetre,kPerW,tau,dt,ambient);
 }
 export function routedOhms(layout:Layout,charge?:Charge){
   const geometry=JSON.stringify([layout.flat,layout.wires.map(w=>[w.a,w.b,w.flat,w.solid,w.bends]),
@@ -78,7 +78,7 @@ export function jumperOhms(layout:Layout,w:Wire){
   return routedOhms({...layout,wires})[at];
 }
 export function boardProtection(key:string,kind:string,usb:boolean,load:number,loss:number,
-    currents:number[],old:Charge,next:Record<string,number>,dt:number){
+    currents:number[],old:Charge,next:Record<string,number>,dt:number,ambient=25){
   const limit=outputRating(kind);
   const damaged:number[]=[];
   currents.forEach((ma,n)=>{
@@ -93,8 +93,8 @@ export function boardProtection(key:string,kind:string,usb:boolean,load:number,l
     if(next[id+':burned'])damaged.push(n);
   });
   const fuse=key+':fuse',reg=key+':regTemp';
-  const heat=next[fuse]=thermalStep(old[fuse]??25,usb?(load/500)**2:0,60,8,dt);
-  const temperature=next[reg]=thermalStep(old[reg]??25,loss,78,18,dt);
+  const heat=next[fuse]=thermalStep(old[fuse]??ambient,usb?(load/500)**2:0,60,8,dt,ambient);
+  const temperature=next[reg]=thermalStep(old[reg]??ambient,loss,78,18,dt,ambient);
   const tripped=next[key+':trip']=Number(heat>95||!!old[key+':trip']&&heat>45);
   const shutdown=next[key+':hot']=Number(temperature>=135||!!old[key+':hot']&&temperature>95);
   const issue=tripped?'USB fuse tripped':shutdown?'Regulator thermal shutdown':

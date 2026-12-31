@@ -49,10 +49,14 @@ export function IrrigationControls({layout,id,devices,commit}:{
           {waterTargets(layout).map(k=><option key={k} value={k}>{waterLabel(k)} · {wetness(layout,k)}%</option>)}
         </select>
       </label>
-      <p>Drag the outlet onto a target or the mat. Excess water spills over.</p>
+      <label>Simulated leak · {p.leakPercent??0}%
+        <input type="range" min="0" max="100" step="5" value={p.leakPercent??0} onChange={e=>commit({...layout,parts:{...layout.parts,[id]:{...p,leakPercent:e.target.valueAsNumber}}})}/>
+      </label>
+      <p>Leakage spills onto the mat. Excess water overflows the target.</p>
     </>}
     {state&&<>
       <div className="water-heading"><strong>Simulated flow</strong><output>{state.flow.toFixed(1)} L/h</output></div>
+      {kind==='waterHose'&&!!p.leakPercent&&<p>Delivered · {(state.flow*(1-p.leakPercent/100)).toFixed(1)} L/h</p>}
       <p>{state.status}{state.target?' · '+waterLabel(state.target)+' '+wetness(layout,state.target)+'%':''}</p>
     </>}
   </section>;

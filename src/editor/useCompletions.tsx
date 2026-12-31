@@ -10,16 +10,18 @@ import {localHeaders,type SketchFolder} from './sketchFolder.ts';
 export function useLibraryHeaders(board:BoardId,revision:number,core:string|null|undefined,enabled:boolean){
   const [installed,setInstalled]=useState<string[]>([]);
   const [unavailable,setUnavailable]=useState(false);
+  const [ready,setReady]=useState(false);
   useEffect(()=>{
+    setReady(false);
     if(!desktop||!enabled) return;
     let active=true;
     setUnavailable(false);
     setInstalled([]);
-    native.libraryHeaders(board).then(headers=>{if(active)setInstalled(headers);},
+    native.libraryHeaders(board).then(headers=>{if(active){setInstalled(headers);setReady(true);}},
       ()=>{if(active)setUnavailable(true);});
     return ()=>{active=false;};
   },[board,revision,core,enabled]);
-  return {installed,unavailable};
+  return {installed,unavailable,ready};
 }
 
 export function useCompletions(code:string,edit:(value:string)=>void,symbols:SketchSymbols,board:BoardId,

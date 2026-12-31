@@ -259,9 +259,20 @@ function cableLanes(){
       bucket.push({p,axis});
     });
   }
-  function separate(points:Vector3[]){
+  function separate(points:Vector3[],floor?:(p:Vector3)=>number,knots?:number[]){
     if(!cells.size)return;
     const path=sample(points);
+    // Map bend handles by distance along the route, even on self-crossing runs.
+    const mapped:number[]=[];
+    if(knots?.length){
+      let length=0;
+      for(let i=1;i<points.length;i++){
+        length+=points[i].distanceTo(points[i-1]);
+        if(i===knots[mapped.length])mapped.push(length);
+      }
+      if(!length||mapped.length!==knots.length)return;
+      for(let i=0;i<mapped.length;i++)mapped[i]=Math.round(mapped[i]/length*(path.length-1));
+    }
     let changed=false;
     const delta=new Vector3(),normal=new Vector3();
     for(let pass=0;pass<10;pass++){
@@ -282,18 +293,27 @@ function cableLanes(){
         delta.subVectors(p,hit.p);
         normal.subVectors(path[i+1],path[i-1]).normalize().cross(hit.axis);
         if(normal.lengthSq()<.04)normal.copy(delta).addScaledVector(hit.axis,-delta.dot(hit.axis));
-        if(normal.lengthSq()<1e-8)normal.set(1,0,0);
+        if(normal.lengthSq()<1e-8){
+          // Coincident parallel runs need an offset normal to the cable.
+          normal.set(0,1,0);
+          if(Math.abs(hit.axis.y)>.9)normal.set(1,0,0);
+          normal.addScaledVector(hit.axis,-normal.dot(hit.axis));
+        }
         normal.normalize();
         if(normal.dot(delta)<0)normal.negate();
         const push=1.94-normal.dot(delta);
         for(let j=Math.max(1,i-7);j<=Math.min(path.length-2,i+7);j++){
           const weight=(1+Math.cos((j-i)*Math.PI/8))*.5;
           path[j].addScaledVector(normal,weight*push);
+          if(floor)path[j].y=Math.max(path[j].y,floor(path[j]));
         }
       }
       if(clear)break;
     }
-    if(changed)points.splice(0,points.length,...path);
+    if(changed){
+      points.splice(0,points.length,...path);
+      if(knots)knots.splice(0,knots.length,...mapped);
+    }
   }
   return {reserve,separate};
 }
@@ -460,7 +480,13 @@ export function flatRouter(layout:Layout) {
     points.unshift(...head.lead);
     points.push(...tail.lead.reverse());
     for(let i=0;i<knots.length;i++)knots[i]+=head.lead.length;
-    if(!manual)lanes.separate(points);
+    lanes.separate(points,p=>{
+      if(distance(p,start)<3||distance(p,end)<3)return p.y;
+      let min=.85;
+      for(const s of surfaces(p.x,p.z))
+        if(Math.abs(p.x-s.x)<s.w+.85&&Math.abs(p.z-s.z)<s.d+.85)min=Math.max(min,s.top+.9);
+      return min;
+    },knots);
     reserve(points);
     return {points,knots};
   }

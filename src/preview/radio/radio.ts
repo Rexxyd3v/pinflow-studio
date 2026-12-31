@@ -209,7 +209,12 @@ export class RadioNetwork {
   }
   private jobs=new Map<number,Job>();
   private next=0;
-  private bleJobs=new Map<string,{source:RadioDevice;id:string}>();
+  private bleJobs=new Map<string,{source:RadioDevice;id:string;timer:ReturnType<typeof setTimeout>;cancel:()=>void}>();
+  private takeBleJob(key:string){
+    const job=this.bleJobs.get(key);
+    if(job){clearTimeout(job.timer);this.bleJobs.delete(key);}
+    return job;
+  }
   add(key:string,label:string){
     this.remove(key);
     this.devices.set(key,new RadioDevice(key,label));
@@ -282,10 +287,15 @@ export class RadioNetwork {
     if(this.jobs.size>=32||!d.send(['http',port,id,verb,(url.pathname+url.search).replaceAll('|','%7C'),body].join('|')))
       return error(413,'Simulation queue full or request exceeds 4 KiB');
     return new Promise(resolve=>{
+      const packet=d.queue[d.queue.length-1];
       const timer=setTimeout(()=>this.jobs.get(id)?.finish(error(504,'Timeout. Check server.handleClient() in loop().')),6000);
       this.jobs.set(id,{target:d,source,network:net,finish:result=>{
         const job=this.jobs.get(id);
         clearTimeout(timer);this.jobs.delete(id);
+        // A disconnect or timeout can occur before QEMU reads the command.
+        // Never replay a cancelled drive request when the board resumes.
+        const index=d.queue.indexOf(packet);
+        if(index!==-1)d.queue.splice(index,1);
         if(job?.headers)result.headers=job.headers;
         if(job && result.status>=200 && result.status<300){
           if(job.disposition)result.disposition=job.disposition;
@@ -331,7 +341,7 @@ export class RadioNetwork {
     const peer=this.devices.get(d.blePeer);
     if(peer){peer.blePeer='';peer.connected=false;peer.send('bleLink|0');peer.send('bleCentralDisconnected');for(const c of peer.chars.values())c.subscribed=false;}
     d.blePeer='';d.connected=false;
-    for(const [key,job] of this.bleJobs)if(job.source===d||key.startsWith(d.key+'/')){job.source.send('bleResult|'+job.id+'|0|');this.bleJobs.delete(key);}
+    for(const [key,job] of this.bleJobs)if(job.source===d||key.startsWith(d.key+'/'))job.cancel();
   }
   access(d:RadioDevice,id:string,value?:string){
     const c=d.chars.get(id);
@@ -370,15 +380,22 @@ export class RadioNetwork {
           d.send('bleResult|'+id+'|0|');break;
         }
         const key=peer.key+'/'+(op==='bleRead'?'read/'+char:'write/'+id);
-        if(this.bleJobs.has(key)){d.send('bleResult|'+id+'|0|');break;}
-        this.bleJobs.set(key,{source:d,id});
+        if(this.bleJobs.size>=128||this.bleJobs.has(key)){d.send('bleResult|'+id+'|0|');break;}
         const sent=peer.send(op==='bleRead'?'read|'+char:'centralWrite|'+id+'|'+char+'|'+value);
-        if(!sent){this.bleJobs.delete(key);d.send('bleResult|'+id+'|0|');}
+        if(!sent){d.send('bleResult|'+id+'|0|');break;}
+        const message=peer.queue.at(-1)!;
+        const cancel=()=>{
+          if(!this.takeBleJob(key))return;
+          const queued=peer.queue.indexOf(message);
+          if(queued>=0)peer.queue.splice(queued,1);
+          d.send('bleResult|'+id+'|0|');
+        };
+        this.bleJobs.set(key,{source:d,id,timer:setTimeout(cancel,6000),cancel});
         break;
       }
       case 'bleWriteAck':{
-        const job=this.bleJobs.get(d.key+'/write/'+text);
-        if(job){job.source.send('bleResult|'+job.id+'|1|');this.bleJobs.delete(d.key+'/write/'+text);}break;
+        const job=this.takeBleJob(d.key+'/write/'+text);
+        if(job){job.source.send('bleResult|'+job.id+'|1|');}break;
       }
       case 'bleSubscribe':{
         const [id,enabled]=fields(text,1),peer=this.devices.get(d.blePeer),c=peer?.chars.get(id);
@@ -562,8 +579,8 @@ export class RadioNetwork {
         if((op==='value'||op==='valueHex')&&(c.flags&1)){
           c.value=value;c.bytes=bytes;
           d.notifications=(d.notifications+'Read · '+c.uuid+'  '+value+'\n').slice(-8192);
-          const job=this.bleJobs.get(d.key+'/read/'+a);
-          if(job){job.source.send('bleResult|'+job.id+'|1|'+Array.from(bytes,n=>n.toString(16).padStart(2,'0')).join(''));this.bleJobs.delete(d.key+'/read/'+a);}
+          const job=this.takeBleJob(d.key+'/read/'+a);
+          if(job){job.source.send('bleResult|'+job.id+'|1|'+Array.from(bytes,n=>n.toString(16).padStart(2,'0')).join(''));}
         }
         if((op==='notify'||op==='notifyHex')&&(c.flags&4)&&c.subscribed){
           c.value=value;c.bytes=bytes;

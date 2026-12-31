@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {available,byId,emptyBench,getSockets,net,parseBench,pin,rotatePart,snapMount,socketPoint,worldPoint,type Layout} from '../src/circuit/bench.ts';
 import {logicChips,logicId,hcKinds,type LogicKind} from '../src/electronics/logicIC.ts';
 import {solveDC} from '../src/electronics/dc.ts';
+import {debugCircuit} from '../src/circuit/debugCircuit.ts';
 
 const origin={x:0,z:0};
 const wire=(a:string,b:string)=>({a,b,color:'#2288cc'});
@@ -92,6 +93,9 @@ test('74HC266 never sources current and the high level depends on the external p
   const kind='sn74hc266n',l=setup(kind);
   l.wires.push(wire('D2',logicId(kind,1)),wire('D3',logicId(kind,2)),wire('D4',logicId(kind,3)));
   assert.equal(solveDC(l,0,12).logicICs[0].levels[3],'Z');
+  const floating=debugCircuit(l,solveDC(l,0,12)).find(f=>f.reason==='Open-drain output floating');
+  assert.deepEqual(floating?.pins,[logicId(kind,3)]);
+  assert.ok(!debugCircuit(l,solveDC(l,4,12)).some(f=>f.reason==='Open-drain output floating'));
   const read=(word:number)=>solveDC(l,word,12,undefined,undefined,undefined,undefined,undefined,undefined,undefined,
     {key:'uno',firmware:true,pullups:16}).digital.nets.find(n=>n.pins.includes(4))?.level;
   assert.equal(read(0),true);

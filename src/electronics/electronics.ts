@@ -1,7 +1,12 @@
 import {solderLinks} from '../circuit/perfboard.ts';
 import {byId,getSockets,kindOf,pin,type Layout,type Point} from '../circuit/bench.ts';
 export const ambient=25;
-export function initialCapacity(p:Point){return (p.capacityMah??2500)*(p.chargePercent??60)/100;}
+// User-defined state of health. Aged cells lose capacity and have higher ESR.
+export const usableCapacity=(p:Pick<Point,'capacityMah'|'healthPercent'>)=>(p.capacityMah??2500)*(p.healthPercent??100)/100;
+export function cellResistance(p:Point,soc:number){
+  return (.05+.09*Math.max(0,1-soc/.6)**2)*100/(p.healthPercent??100);
+}
+export function initialCapacity(p:Point){return usableCapacity(p)*(p.chargePercent??60)/100;}
 export function cellVoltage(soc:number){
   const curve=[[0,3],[.1,3.35],[.3,3.55],[.6,3.7],[.8,3.9],[1,4.2]];
   const fraction=Math.min(1,Math.max(0,soc));
@@ -11,9 +16,9 @@ export function cellVoltage(soc:number){
   }
   return 4.2;
 }
-export function motorThermal(old:number,amps:number,ohms:number,dt:number){
+export function motorThermal(old:number,amps:number,ohms:number,dt:number,room=ambient){
   // Representative small brushed motor. Not a manufacturer's thermal rating.
-  return ambient+(old-ambient)*Math.exp(-dt/35)+amps*amps*ohms*24*(-Math.expm1(-dt/35));
+  return room+(old-room)*Math.exp(-dt/35)+amps*amps*ohms*24*(-Math.expm1(-dt/35));
 }
 export function outputRating(kind:string){return kind==='unoWifi'?8:kind==='uno'||kind==='mega'||kind==='nano'?20:40;}
 export function pinLoads(currents:number[],kind:string){

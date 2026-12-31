@@ -112,22 +112,28 @@ export function armCargo(){
       }
     }
     if(held>=0){left=grasp.left;right=grasp.right;}
-    const dt=Math.max(ms,0)/1000;
+    const dt=Number.isFinite(ms)?Math.max(ms,0)/1000:0;
     // Normal force grows with commanded jaw compression, limited by the servo.
     const limit=1.6;
     const force=Math.min(limit,(Math.min(left,right)-pose.grip)*2*39*.55);
     const mass=boxes[held]?.massGrams??grams;
     if(held>=0){
-      const acceleration=9810-2*friction*force*1e6/Math.max(1,mass);
+      // Static contact resists release more strongly than pads already sliding.
+      const effectiveGrip=slip>0?friction*.85:friction;
+      const acceleration=9810-2*effectiveGrip*force*1e6/Math.max(1,mass);
       // While closing, the belt or table still supports the load. A frame
       // with only partial contact pressure must not sink the carton through
       // that surface or consume the available grip before the lift starts.
       const load=boxes[held];
-      const supported=closing && load.vy===0 && (load.y<=.01 ||
+      const supported=closing && load.vy===0 && p.y-offset<=load.y+.01 && (load.y<=.01 ||
         supports.some(s=>Math.abs(s.top-load.y)<=.01 && overlaps(load,s)) ||
         boxes.some(b=>b!==load&&!b.rotation&&Math.abs(b.y+boxHeight-load.y)<=.01&&overlaps(load,b)));
-      slip=supported?0:Math.max(0,slip+acceleration*dt);
-      offset+=slip*dt;
+      const before=slip;
+      slip=supported?0:Math.max(0,before+acceleration*dt);
+      if(!supported){
+        const sliding=acceleration<0?Math.min(dt,before/-acceleration):dt;
+        offset+=(before+slip)*sliding/2;
+      }
       if(offset>boxHeight-2){
         release=mass*.00981>2*friction*limit?'overload':'slipped';
         boxes[held].vy=-slip;held=-1;
@@ -146,16 +152,19 @@ export function armCargo(){
         const targetX=p.x+grasp.x*Math.cos(p.yaw)+grasp.z*Math.sin(p.yaw);
         const targetZ=p.z-grasp.x*Math.sin(p.yaw)+grasp.z*Math.cos(p.yaw);
         const targetYaw=p.yaw+grasp.yaw;
-        const steps=Math.max(1,Math.ceil(Math.hypot(targetX-b.x,targetZ-b.z)/3));
+        // Bound travel of the outermost corner, including in-place turns.
+        const delta=Math.atan2(Math.sin(targetYaw-b.yaw),Math.cos(targetYaw-b.yaw));
+        const travel=Math.hypot(targetX-b.x,targetZ-b.z,p.y-offset-b.y)+Math.abs(delta)*Math.hypot(boxLength,boxWidth)/2;
+        const steps=Math.max(1,Math.ceil(travel/2));
         const origin={...b};
         for(let n=1;n<=steps;n++){
           const t=n/steps;
           const candidate={...b,x:origin.x+(targetX-origin.x)*t,z:origin.z+(targetZ-origin.z)*t,
-            yaw:origin.yaw+(targetYaw-origin.yaw)*t};
+            yaw:origin.yaw+delta*t};
           const bottom=origin.y+(p.y-offset-origin.y)*t;
-          const blocked=(top:number)=>top>Math.max(b.y,bottom)+.01;
+          const blocked=(top:number)=>top>b.y+.01;
           const hitsBox=boxes.some(o=>o!==b&&!o.rotation&&blocked(o.y+boxHeight)&&o.y<bottom+boxHeight&&overlaps(candidate,o)&&!overlaps(b,o));
-          if(hitsBox && bottom>=b.y-1e-6 && Math.hypot(candidate.x-b.x,candidate.z-b.z)<=2 &&
+          if(hitsBox && bottom>=b.y-1e-6 && Math.hypot(targetX-b.x,targetZ-b.z)<=2 &&
             Math.abs(candidate.yaw-b.yaw)<.001){
             // The same servo angle can span multiple render frames. Keep
             // the flex on a hold as well as a lift. The original grip target
@@ -167,7 +176,14 @@ export function armCargo(){
             release=hitsBox?'box collision':'obstacle collision';
             held=-1;break;
           }
-          Object.assign(b,candidate,{y:Math.max(0,bottom)});
+          // A descent can land on a stack and slide off it within one frame.
+          // Resolve each contact here to avoid crossing the stack below its top.
+          let rest=0;
+          if(bottom<b.y){
+            for(const s of supports)if(s.top<=b.y+.01&&s.top>bottom&&overlaps(candidate,s))rest=Math.max(rest,s.top);
+            for(const o of boxes)if(o!==b&&!o.rotation&&o.y+boxHeight<=b.y+.01&&o.y+boxHeight>bottom&&overlaps(candidate,o))rest=Math.max(rest,o.y+boxHeight);
+          }
+          Object.assign(b,candidate,{y:Math.max(rest,bottom)});
         }
       }
       let floor=0;
@@ -183,8 +199,8 @@ export function armCargo(){
         b.y=Math.max(floor,p.y-offset);
         b.vy=0;
       }else{
+        b.y=Math.max(floor,b.y+(b.vy-4905*dt)*dt);
         b.vy-=9810*dt;
-        b.y=Math.max(floor,b.y+b.vy*dt);
         if(b.y===floor){
           b.vy=0;
           if(slide&&dt>0){

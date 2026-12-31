@@ -2,7 +2,7 @@ import {roomLux} from '../circuit/room.ts';
 import {stampBridge,readBridge} from './dualBridge.ts';
 import {boostSpec} from '../circuit/controllerModules.ts';
 import {spread} from './physicalEffects.ts';
-import {cellVoltage,initialCapacity,motorThermal} from './electronics.ts';
+import {cellVoltage,initialCapacity,motorThermal,usableCapacity,cellResistance} from './electronics.ts';
 import {diodeProfiles} from './componentValues.ts';
 import {installedCells,holderSlots,isHolder,kindOf,net,pin,terminals,type Layout,type PowerPart} from '../circuit/bench.ts';
 
@@ -15,7 +15,7 @@ export type PowerReading={key:string;kind:PowerPart;volts:number;ma:number;issue
 export const stepSeconds=.02;
 // Educational lumped parameters. Charge holds the previous accepted time step.
 export const capacitorEsr=.35;
-export const capacityOf=(p:{capacityMah?:number})=>p.capacityMah??2500;
+export const capacityOf=usableCapacity;
 export function motorModel(volts:number,percent:number,moving:boolean,temperature=25){
   const load=Math.min(1,Math.max(0,percent/100));
   // Estimate winding resistance and available torque at this temperature.
@@ -46,7 +46,7 @@ export function stampPart(key:string,kind:PowerPart,layout:Layout,controls:Contr
   } else if(kind==='ttMotor'||kind==='conveyor'){
     // Winding and back EMF, 6 V / 1.5 A at stall, 200 rpm nominal.
     const hot=charge[key+':burned']===1;
-    const resistance=4*(1+.00393*((charge[key+':temperature']??25)-25));
+    const resistance=4*(1+.00393*((charge[key+':temperature']??layout.physics?.room?.temperature??25)-25));
     // Backward Euler winding inductance; the previous current is in amperes.
     const reactance=.0008/Math.max(dt,1e-7);
     add({key,a,b,ohms:hot?1e9:resistance+reactance,
@@ -67,10 +67,10 @@ export function stampPart(key:string,kind:PowerPart,layout:Layout,controls:Contr
   } else if(isHolder(kind)) {
     const count=holderSlots[kind];
     // Nominal series cells with 50 milliohms per cell including contacts.
-    const remaining=charge[key+':mah']??initialCapacity(p);
+    const remaining=Math.max(0,Math.min(capacityOf(p),charge[key+':mah']??initialCapacity(p)));
     const fraction=Math.min(1,remaining/capacityOf(p));
     if(installedCells(kind,p)===count&&!charge[key+':burned']){
-      const resistance=count*(.05+.09*Math.max(0,1-fraction/.6)**2);
+      const resistance=count*cellResistance(p,fraction);
       if(remaining>0)add({key,a,b,kind:'cell',ohms:resistance,knee:cellVoltage(fraction)*count-(charge[key+':sag']??0)});
       else add({key:key+':recover',a,b,kind:'diode',ohms:resistance,knee:3*count});
     }
@@ -249,10 +249,10 @@ export function readPart(key:string,kind:PowerPart,layout:Layout,fault:string,
 
 // Net motor torque is proportional to winding current minus friction and
 // opposing load. Static friction cannot push a stopped shaft into reverse.
-export function advanceMotor(reading:PowerReading,charge:Charge,dt:number,load:number,wheel:boolean) {
+export function advanceMotor(reading:PowerReading,charge:Charge,dt:number,load:number,wheel:boolean,room=25) {
   const old=charge[reading.key+':rpm']??0;
-  const temp=charge[reading.key+':temperature']??25;
-  reading.temperature=motorThermal(temp,reading.ma/1000,4*(1+.00393*(temp-25)),dt);
+  const temp=charge[reading.key+':temperature']??room;
+  reading.temperature=motorThermal(temp,reading.ma/1000,4*(1+.00393*(temp-25)),dt,room);
   reading.torque=.09*reading.ma/1000;
   const burned=charge[reading.key+':burned']===1||reading.temperature>=150;
   if(burned)reading.issue='Winding failed from overheating';
@@ -262,9 +262,14 @@ export function advanceMotor(reading:PowerReading,charge:Charge,dt:number,load:n
   const torqueConstant=.09;
   const inertia=torqueConstant*60/(2*Math.PI*(wheel?750:1350));
   const gain=dt*torqueConstant/inertia*60/(2*Math.PI);
-  const free=old+gain*reading.ma/1000;
-  const brake=gain*(.16+1.34*load/100);
-  const rpm=Math.sign(free)*Math.max(0,Math.abs(free)-brake);
+  // Friction helps stop a reversing rotor, then opposes the new direction.
+  const amps=reading.ma/1000;
+  const drag=.16+1.34*Math.max(0,Math.min(1,load/100));
+  const braking=old*amps<0;
+  const stop=braking?Math.abs(old)/(Math.abs(amps)+drag):Infinity;
+  const free=old+gain*amps;
+  const rpm=gain>=stop?Math.sign(amps)*(gain-stop)*Math.max(0,Math.abs(amps)-drag):
+    Math.sign(free)*Math.max(0,Math.abs(free)-gain*drag);
   reading.rpm=Math.abs(rpm)<.01?0:rpm;
   if(!reading.issue&&!reading.rpm&&Math.abs(reading.ma)>165)reading.issue='Stalled';
   return reading.rpm;

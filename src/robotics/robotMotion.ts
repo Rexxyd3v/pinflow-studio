@@ -4,6 +4,9 @@ export type Pose={x:number;z:number;angle:number};
 type Box=Pose&{w:number;d:number};
 function axes(angle:number){return [{x:Math.cos(angle),z:Math.sin(angle)},{x:-Math.sin(angle),z:Math.cos(angle)}];}
 function overlap(a:Box,b:Box){
+  // Reject distant pairs before allocating SAT axes for every wheel and sensor.
+  const reach=a.w+a.d+b.w+b.d+contactGap;
+  if(Math.abs(a.x-b.x)>reach||Math.abs(a.z-b.z)>reach)return false;
   const aa=axes(a.angle),bb=axes(b.angle),delta={x:b.x-a.x,z:b.z-a.z};
   const dot=(u:Point|{x:number;z:number},v:{x:number;z:number})=>u.x*v.x+u.z*v.z;
   return [...aa,...bb].every(n=>Math.abs(dot(delta,n))<
@@ -63,6 +66,7 @@ export function fleetGeometry(layout:Layout,keys:Iterable<string>){
 // Split expensive frames for contact accuracy, including the fractional tail
 // so a steady drive travels the same distance per millisecond at 60 and 144 Hz.
 export function advanceDriveTime(ms:number,step:(dt:number)=>void){
+  if(!Number.isFinite(ms))return;
   while(ms>10){step(10);ms-=10;}
   if(ms>0)step(ms);
 }
@@ -71,12 +75,16 @@ export function advanceDriveTime(ms:number,step:(dt:number)=>void){
 // an obstacle ahead of a convoy can block the vehicles behind it on this tick.
 export function moveFleet(layout:Layout,vehicles:readonly VehicleStep[],dt:number,
   geometry=fleetGeometry(layout,vehicles.map(v=>v.key))){
+  if(!Number.isFinite(dt)||dt<0)dt=0;
   const {obstacles,shapes}=geometry;
   let steps=1;
   const results=new Map<string,MoveResult>();
   const bodies=vehicles.map(({key,pose,velocity:{linear,yaw}})=>{
     const shape=shapes.get(key)!;
-    steps=Math.max(steps,Math.ceil(Math.max(Math.abs(linear)*dt/1.5,Math.abs(yaw)*dt/.025)));
+    if(!Number.isFinite(linear)||!Number.isFinite(yaw))linear=yaw=0;
+    // Limit the arc swept by the farthest protruding part, including tight turns.
+    const radius=yaw?shape(pose).reduce((r,b)=>Math.max(r,Math.hypot(b.x-pose.x,b.z-pose.z)+Math.hypot(b.w,b.d)),0):0;
+    steps=Math.max(steps,Math.ceil((Math.abs(linear)+Math.abs(yaw)*radius)*dt/1.5));
     const result={pose,collision:false,edge:false};
     results.set(key,result);
     return {result,shape,linear,yaw};

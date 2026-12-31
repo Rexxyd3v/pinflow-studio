@@ -204,8 +204,10 @@ async function frame(){
   let wait=0;
   if(!document.hidden)try{
     const jpeg=await request('/frame?n='+(++sequence),{cache:'no-store'});
-    el('view').src='data:image/jpeg;base64,'+jpeg;
-    await el('view').decode();
+    const view=el('view');
+    view.decoding='async';
+    view.src='data:image/jpeg;base64,'+jpeg;
+    await view.decode();
     statusText(true,'Live');
   }catch{
     statusText(false,'Camera offline');
@@ -213,8 +215,9 @@ async function frame(){
   }
   const now=performance.now();
   // Absorb one late decode without letting a single slow frame shift every deadline.
-  deadline=Math.max(now-12,deadline+1000/30);
-  setTimeout(frame,document.hidden?700:wait||Math.max(1,deadline-now));
+  deadline=Math.max(now-1000/30,deadline+1000/30);
+  if(document.hidden||wait)deadline=now+700;
+  setTimeout(frame,Math.max(1,deadline-now));
 }
 async function disconnect(){
   clearInterval(heartbeat);

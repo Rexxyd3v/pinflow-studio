@@ -35,7 +35,7 @@ function passengers(base:BeltLoad,loads:BeltLoad[],held:number,taken:Set<BeltLoa
 // Advance the front carton first. If it meets the stop rail the belt slips
 // underneath it, and the rest of the queue closes up without penetrating it.
 export function convey(loads:BeltLoad[],drive:BeltDrive,seconds:number,held=-1,drops?:DropPhysics){
-  if(!drive.speed||seconds<=0)return false;
+  if(!drive.speed||seconds<=0||!Number.isFinite(drive.speed*seconds))return false;
   const angle=drive.turn*Math.PI/2,c=Math.round(Math.cos(angle)),s=Math.round(Math.sin(angle));
   const sign=Math.sign(drive.speed);
   const open=(sign>0?drive.motorStop:drive.idlerStop)===false;
@@ -62,9 +62,9 @@ export function convey(loads:BeltLoad[],drive:BeltDrive,seconds:number,held=-1,d
       if(Math.abs(q.across-front.across)<q.d+front.d-.001)end=Math.min(end,front.along-front.w-q.w);
     }
     let step=Math.max(0,Math.min(Math.abs(drive.speed)*seconds,end-q.along));
-    for(const box of stack.slice(1)){
+    for(const box of stack){
       for(const obstacle of loads){
-        if(obstacle.rotation||stack.includes(obstacle)||Math.abs(obstacle.y-box.y)>=carton.height-.01)continue;
+        if((box===q.load&&Math.abs(obstacle.y-drive.top)>.01)||obstacle===loads[held]||obstacle.rotation||stack.includes(obstacle)||Math.abs(obstacle.y-box.y)>=carton.height-.01)continue;
         const dx=obstacle.x-box.x,dz=obstacle.z-box.z;
         const distance=(dx*c+dz*s)*sign;
         const extent=(b:BeltLoad,offset:number)=>(Math.abs(Math.cos(b.yaw+angle+offset))*carton.length+
@@ -80,12 +80,32 @@ export function convey(loads:BeltLoad[],drive:BeltDrive,seconds:number,held=-1,d
       for(const b of stack.slice(1)){
         const target=sign*step/seconds;
         const previous=carriedSpeed.get(b)??target;
-        const friction=.55*9810*seconds;
-        const v=previous+Math.max(-friction,Math.min(friction,target-previous));
-        // Never coast through a blocked load.
-        const offset=Math.abs(v)>Math.abs(target)?sign*step:v*seconds;
-        b.x+=offset*c;b.z+=offset*s;
-        carriedSpeed.set(b,v);
+        // Integrate friction until the upper carton matches the new speed.
+        // On reversal it can still travel forward before moving backwards.
+        const accel=.55*9810;
+        const ramp=Math.min(seconds,Math.abs(target-previous)/accel);
+        const v=ramp<seconds?target:previous+Math.sign(target-previous)*accel*ramp;
+        const zero=previous*v<0?Math.abs(previous)/accel:0;
+        const coast=previous*zero/2;
+        const travel=(previous+v)*ramp/2+v*(seconds-ramp);
+        let blocked=false;
+        for(const offset of [coast,travel-coast]){
+          if(!offset)continue;
+          let distance=Math.abs(offset);
+          const direction=Math.sign(offset);
+          const half=(load:BeltLoad,angleOffset:number)=>
+            (Math.abs(Math.cos(load.yaw+angle+angleOffset))*carton.length+
+             Math.abs(Math.sin(load.yaw+angle+angleOffset))*carton.width)/2;
+          for(const o of loads){
+            if(stack.includes(o)||o.rotation||o===loads[held]||Math.abs(o.y-b.y)>=carton.height-.01)continue;
+            const dx=o.x-b.x,dz=o.z-b.z,ahead=(dx*c+dz*s)*direction;
+            if(ahead>0&&Math.abs(dz*c-dx*s)<half(b,Math.PI/2)+half(o,Math.PI/2)-.01)
+              distance=Math.min(distance,Math.max(0,ahead-half(b,0)-half(o,0)));
+          }
+          b.x+=distance*direction*c;b.z+=distance*direction*s;
+          if(distance<Math.abs(offset)){blocked=true;break;}
+        }
+        carriedSpeed.set(b,blocked?0:v);
       }
       moved=true;
     }else for(const b of stack.slice(1))carriedSpeed.delete(b);

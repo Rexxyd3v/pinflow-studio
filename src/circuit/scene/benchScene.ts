@@ -1,3 +1,4 @@
+import {jumperTether} from './tether.ts';
 import {matrixLights} from './matrixLights.ts';
 import {controllerModel,tftSurface} from './controllerModels.ts';
 import {boostDial,isControllerModule} from '../controllerModules.ts';
@@ -463,6 +464,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
   const software=adapter&&/SwiftShader|llvmpipe|Microsoft Basic Render/i.test(gl.getParameter(adapter.UNMASKED_RENDERER_WEBGL));
   const budget=motionBudget(fullRatio,!!software);
   const meter=frameMeter();
+  let submissionMs=0,calls=0,triangles=0;
   let quality:RenderQuality='auto';
   const ratioFor=(adaptive:number)=>renderRatio(quality,fullRatio,adaptive);
   let settling=0,restoreFrame=0;
@@ -850,6 +852,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
   const lines:T.Mesh<T.TubeGeometry,T.MeshStandardMaterial>[]=[];
   // Leave picking and bend handles on the original route. Only substitute a
   // lighter tube during distant driving renders, including the shadow pass.
+  const tethers=new Map<number,ReturnType<typeof jumperTether>>();
   const movingTubes=new WeakMap<T.TubeGeometry,T.TubeGeometry>();
   function driveTube(full:T.TubeGeometry){
     const {path,tubularSegments,radius}=full.parameters;
@@ -1093,6 +1096,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       // ResizeObserver requests a fresh frame on return to Circuit.
       if(hiddenCanvas){sceneRevision++;return;}
       meter.record(now);
+      for(const tether of tethers.values())tether.update();
       if(stream?.active){
         if(reduced.matches)stream.stop();else stream.frame(now);
         renderer.shadowMap.needsUpdate=true;
@@ -1138,12 +1142,16 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       previewFrame.invalidate();
       if(!freshShadow&&motionQuality&&quality!=='high'&&now-lastShadow<(software?500:quality==='performance'?200:fleet.size>1?45:heavyScene?130:fleet.size?75:90))renderer.shadowMap.needsUpdate=false;
       if(renderer.shadowMap.needsUpdate)lastShadow=now;
+      const renderStart=performance.now();
       if(quality!=='high'&&moving&&camera.zoom*renderer.getPixelRatio()<3){
         const originals=lines.map(line=>line.geometry);
         for(const line of lines)line.geometry=movingTubes.get(line.geometry)??line.geometry;
         try{renderer.render(scene,camera);}
         finally{lines.forEach((line,i)=>line.geometry=originals[i]);}
       }else renderer.render(scene,camera);
+      submissionMs=performance.now()-renderStart;
+      calls=renderer.info.render.calls;
+      triangles=renderer.info.render.triangles;
       if(!queued&&!motionQuality&&!previousPreview&&selection===-1&&heavyScene)previewFrame.capture(camera);
       sceneRevision++;
       if(Array.isArray(selection)){
@@ -1305,6 +1313,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     });
   }
 
+  const builtBoards=new Set<string>();
   function syncParts(next:Layout,wires:Wire[]){
     wired.clear();
     for(const wire of wires) for(const id of [wire.a,wire.b]) {
@@ -1327,6 +1336,11 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     }
     for(const [key,p] of Object.entries(next.parts)) {
       const part=kindOf(key);
+      if(Object.hasOwn(boardSpecs,part)&&!builtBoards.has(part)){
+        buildBoard(groups[part],part as BoardKind);
+        register(part,groups[part],false);
+        builtBoards.add(part);
+      }
       if(!groups[key]&&part==='conveyor'){
         const model=conveyorModel();conveyors.set(key,model);
         groups[key]=model.group;register(key,model.group,false);
@@ -1538,7 +1552,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     }
     while(lines.length>wires.length) {
       const line=lines.pop()!;
-      lanes.delete(lines.length);
+      lanes.delete(lines.length);tethers.delete(lines.length);
       line.removeFromParent();connectors.pop()!.removeFromParent();connectors.pop()!.removeFromParent();
       release(line);
     }
@@ -1578,7 +1592,13 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
           scene.add(end);
         }
       }
-      if(lines[i].parent!==parent)parent.add(lines[i],connectors[i*2],connectors[i*2+1]);
+      if(lines[i].parent!==parent)parent.add(lines[i]);
+      const leftRoot=deck?fleet.get(deck)?.root:undefined;
+      const toDeck=next.parts[byId.get(wire.b)?.part??'']?.deck;
+      const rightRoot=toDeck?fleet.get(toDeck)?.root:undefined;
+      const from=leftRoot??scene,to=rightRoot??scene;
+      if(connectors[i*2].parent!==from)from.add(connectors[i*2]);
+      if(connectors[i*2+1].parent!==to)to.add(connectors[i*2+1]);
       const exit=(end:T.Group,id:string,point:T.Vector3)=>{
         const socket=byId.get(id);
         const profile=wireEnd(routing,wire,id);
@@ -1616,7 +1636,12 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       const scaleLead=[wire.a,wire.b].some(id=>kindOf(byId.get(id)?.part??'')==='hxAmp');
       line.geometry=wireTube(points,motorLead ? .78 : scaleLead ? .5 : wire.solid ? .54 : .735,floating);
       line.geometry.userData.knots=knots;
-      if(parent!==scene&&!floating)driveTube(line.geometry);
+      tethers.delete(i);
+      if(!floating&&from!==to){
+        const tether=jumperTether(line.geometry,leftRoot,rightRoot);
+        tethers.set(i,tether);
+        samplesByTube.set(line.geometry,tether.points);
+      }else if(parent!==scene&&!floating)driveTube(line.geometry);
     });
     for(const [id,water] of rainHeads){
       const p=next.parts[id],room=next.physics?.room;
@@ -1660,7 +1685,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     groups.servo.add(servo);
     prepareServo(groups.servo);
     groups.lcd.add(lcd);
-    for(const kind of Object.keys(boardSpecs) as BoardKind[]) buildBoard(groups[kind],kind);
+    // Breadboard meshes are initialized on first placement.
     groups.mega.children[0].position.set(-50.8,3.6,26.67);
     groups.unoWifi.children[0].position.set(-30,3.6,26.67);
     uno.position.set(-30,3.6,26.67);
@@ -1685,7 +1710,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
     joint.name='Pin joint';
     joint.castShadow=true;
     plug.add(joint);
-    for (const [key,group] of Object.entries(groups)) register(key,group,false);
+    for (const [key,group] of Object.entries(groups)) if(!Object.hasOwn(boardSpecs,key))register(key,group,false);
     loaded=true;
     update(current);
     ready();
@@ -2073,12 +2098,20 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
         // Catmull-Rom knots are evenly spaced in parameter space, not arc length.
         const path=lines[index].geometry.parameters.path;
         let knot=1;
-        if(path instanceof T.CatmullRomCurve3) {
+        const tether=tethers.get(index);
+        if(tether&&path instanceof T.CatmullRomCurve3){
+          let closest=0,best=Infinity;
+          tether.points.forEach((p,i)=>{
+            const distance=p.distanceToSquared(hit.point);
+            if(distance<best){best=distance;closest=i;}
+          });
+          knot=path.getUtoTmapping(closest/(tether.points.length-1),0)*(path.points.length-1);
+        }else if(path instanceof T.CatmullRomCurve3) {
           let best=Infinity;
           const count=path.points.length-1;
           const precision=flatKnots?2:16;
           for(let j=0;j<=count*precision;j++) {
-            const distance=path.getPoint(j/(count*precision)).distanceToSquared(hit.point);
+            const distance=path.getPoint(j/(count*precision)).applyMatrix4(lines[index].matrixWorld).distanceToSquared(hit.point);
             if(distance<best) { best=distance; knot=j/precision; }
           }
         }
@@ -2249,7 +2282,7 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       renderer.shadowMap.needsUpdate=true;
       draw();
     },
-    telemetry(){return {fps:meter.fps(performance.now()),grip:arm?.root.visible?arm.grip():undefined};},
+    telemetry(){return {submissionMs,calls,triangles,fps:meter.fps(performance.now()),grip:arm?.root.visible?arm.grip():undefined};},
     viewCorners(){
       const dir=camera.getWorldDirection(new T.Vector3());
       return [[-1,-1],[1,-1],[1,1],[-1,1]].map(([x,y])=>{
@@ -2364,10 +2397,10 @@ export function createBench(canvas:HTMLCanvasElement,layout:Layout,ready:()=>voi
       }
       return wireClearance(tube(lines[index]),lines.filter((_,i)=>i!==index).map(tube));
     },
-    highlightWires(indices:Set<number>){
+    highlightWires(indices:Set<number>,fault=false){
       let changed=false;
       lines.forEach(({material},i)=>{
-        const tint=indices.has(i)?0x157c52:0;
+        const tint=indices.has(i)?(fault?0xe74709:0x157c52):0;
         if(material.emissive.getHex()===tint)return;
         material.emissive.setHex(tint);
         changed=true;
