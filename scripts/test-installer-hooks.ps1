@@ -39,8 +39,15 @@ Unicode true
 OutFile "check.exe"
 RequestExecutionLevel user
 SilentInstall silent
+Var PassiveMode
 Section
+  StrCpy $PassiveMode 0
   StrCpy $INSTDIR "$EXEDIR"
+  ; Switch only the hook's mode after this test installer has started silently.
+  IfFileExists "$EXEDIR\interactive" 0 +2
+  SetSilent normal
+  IfFileExists "$EXEDIR\passive" 0 +2
+  StrCpy $PassiveMode 1
   IfFileExists "$EXEDIR\version-test" version normal
   version:
     !insertmacro PF_Run "Checking CLI" "version"
@@ -75,14 +82,28 @@ for ($i = 0; $i -lt $steps.Count; $i++) {
     if (!$commands[$i].Contains($steps[$i]) -or !$commands[$i].Contains('--log-file "')) {
         throw "Unexpected command $($commands[$i])"
     }
+    if ($commands[$i].Contains('--skip-post-install') -ne $steps[$i].StartsWith('core install ')) {
+        throw "Unexpected post-install flag: $($commands[$i])"
+    }
 }
+New-Item -ItemType File -Path "$test/interactive" | Out-Null
+Assert-InstallerResult 0 'Complete' '0'
+if ((Get-Content -LiteralPath $calls -Tail 5) -match '--skip-post-install') {
+    throw 'Interactive setup must retain normal USB driver setup'
+}
+New-Item -ItemType File -Path "$test/passive" | Out-Null
+Assert-InstallerResult 0 'Complete' '0'
+if (@(Get-Content -LiteralPath $calls -Tail 5 | Where-Object { $_ -match 'core install .*--skip-post-install' }).Count -ne 2) {
+    throw 'Passive setup must skip driver scripts for both cores'
+}
+Remove-Item -LiteralPath "$test/interactive","$test/passive","$calls"
 foreach ($core in 'arduino/hardware/avr','esp32/hardware/esp32') {
     New-Item -ItemType Directory -Path "$test/boards/packages/$core/installed" -Force | Out-Null
 }
 New-Item -ItemType File -Path "$test/boards/library_index.json" | Out-Null
 Assert-InstallerResult 0 'Complete' '0'
 $commands = @(Get-Content -LiteralPath $calls)
-if ($commands.Count -ne 6 -or !$commands[-1].Contains('lib install')) { throw 'Unexpected reinstallation of cores' }
+if ($commands.Count -ne 1 -or !$commands[0].Contains('lib install')) { throw 'Unexpected reinstallation of cores' }
 New-Item -ItemType File -Path "$tools/fail" | Out-Null
 Assert-InstallerResult 1 'Installing example libraries' '7'
 
@@ -94,4 +115,4 @@ if (!(Select-String -LiteralPath "$test/logs/arduino-cli.log" -Pattern 'arduino-
     throw 'Arduino CLI did not log its version'
 }
 Remove-Item -LiteralPath $cli
-Write-Output 'Installer hooks passed: missing tool, clean setup, existing cores, CLI failure, bundled CLI version.'
+Write-Output 'Installer hooks passed: missing tool, silent, interactive, passive, existing cores, CLI failure, bundled CLI version.'

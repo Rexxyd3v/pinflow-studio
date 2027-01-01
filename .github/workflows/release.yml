@@ -25,7 +25,12 @@ jobs:
           node-version: 24
           cache: npm
       - run: npm ci
-      - run: npm run build
+      # Cache the downloaded archives only. The clean runner still has to
+      # install the cores using the CLI packaged in the actual installer.
+      - uses: actions/cache@v4
+        with:
+          path: ~/AppData/Local/Arduino15/staging/packages
+          key: windows-x64-arduino-cli-1.5.1-esp32-3.3.12-v1
       - name: Prepare verified runtime and board compiler
         run: |
           ./scripts/prepare-release-runtime.ps1
@@ -34,16 +39,17 @@ jobs:
           $index = 'https://espressif.github.io/arduino-esp32/package_esp32_index.json'
           & $cli core update-index --additional-urls $index
           if ($LASTEXITCODE) { throw 'Board index download failed' }
-          & $cli core install esp32:esp32@3.3.12 --additional-urls $index
+          & $cli core install esp32:esp32@3.3.12 --additional-urls $index --skip-post-install
           if ($LASTEXITCODE) { throw 'ESP32 installation failed' }
-      - name: Compile SDKs and Windows installer
+      - name: Compile QEMU and ESP32 SDKs
         run: |
           New-Item -ItemType Directory -Force src-tauri/resources/esp-sdk | Out-Null
           rustup default stable
           ./scripts/build-qemu-sdk.ps1 -Cli $env:CLI
-          cargo build --release --locked --manifest-path src-tauri/Cargo.toml --bin pinflow-studio-3d
-          if ($LASTEXITCODE) { throw 'SDK exporter compilation failed' }
-          ./scripts/build-esp-sdk.ps1 -Cli $env:CLI
+          ./scripts/build-esp-sdk.ps1 -Cli $env:CLI -Executable src-tauri/target/release/examples/esp-performance.exe
+      - name: Build frontend and Windows installer
+        # Tauri's beforeBuildCommand runs npm run build.
+        run: |
           ./scripts/build-windows-release.ps1 -ArduinoCli $env:CLI -GplText .verification/release-inputs/cli/LICENSE.txt
       - name: Verify installer payload
         run: |
@@ -75,6 +81,10 @@ jobs:
         with:
           name: windows-installer
           path: setup
+      - uses: actions/cache/restore@v4
+        with:
+          path: ~/AppData/Local/Arduino15/staging/packages
+          key: windows-x64-arduino-cli-1.5.1-esp32-3.3.12-v1
       - name: Install on a fresh runner and verify board tools
         run: |
           $installer = (Resolve-Path 'setup/PinFlow-Studio-Setup.exe').Path
@@ -83,8 +93,24 @@ jobs:
           $folder = Join-Path $env:RUNNER_TEMP 'PinFlowSmoke'
           $started = Get-Date
           $logs = Join-Path $env:LOCALAPPDATA 'studio.pinflow/setup'
-          $setup = Start-Process -FilePath $installer -ArgumentList "/S /D=$folder" -WindowStyle Hidden -Wait -PassThru
-          if ($setup.ExitCode -ne 0) {
+          $setup = Start-Process -FilePath $installer -ArgumentList "/S /D=$folder" -WindowStyle Hidden -PassThru
+          $reason = $null
+          while (!$setup.WaitForExit(15000)) {
+            $elapsed = (Get-Date) - $started
+            $step = Get-Content "$logs/status.ini" -ErrorAction SilentlyContinue | Where-Object { $_ -like 'Step=*' }
+            Write-Host ('[{0:mm\:ss}] {1}' -f $elapsed, ($step ?? 'Extracting installer'))
+            if (Get-Process -Name dpinst-amd64,dpinst-x86 -ErrorAction SilentlyContinue |
+                Where-Object { $_.StartTime -ge $started -and $_.Path -like "$env:LOCALAPPDATA\Arduino15\packages\*" }) {
+              $reason = 'Unexpected Arduino driver installer in silent setup'
+            } elseif ($elapsed.TotalMinutes -ge 30) {
+              $reason = 'Silent installer timed out'
+            }
+            if ($reason) {
+              if (!$setup.HasExited) { $setup.Kill($true); $setup.WaitForExit() }
+              break
+            }
+          }
+          if ($reason -or $setup.ExitCode -ne 0) {
             foreach ($name in 'status.ini','arduino-cli.log') {
               $path = Join-Path $logs $name
               if (Test-Path -LiteralPath $path) { Get-Content -LiteralPath $path -Tail 30 }
@@ -92,6 +118,7 @@ jobs:
             Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000; StartTime=$started} -ErrorAction SilentlyContinue |
               Where-Object { $_.Message -match 'PinFlow-Studio-Setup|arduino-cli|nsExec' } |
               Select-Object -First 2 -ExpandProperty Message
+            if ($reason) { throw $reason }
             throw ('Installer returned {0} (0x{0:X8})' -f $setup.ExitCode)
           }
           if (!(Select-String -LiteralPath "$logs/status.ini" -Pattern '^Step=Complete$' -Quiet)) { throw 'Board setup did not complete' }

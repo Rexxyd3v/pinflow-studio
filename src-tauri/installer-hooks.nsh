@@ -30,15 +30,23 @@
 
 !macro NSIS_HOOK_POSTINSTALL
   Push $0
+  Push $1
+  ; The AVR post_install.bat launches DPInst, which can wait for a desktop
+  ; prompt forever on a headless runner. Keep drivers for interactive setup.
+  StrCpy $1 ""
+  ${If} ${Silent}
+  ${OrIf} $PassiveMode = 1
+    StrCpy $1 "--skip-post-install"
+  ${EndIf}
   CreateDirectory "${PF_SETUP_DIR}"
   ${IfNot} ${FileExists} "${PF_BOARD_DIR}\packages\arduino\hardware\avr\*.*"
   ${OrIfNot} ${FileExists} "${PF_BOARD_DIR}\packages\esp32\hardware\esp32\*.*"
     !insertmacro PF_Run "Updating board indexes" "core update-index --additional-urls ${PF_INDEX}"
     ${IfNot} ${FileExists} "${PF_BOARD_DIR}\packages\arduino\hardware\avr\*.*"
-      !insertmacro PF_Run "Installing Arduino AVR tools" "core install arduino:avr@1.8.8"
+      !insertmacro PF_Run "Installing Arduino AVR tools" "core install arduino:avr@1.8.8 $1"
     ${EndIf}
     ${IfNot} ${FileExists} "${PF_BOARD_DIR}\packages\esp32\hardware\esp32\*.*"
-      !insertmacro PF_Run "Downloading ESP32 tools. This may take several minutes." "core install esp32:esp32@3.3.12 --additional-urls ${PF_INDEX}"
+      !insertmacro PF_Run "Downloading ESP32 tools. This may take several minutes." "core install esp32:esp32@3.3.12 --additional-urls ${PF_INDEX} $1"
     ${EndIf}
   ${EndIf}
   ${IfNot} ${FileExists} "${PF_BOARD_DIR}\library_index.json"
@@ -46,5 +54,6 @@
   ${EndIf}
   !insertmacro PF_Run "Installing example libraries" "lib install --no-overwrite Servo@1.3.0 SD@1.3.0 LiquidCrystal@1.0.7 LiquidCrystal_I2C@2.0.0 DFRobotDFPlayerMini@1.0.6 ESP32Servo@3.2.1"
   WriteINIStr "${PF_SETUP_DIR}\status.ini" "BoardSetup" "Step" "Complete"
+  Pop $1
   Pop $0
 !macroend

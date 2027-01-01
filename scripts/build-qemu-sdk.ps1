@@ -13,6 +13,9 @@ $wraps = ((Get-Content scripts/esp32-peripherals.c | Where-Object { $_.StartsWit
 $flags = 'compiler.c.elf.extra_flags=-Wl,--wrap=' + (($wraps -split '\s+') -join ',--wrap=')
 & $Cli compile --jobs $Jobs --fqbn 'esp32:esp32:esp32:FlashMode=dio' --build-property $flags --build-path "$factory/build" $sketch
 if ($LASTEXITCODE) { throw 'ESP32 SDK compile failed' }
-cargo run --manifest-path src-tauri/Cargo.toml --example esp-performance -- --export $factory $Destination
+# Share the Tauri release dependency build with the final Windows binary.
+# Let build.rs watch this directory before the exporter writes the QEMU files.
+New-Item -ItemType Directory -Force -Path $Destination | Out-Null
+cargo run --release --locked --features tauri/custom-protocol --manifest-path src-tauri/Cargo.toml --example esp-performance -- --export $factory $Destination
 if ($LASTEXITCODE) { throw 'QEMU SDK export failed' }
 Write-Output "Verified factory build exported to $Destination"

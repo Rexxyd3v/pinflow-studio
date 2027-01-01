@@ -1,5 +1,6 @@
 // cargo run --example esp-performance -- <output> <cli> <adapted.ino>
 // Or use --export <isolated factory root> <bundle> after a clean QEMU build.
+// --export-esp-sdk <factory root> <bundle> <version> exports the hardware SDK.
 
 #[path = "../src-tauri/src/compiler.rs"]
 mod compiler;
@@ -37,6 +38,16 @@ pub fn main() {
         let build=&args[1];
         assert!(esp_cache::merge_image(build).unwrap()==fs::read(build.join(esp_cache::FLASH)).unwrap());
         println!("QEMU image matches esptool byte for byte");
+        return;
+    }
+    if args.first().is_some_and(|arg| arg == Path::new("--export-esp-sdk")) {
+        if args.len() != 4 {
+            std::process::exit(2);
+        }
+        if let Err(error) = sdk_bundle::export(&args[1], &args[2], &args[3].to_string_lossy()) {
+            eprintln!("{error}");
+            std::process::exit(1);
+        }
         return;
     }
     assert_eq!(args.len(), 3);
