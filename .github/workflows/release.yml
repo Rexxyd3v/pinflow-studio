@@ -81,8 +81,20 @@ jobs:
           $expected = (Get-Content "$installer.sha256").Split(' ')[0]
           if ((Get-FileHash -LiteralPath $installer).Hash -ne $expected) { throw 'Invalid installer checksum' }
           $folder = Join-Path $env:RUNNER_TEMP 'PinFlowSmoke'
+          $started = Get-Date
+          $logs = Join-Path $env:LOCALAPPDATA 'studio.pinflow/setup'
           $setup = Start-Process -FilePath $installer -ArgumentList "/S /D=$folder" -WindowStyle Hidden -Wait -PassThru
-          if ($setup.ExitCode) { throw "Installer returned $($setup.ExitCode)" }
+          if ($setup.ExitCode -ne 0) {
+            foreach ($name in 'status.ini','arduino-cli.log') {
+              $path = Join-Path $logs $name
+              if (Test-Path -LiteralPath $path) { Get-Content -LiteralPath $path -Tail 30 }
+            }
+            Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000; StartTime=$started} -ErrorAction SilentlyContinue |
+              Where-Object { $_.Message -match 'PinFlow-Studio-Setup|arduino-cli|nsExec' } |
+              Select-Object -First 2 -ExpandProperty Message
+            throw ('Installer returned {0} (0x{0:X8})' -f $setup.ExitCode)
+          }
+          if (!(Select-String -LiteralPath "$logs/status.ini" -Pattern '^Step=Complete$' -Quiet)) { throw 'Board setup did not complete' }
           $cores = & "$folder/tools/arduino-cli.exe" core list --no-color
           if ($LASTEXITCODE -or "$cores" -notmatch 'arduino:avr' -or "$cores" -notmatch 'esp32:esp32') { throw 'Board installation failed' }
           if (!(Test-Path "$folder/esp-sdk/manifest.json")) { throw 'SDK missing' }
