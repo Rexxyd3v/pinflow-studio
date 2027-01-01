@@ -1,43 +1,43 @@
 .build-activity {
-  position:absolute;
-  z-index:3;
-  left:50%;
-  top:50%;
-  transform:translate(-50%,-50%);
-  display:flex;
-  align-items:center;
-  width:max-content;
-  max-width:calc(100% - 20px);
-  gap:16px;
-  padding:17px 12px 17px 18px;
-  border:1px solid var(--edge);
-  border-radius:14px;
-  background:var(--panel);
-  box-shadow:0 12px 40px #021c1633,0 2px 6px var(--shadow);
-  pointer-events:none;
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  pointer-events: none;
+  user-select: none;
+  background: rgb(4 17 19 / 66%);
+  color: #a4ffd1;
+  font-size: 16px;
+  font-weight: 500;
+  text-align: center;
+  text-wrap: balance;
 }
-.build-activity > svg { color:var(--mint); flex:none }
-.build-activity > div { min-width:0; min-inline-size:min(144px,38cqi) }
-.build-activity strong,.build-activity span {
-  display:block; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;
+.bench .build-activity .build-spinner {
+  pointer-events: auto;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: none;
+  color: #5ae5a3;
+  outline-offset: 3px;
 }
-.build-activity strong { font-size:16px; letter-spacing:-.02em }
-.build-activity span { margin-top:3px; font-size:13px; color:var(--muted) }
-.build-activity button.quiet {
-  pointer-events:auto; align-self:flex-start; min-height:30px; width:30px;
-  margin-top:-6px; padding:0; color:var(--muted);
-}
-@container (max-width:350px) {
-  .build-activity { gap:8px; padding:12px 6px 12px 10px }
-  .build-activity > svg { width:46px }
-  .build-activity strong { font-size:14px }
-}
-@media (prefers-reduced-motion:no-preference) {
-  .build-activity { animation:build-enter .16s ease-out }
-  .build-signal { stroke-dasharray:36 128; stroke-dashoffset:36; animation:build-flow 1.8s linear infinite }
-  @keyframes build-enter { from { opacity:0; translate:0 4px } }
-  @keyframes build-flow {
-    0% { stroke-dashoffset:36 }
-    36%,100% { stroke-dashoffset:-100 }
+.build-spinner svg { width: 100%; height: 100% }
+.build-arc { stroke-dasharray: 30 70 }
+.build-activity [role=status] span { display: block }
+@media (prefers-reduced-motion: no-preference) {
+  .build-spinner svg { animation: build-turn 1.15s linear infinite }
+  .build-arc { animation: build-sweep 1.65s ease-in-out infinite }
+  .build-activity [role=status] span { animation: build-message .2s ease-out }
+  @keyframes build-turn { to { transform: rotate(1turn) } }
+  @keyframes build-sweep {
+    0%, 100% { stroke-dasharray: 22 78; stroke-dashoffset: 0 }
+    50% { stroke-dasharray: 63 37; stroke-dashoffset: 20.5 }
   }
+  @keyframes build-message { from { opacity: .6; transform: translateY(3px) } }
 }

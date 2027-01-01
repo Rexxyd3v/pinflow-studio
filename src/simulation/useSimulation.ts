@@ -1,4 +1,5 @@
 import {matrixPacket,r4Channels,r4Signals} from '../boards/unoWifi.ts';
+import {buildLabels,buildStage,type BuildPhase} from '../app/buildStage.ts';
 import type {AudioLoad} from '../electronics/speaker.ts';
 import {persistCard,pendingCardWrites} from '../storage/cardStorage.ts';
 import type {CardWrite} from '../storage/sdSpi.ts';
@@ -48,7 +49,7 @@ type Session={
   uartPlayer?:EspPlayer;
   key:string;board:BoardId;source:string;folder?:SketchFolder;id:number;mounted:boolean;
   players:Map<string,PlayerAudio>;audioLoad:Record<string,AudioLoad>;sd?:SdBridge;worker?:Worker;cpu?:ReturnType<typeof espFirmware>;
-  state:Sample;history:Sample[];log:string;phase:string;
+  state:Sample;history:Sample[];log:string;phase:BuildPhase|'';
   pausedAt?:number;brownout?:number;address?:number;wireInput?:string;lastInputs?:string;cardPins?:string;busy?:boolean;boot?:number;started?:number;
 };
 type Packet=Sample & {auxBytes?:Uint8Array[];text:string;bytes?:Uint8Array};
@@ -150,6 +151,7 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
   const qemu=!isAvr(selected);
   const running=ready.length>0,starting=ready.length<list.length;
   const launching=starting?list.find(s=>s.started===undefined&&s.brownout===undefined):undefined;
+  const pendingPhase=list.find(s=>s.phase);
   const unavailable=!desktop?'Open the Windows app to simulate.':!source?.trim()?'Enter a sketch first.':
     !mounted(part)&&(selected!=='uno'||Object.keys(layout.parts).some(k=>boardFor(k)&&mounted(k)))?'Place '+tabLabel(part)+' in Circuit.':'';
 
@@ -407,8 +409,8 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
             s.sd?.dispose();s.sd=undefined;
             for(const player of s.players.values())player.stop();
             s.players.clear();s.audioLoad={};s.history=[];
-            s.phase='Waiting for power or EN';
-            log(tabLabel(s.key)+' · '+s.phase+'\n');
+            s.phase='power';
+            log(tabLabel(s.key)+' · '+buildLabels[s.phase]+'\n');
             s.started=undefined;
             s.busy=true;
             s.cpu=espFirmware(s.key);
@@ -426,7 +428,7 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
           s.brownout=undefined;
           s.boot=undefined;
           s.id=++sequence;
-          s.phase='Restarting after power recovery';
+          s.phase='restarting';
           air.add(s.key,tabLabel(s.key));
           void launch(s,sessions.size===1);
           continue;
@@ -590,9 +592,9 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
     const report=(line:string)=>{
       if(!alive(s))return;
       if(s.started===undefined){
-        if(/^Linking simulation firmware/.test(line))s.phase='Linking firmware…';
-        else if(/^Packing simulation image/.test(line))s.phase='Packing firmware…';
-        else if(/^Firmware cache hit|^Booting ESP32 firmware|^Starting UNO R4/.test(line))s.phase='Starting simulation…';
+        const stage=buildStage(line);
+        if(stage)s.phase=stage.phase;
+        else if(/^Firmware cache hit|^Booting ESP32 firmware|^Starting UNO R4/.test(line))s.phase='starting';
       }
       log(line);
     };
@@ -644,7 +646,7 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
           if(roverPreview(source,roverSketch))
             radio.previewJpeg=()=>available()?s.camera?.nextJpeg():undefined;
         }
-        s.boot=performance.now();s.phase=board==='unoWifi'?'Starting R4 compatibility simulation…':'Booting ESP32…';
+        s.boot=performance.now();s.phase=board==='unoWifi'?'r4':'esp';
       }else{
         // Arduino CLI shares its build slot with upload. Queue compilations,
         // but run each completed firmware in an independent AVR worker.
@@ -663,7 +665,7 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
         if(!hex)throw new Error('Check Build output before running this sketch.');
         if(version!==dependencies.current)throw new Error('Libraries changed. Run again to recompile.');
         cache.set(key,{board,code:source,folder:s.folder,hex});
-        s.phase='Starting simulation…';
+        s.phase='starting';
         const circuit=measure([...sessions.values()]);
         const inputs=circuit.ports.get(key)!;
         const players=circuit.players.flatMap(p=>p.routes.filter(r=>r.board===key));
@@ -717,7 +719,7 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
       const cpu=isAvr(board)?undefined:espFirmware(key);
       const state:Sample={ms:0,outputs:0,driven:0,esp:board==='unoWifi'?undefined:cpu?.receive([]).esp};
       const s:Session={players:new Map(),audioLoad:{},key,board,source:sources[key],folder:folders[key],mounted:mounted(key),cpu,id:++sequence,
-        history:[],state,log:'',phase:'Compiling '+tabLabel(key)+'…'};
+        history:[],state,log:'',phase:'preparing'};
       if(cpu){
         cancelPending(key);
         standby.delete(key); // Run atomically claims only a matching firmware token.
@@ -743,8 +745,10 @@ export function useSimulation(part:string,sources:Record<string,string>,layout:L
     feedback.current?.advancePaused?.();
   }
   return {canStep,stepFrame,paused,setPaused,rate,speed:realtime?1:speed,setSpeed,realtime,invalidateFirmware,workerFor:(key:string)=>sessions.get(key)?.worker,tracks,muteTracks,air,probeState,start,stop,stopBoard,resetBoard,stopAndPrepare,link,wireStatus,spiStatus,preparing,feedback,buttons,
-    activity:launching?{target:tabLabel(launching.key),label:launching.phase.startsWith('Compiling ')?'Compiling sketch':launching.phase.replace(/…$/,'')}:undefined,
-    phase:list.find(s=>s.phase)?.phase,unavailable,starting,running,error,clearError:()=>setError(''),
+    activity:launching?.phase?{target:tabLabel(launching.key),phase:launching.phase}:undefined,
+    phase:pendingPhase?.phase==='compiling'?'Compiling '+tabLabel(pendingPhase.key)+'…':
+      pendingPhase?.phase?buildLabels[pendingPhase.phase]:undefined,
+    unavailable,starting,running,error,clearError:()=>setError(''),
     focus,qemu,
     portFor:(key:string)=>{
       const s=sessions.get(key);

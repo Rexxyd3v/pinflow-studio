@@ -47,6 +47,7 @@ import type { Build, Port, Toolchain } from './app/desktop.ts';
 import { BlockLibrary, Editor, fitBlocks } from './editor/Editor.tsx';
 import { BuildLog, CodeLibrary, Source, revealLine } from './editor/Code.tsx';
 import {buildAdvice,unlistedLibraries} from './editor/buildAdvice.ts';
+import {buildStage,preparingBuild,type BuildStage} from './app/buildStage.ts';
 import {EditorSessions} from './editor/documentHistory.ts';
 import { ProjectMenu, type ExampleId } from './app/ProjectMenu.tsx';
 import {Preferences,preferences,type KeyAction} from './app/Preferences.tsx';
@@ -963,12 +964,14 @@ void loop() {
     }
   }
 
-  const [compileProgress,setCompileProgress]=useState(0);
+  const [compileStage,setCompileStage]=useState<BuildStage>(preparingBuild);
+  const compileProgress=compileStage.percent;
   const activeBuild=useRef<AbortController|null>(null);
   function cancelBuild(){
     const job=activeBuild.current;
     if(!job||job.signal.aborted)return;
     job.abort(new DOMException('Compilation cancelled.','AbortError'));
+    setCompileStage(stage=>({...stage,phase:'cancelling'}));
     setStatus('Cancelling…');
     void native.cancelCompile().catch(e=>{if(activeBuild.current===job)setError(message(e));});
   }
@@ -989,7 +992,7 @@ void loop() {
     }
     const request=new AbortController();
     activeBuild.current=request;
-    setCompileProgress(5);
+    setCompileStage(preparingBuild);
     setBusy('compile');
     setBuildLog(current.diagnostics.map(({ message: detail }) => `Warning: ${detail}\n`).join(''));
     setStatus('Compiling…');
@@ -997,12 +1000,10 @@ void loop() {
       const built = await native.compile(board, current.code, (line) => {
         if(activeBuild.current!==request||request.signal.aborted)return;
         setBuildLog(previous=>capped(previous,line));
-        if(line.includes('Checking '))setCompileProgress(10);
-        if(line.includes('Compiling '))setCompileProgress(25);
-        if(line.includes('Sketch uses '))setCompileProgress(90);
+        const stage=buildStage(line);
+        if(stage)setCompileStage(stage);
       },folder);
       request.signal.throwIfAborted();
-      setCompileProgress(100);
       setCompiled({ board, source: current.code, folder, build: built });
       setBuildLog((previous) => capped(previous, `\nBuild succeeded. Firmware files\n${built.artifacts.join('\n')}\n`));
       setStatus('Build succeeded');
@@ -1010,7 +1011,6 @@ void loop() {
     } catch (failure) {
       setBuildLog((previous) => capped(previous, `\n${message(failure)}\n`));
       if(request.signal.aborted||/compilation cancelled/i.test(message(failure))){
-        setCompileProgress(0);
         setStatus('Compilation cancelled');
         if(simulating)throw new DOMException('Compilation cancelled.','AbortError');
         return;
@@ -1265,7 +1265,7 @@ void loop() {
 
       <div className="web-layout" hidden={!benchOpen}>{(benchOpen||sim.running||sim.starting||sim.cameras.length>0) && <Suspense fallback={<div style={{flex:1}}>Loading circuit…</div>}>
         <Bench quality={options.quality} setQuality={quality=>setOptions(old=>({...old,quality}))} alignment={options.alignment}
-          activity={busy==='compile'?{target:tabLabel(attempt?.key??currentKey),label:'Compiling sketch'}:sim.activity}
+          activity={busy==='compile'?{target:tabLabel(attempt?.key??currentKey),phase:compileStage.phase}:sim.activity}
           rate={active?sim.rate:1} clock={sim.latest?.ms} restartId={restartId} visible={benchOpen} air={sim.air} session={circuitSession} confirmAction={confirmAction} saveProject={locked?undefined:save} cameras={sim.cameras} cameraControl={key=>{
           const rover=roverPreview(sources[key]??'',roverSketch);
           if(!rover&&sources[key]?.trim()!==cameraSketch.trim())return;
