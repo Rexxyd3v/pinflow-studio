@@ -1044,6 +1044,10 @@ if(only==='workspace'){
     await button('Software updates…').click();
     const dialog=page.getByRole('dialog',{name:'Software updates'});
     await dialog.waitFor();
+    const version=JSON.parse(readFileSync('package.json')).version;
+    await dialog.getByText('Installed · v'+version,{exact:true}).waitFor();
+    assert.ok(await dialog.getByRole('checkbox').isChecked());
+    assert.equal(await dialog.getByRole('combobox').inputValue(),'stable');
     assert.equal(await page.locator('.web-pane').isVisible(),false);
     await page.keyboard.press('Escape');
     await dialog.waitFor({state:'hidden'});

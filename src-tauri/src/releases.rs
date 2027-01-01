@@ -1,235 +1,337 @@
-use sha2::{Digest, Sha256};
-use std::io::{Read, Write};
-use std::sync::Mutex;
-use std::time::Duration;
-
-const LATEST: &str = "https://api.github.com/repos/Rexxyd3v/pinflow-studio/releases/latest";
-const DOWNLOAD: &str = "https://github.com/Rexxyd3v/pinflow-studio/releases/latest";
-
-fn version(tag: &str) -> Option<[u32; 3]> {
-    let mut fields = tag.strip_prefix('v').unwrap_or(tag).split('.');
-    let mut result = [0; 3];
-    for value in &mut result {
-        let part = fields.next()?;
-        if !part.bytes().all(|c| c.is_ascii_digit()) {
+mod manifest;
+mod transfer;
+use manifest::*;
+use reqwest::blocking::Client;
+use std::{
+    fs,
+    path::{Path, PathBuf},
+    sync::Mutex,
+    time::Duration,
+};
+use tauri::{AppHandle, Manager};
+const REPO: &str = "https://github.com/Rexxyd3v/pinflow-studio/releases";
+const API: &str = "https://api.github.com/repos/Rexxyd3v/pinflow-studio/releases";
+const APP: &str = "pinflow-studio-3d.exe";
+const SETUP: &str = "PinFlow-Studio-Setup.exe";
+const PACK: &str = "PinFlow.files.gz";
+const LIMIT: u64 = 512 * 1024 * 1024;
+const VERSION: &str = env!("CARGO_PKG_VERSION");
+static LOCK: Mutex<()> = Mutex::new(());
+static READY: Mutex<Option<Prepared>> = Mutex::new(None);
+fn disk(_: std::io::Error) -> String {
+    "Could not write update files. Check permissions and free disk space.".into()
+}
+fn cache(app: &AppHandle) -> Result<PathBuf, String> {
+    let dir = app
+        .path()
+        .app_local_data_dir()
+        .map_err(|_| "No update directory.")?
+        .join("updates");
+    fs::create_dir_all(&dir).map_err(disk)?;
+    Ok(dir)
+}
+fn version(s: &str) -> Option<[u32; 4]> {
+    let (base, beta) = match s.split_once("-beta.") {
+        Some((v, b)) => (v, number(b).filter(|n| *n > 0 && *n < u32::MAX)?),
+        None => (s, u32::MAX),
+    };
+    fn number(s: &str) -> Option<u32> {
+        if !s.bytes().all(|c| c.is_ascii_digit()) || s.len() > 1 && s.starts_with('0') {
             return None;
         }
-        *value = part.parse().ok()?;
+        s.parse().ok()
     }
-    fields.next().is_none().then_some(result)
+    let mut it = base.split('.');
+    let result = [
+        number(it.next()?)?,
+        number(it.next()?)?,
+        number(it.next()?)?,
+        beta,
+    ];
+    it.next().is_none().then_some(result)
+}
+fn target(tag: &str) -> Option<[u32; 4]> {
+    let current = version(VERSION)?;
+    version(tag.strip_prefix('v')?).filter(|v| *v > current)
 }
 
-fn newer(body: &[u8], installed: &str) -> Option<Option<String>> {
-    let release: serde_json::Value = serde_json::from_slice(body).ok()?;
-    if release["draft"].as_bool()? || release["prerelease"].as_bool()? {
-        return Some(None);
-    }
-    let tag = release["tag_name"].as_str()?;
-    Some((version(tag)? > version(installed)?).then(|| tag.to_owned()))
+#[derive(serde::Serialize, PartialEq, Debug)]
+pub struct Release {
+    tag: String,
+    notes: String,
+    size: u64,
 }
-
-fn metadata() -> Result<Vec<u8>, String> {
-    let unavailable = "Could not check GitHub releases. Try again later.";
-    let client = reqwest::blocking::Client::builder()
-        .timeout(Duration::from_secs(8))
-        .redirect(reqwest::redirect::Policy::none())
-        .user_agent("PinFlow-Studio")
-        .build()
-        .map_err(|_| unavailable)?;
-    let response = client
-        .get(LATEST)
-        .send()
-        .and_then(|r| r.error_for_status())
-        .map_err(|_| unavailable)?;
-    let mut body = Vec::new();
-    response
-        .take(512 * 1024)
-        .read_to_end(&mut body)
-        .map_err(|_| unavailable)?;
-    Ok(body)
-}
-
-#[tauri::command]
-pub async fn check_release() -> Result<Option<String>, String> {
-    tauri::async_runtime::spawn_blocking(|| {
-        newer(&metadata()?, env!("CARGO_PKG_VERSION"))
-            .ok_or_else(|| "Invalid release information.".to_owned())
-    })
-    .await
-    .map_err(|_| "Release check stopped.".to_owned())?
-}
-
-const SETUP: &str = "PinFlow-Studio-Setup.exe";
-const MAX_BYTES: u64 = 512 * 1024 * 1024;
-static INSTALL: Mutex<()> = Mutex::new(());
-
-fn installer(body: &[u8], tag: &str, installed: &str) -> Option<(u64, String)> {
-    if newer(body, installed)?? != tag {
-        return None;
-    }
-    let release: serde_json::Value = serde_json::from_slice(body).ok()?;
-    let asset = release["assets"]
-        .as_array()?
-        .iter()
-        .find(|a| a["name"] == SETUP)?;
-    let size = asset["size"].as_u64()?;
-    let digest = asset["digest"].as_str()?.strip_prefix("sha256:")?;
-    if !(1..=MAX_BYTES).contains(&size)
-        || digest.len() != 64
-        || !digest.bytes().all(|b| b.is_ascii_hexdigit())
+fn candidate(r: &serde_json::Value, beta: bool, current: [u32; 4]) -> Option<Release> {
+    let tag = r["tag_name"].as_str()?;
+    let ver = version(tag.strip_prefix('v')?)?;
+    if ver <= current
+        || r["draft"].as_bool()?
+        || (!beta && (r["prerelease"].as_bool()? || ver[3] != u32::MAX))
     {
         return None;
     }
-    Some((size, digest.to_ascii_lowercase()))
+    let assets = r["assets"].as_array()?;
+    let size = assets.iter().find(|a| a["name"] == SETUP)?["size"].as_u64()?;
+    Some(Release {
+        tag: tag.into(),
+        notes: r["body"]
+            .as_str()
+            .unwrap_or("")
+            .chars()
+            .take(5000)
+            .collect(),
+        size,
+    })
+}
+#[tauri::command]
+pub async fn check_release(beta: bool) -> Result<Option<Release>, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let path = if beta { "?per_page=50" } else { "/latest" };
+        let data = transfer::get(
+            &transfer::client()?,
+            &format!("{API}{path}"),
+            2 * 1024 * 1024,
+        )?;
+        let r: serde_json::Value =
+            serde_json::from_slice(&data).map_err(|_| "Invalid release information.")?;
+        let current = version(VERSION).ok_or("Invalid app version.")?;
+        let list = if beta {
+            r.as_array().ok_or("Invalid release list.")?.as_slice()
+        } else {
+            std::slice::from_ref(&r)
+        };
+        Ok(list
+            .iter()
+            .filter_map(|r| candidate(r, beta, current))
+            .max_by_key(|r| target(&r.tag)))
+    })
+    .await
+    .map_err(|_| "Update check stopped.")?
 }
 
-fn hex(bytes: &[u8]) -> String {
-    bytes.iter().map(|byte| format!("{byte:02x}")).collect()
+struct Prepared {
+    plan: Manifest,
+    dir: PathBuf,
+    exe: PathBuf,
+    full: bool,
+    changed: Vec<usize>,
 }
-
-fn verified_copy(
-    mut input: impl Read,
-    mut file: impl Write,
-    size: u64,
-    digest: &str,
+#[derive(serde::Serialize, Clone)]
+pub struct Progress {
+    done: u64,
+    total: u64,
+    speed: u64,
+    phase: String,
+}
+fn clean(dir: &Path, keep: &str) {
+    if let Ok(entries) = fs::read_dir(dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let name = name.to_string_lossy();
+            if name != keep
+                && name.strip_prefix('v').and_then(version).is_some()
+                && entry.file_type().is_ok_and(|t| t.is_dir())
+                && !entry.path().join("pending").exists()
+            {
+                let _ = fs::remove_dir_all(entry.path());
+            }
+        }
+    }
+}
+#[tauri::command]
+pub async fn download_release(
+    app: AppHandle,
+    tag: String,
+    progress: tauri::ipc::Channel<Progress>,
 ) -> Result<(), String> {
-    let mut hash = Sha256::new();
-    let mut buf = [0u8; 65536];
-    let mut count = 0;
-    loop {
-        let n = input.read(&mut buf).map_err(|_| "Download interrupted.")?;
-        if n == 0 {
-            break;
+    tauri::async_runtime::spawn_blocking(move || {
+        let _lock = LOCK.try_lock().map_err(|_| "An update is in progress.")?;
+        if target(&tag).is_none() {
+            return Err("Invalid version.".into());
         }
-        count += n as u64;
-        if count > size {
-            return Err("Unexpected installer length.".into());
+        let base = cache(&app)?;
+        let dir = base.join(&tag);
+        if dir.join("pending").exists() {
+            return Err("An update is already being applied. Check the recovery folder.".into());
         }
-        hash.update(&buf[..n]);
-        file.write_all(&buf[..n])
-            .map_err(|_| "Could not save the installer.")?;
+        let client = transfer::client()?;
+        let url = format!("{REPO}/download/{tag}");
+        let data = transfer::get(&client, &format!("{url}/PinFlow.update.json"), 1024 * 1024)?;
+        let sig = transfer::get(&client, &format!("{url}/PinFlow.update.sig"), 384)?;
+        let plan = Manifest::read(&tag, &data, &sig)?;
+        *READY.lock().unwrap() = None;
+        clean(&base, &tag);
+        fs::create_dir_all(&dir).map_err(disk)?;
+        let exe = std::env::current_exe().map_err(disk)?;
+        let stage = transfer::prepare(&client, plan, dir, exe, |p| {
+            let _ = progress.send(p);
+        })?;
+        *READY.lock().unwrap() = Some(stage);
+        Ok(())
+    })
+    .await
+    .map_err(|_| "Download stopped.")?
+}
+
+#[derive(serde::Serialize)]
+struct Item {
+    name: String,
+    source: String,
+    hash: String,
+}
+fn apply(p: &Prepared) -> Result<(), String> {
+    use std::process::Command;
+    if p.dir.join("pending").exists() {
+        return Err("Another update is pending.".into());
     }
-    if count != size || hex(&hash.finalize()) != digest {
-        return Err("Installer verification failed.".into());
+    let root = p.exe.parent().ok_or("Missing install directory.")?;
+    let mut files = Vec::new();
+    if p.full {
+        if !matches_file(&p.dir.join(SETUP), p.plan.setup.size, &p.plan.setup.hash) {
+            return Err("Invalid installer.".into());
+        }
+    } else {
+        for &i in &p.changed {
+            let entry = &p.plan.files[i];
+            let source = format!("{i}.ready");
+            if !matches_file(&p.dir.join(&source), entry.size, &entry.hash) {
+                return Err("Download changed. Retry the update.".into());
+            }
+            files.push(Item {
+                name: if i == 0 {
+                    p.exe.file_name().unwrap().to_string_lossy().into()
+                } else {
+                    entry.name.clone()
+                },
+                source,
+                hash: entry.hash.clone(),
+            })
+        }
     }
+    let info = serde_json::json!({"files":files,"target":p.exe,"pid":std::process::id(),
+        "version":&p.plan.tag[1..],"previous":VERSION,
+        "setup":if p.full{&p.plan.setup.hash}else{""},"binary":p.plan.files[0].hash});
+    fs::write(p.dir.join("plan.json"), info.to_string()).map_err(disk)?;
+    // Use the system host, with a fixed embedded program. Paths and names are data.
+    let shell = PathBuf::from(std::env::var_os("SystemRoot").ok_or("Missing Windows directory.")?)
+        .join("System32/WindowsPowerShell/v1.0/powershell.exe");
+    let mut cmd = Command::new(shell);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x08000000);
+    }
+    let mut child = cmd
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .current_dir(root)
+        .env("PINFLOW_STAGE", &p.dir)
+        .args([
+            "-NoProfile",
+            "-NonInteractive",
+            "-Command",
+            include_str!("releases/apply.ps1"),
+        ])
+        .spawn()
+        .map_err(|_| "Could not start the update helper.")?;
+    for _ in 0..100 {
+        if child.try_wait().map_err(disk)?.is_some() {
+            return Err("Windows could not start the update helper.".into());
+        }
+        if p.dir.join("pending").is_file() {
+            return Ok(());
+        }
+        std::thread::sleep(Duration::from_millis(100));
+    }
+    let _ = child.kill();
+    Err("Update helper did not start. Please try again.".into())
+}
+#[tauri::command]
+pub async fn install_release(app: AppHandle, tag: String) -> Result<(), String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let _lock = LOCK.try_lock().map_err(|_| "An update is in progress.")?;
+        let hardware = app.state::<crate::Hardware>();
+        let _guard = hardware.start()?;
+        let mut ready = READY.lock().unwrap();
+        let p = ready
+            .as_ref()
+            .filter(|p| p.plan.tag == tag)
+            .ok_or("Download the update again.")?;
+        apply(p)?;
+        *ready = None;
+        app.exit(0);
+        Ok(())
+    })
+    .await
+    .map_err(|_| "Update stopped.")?
+}
+
+// The renderer confirms a successful startup before the helper discards its backup.
+#[tauri::command]
+pub fn release_started(app: AppHandle) -> Result<Option<String>, String> {
+    let dir = cache(&app)?;
+    let stage = dir.join(format!("v{VERSION}"));
+    if stage.join("pending").exists() {
+        fs::write(stage.join("healthy"), std::process::id().to_string()).map_err(disk)?;
+    }
+    let report = dir.join("failure.txt");
+    if let Ok(error) = fs::read_to_string(&report) {
+        let _ = fs::remove_file(report);
+        return Ok(Some(error));
+    }
+    Ok(None)
+}
+
+#[tauri::command]
+pub fn view_release(tag: String) -> Result<(), String> {
+    target(&tag).ok_or("Invalid version.")?;
+    let link = format!("{REPO}/tag/{tag}");
+    std::process::Command::new(
+        PathBuf::from(std::env::var_os("WINDIR").ok_or("Missing Windows directory.")?)
+            .join("explorer.exe"),
+    )
+    .arg(link)
+    .spawn()
+    .map_err(|_| "Could not open the release page.")?;
     Ok(())
 }
 
-// An explicit installation click rechecks the exact stable release. The
-// renderer supplies neither a path nor a download URL nor a checksum.
-#[tauri::command]
-pub async fn install_release(tag: String) -> Result<(), String> {
-    tauri::async_runtime::spawn_blocking(move || {
-        let guard = INSTALL
-            .try_lock()
-            .map_err(|_| "An update is already in progress.")?;
-        let (size, digest) = installer(&metadata()?, &tag, env!("CARGO_PKG_VERSION"))
-            .ok_or("The release changed or lacks a verified installer. Check again.")?;
-        let client = reqwest::blocking::Client::builder()
-            .https_only(true)
-            .redirect(reqwest::redirect::Policy::custom(|attempt| {
-                let url = attempt.url();
-                if attempt.previous().len() < 4
-                    && url.scheme() == "https"
-                    && url.port().is_none()
-                    && matches!(
-                        url.host_str(),
-                        Some(
-                            "release-assets.githubusercontent.com"
-                                | "objects.githubusercontent.com"
-                        )
-                    )
-                {
-                    attempt.follow()
-                } else {
-                    attempt.stop()
-                }
-            }))
-            .timeout(Duration::from_secs(300))
-            .user_agent("PinFlow-Studio")
-            .build()
-            .map_err(|_| "Could not start the download.")?;
-        let url =
-            format!("https://github.com/Rexxyd3v/pinflow-studio/releases/download/{tag}/{SETUP}");
-        let response = client
-            .get(url)
-            .send()
-            .map_err(|_| "Could not download the installer.")?;
-        if response.status() != reqwest::StatusCode::OK {
-            return Err("Installer unavailable.".to_string());
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn channels() {
+        let old = version("0.2.1").unwrap();
+        let mut r = serde_json::json!({"draft":false,"tag_name":"v0.10.0-beta.2","prerelease":true,"assets":[{"name":SETUP,"size":200}]});
+        assert!(candidate(&r, false, old).is_none());
+        assert!(candidate(&r, true, old).is_some());
+        assert!(version("0.10.0-beta.2") < version("0.10.0-beta.12"));
+        assert!(version("0.10.0-beta.12") < version("0.10.0"));
+        r["draft"] = true.into();
+        assert!(candidate(&r, true, old).is_none());
+        for bad in [
+            "../1",
+            "0.02.0",
+            "2.0",
+            "0.2.1-rc.1",
+            "0.2.1-beta.0",
+            "1.2.3.4",
+        ] {
+            assert!(version(bad).is_none())
         }
-        let temp = tempfile::tempdir().map_err(|_| "Could not create update folder.")?;
-        let path = temp.path().join(SETUP);
-        let mut file =
-            std::fs::File::create_new(&path).map_err(|_| "Could not create installer file.")?;
-        verified_copy(response, &mut file, size, &digest)?;
-        file.sync_all().map_err(|_| "Could not finish download.")?;
-        drop(file);
-        let mut setup = std::process::Command::new(&path)
-            .current_dir(temp.path())
-            .spawn()
-            .map_err(|_| "Windows could not launch the installer.")?;
-        drop(guard);
-        std::thread::spawn(move || {
-            let _ = setup.wait();
-            drop(temp);
-        });
-        Ok(())
-    })
-    .await
-    .map_err(|_| "Update interrupted.".to_string())?
-}
-
-#[test]
-fn install_checks_release_and_file_before_launch() {
-    let hash = hex(&Sha256::digest(b"mock"));
-    let data = serde_json::json!({"draft":false,"prerelease":false,"tag_name":"v1.0.0",
-        "assets":[{"name":SETUP,"size":4,"digest":format!("sha256:{hash}")}]})
-    .to_string();
-    assert_eq!(
-        installer(data.as_bytes(), "v1.0.0", "0.1.0"),
-        Some((4, hash.clone()))
-    );
-    assert!(installer(data.as_bytes(), "v1.0.0", "1.0.0").is_none());
-    assert!(installer(data.as_bytes(), "v1.0.1", "0.1.0").is_none());
-    assert!(installer(data.replace("sha256:", "").as_bytes(), "v1.0.0", "0.1.0").is_none());
-    for input in ["moc", "nope", "mock2", "mock"] {
-        assert_eq!(
-            verified_copy(input.as_bytes(), Vec::new(), 4, &hash).is_ok(),
-            input == "mock"
-        );
     }
-}
-
-// The release page remains available as a manual alternative.
-#[tauri::command]
-pub fn view_release() -> Result<(), String> {
-    #[cfg(windows)]
-    {
-        let dir = std::env::var_os("WINDIR").ok_or("Windows folder unavailable")?;
-        std::process::Command::new(std::path::PathBuf::from(dir).join("explorer.exe"))
-            .arg(DOWNLOAD)
-            .spawn()
-            .map_err(|e| e.to_string())?;
-        Ok(())
-    }
-    #[cfg(not(windows))]
-    Err(DOWNLOAD.to_owned())
-}
-
-#[test]
-fn stable_releases_only_and_numeric_order() {
-    let stable = br#"{"draft":false,"prerelease":false,"tag_name":"v0.10.0"}"#;
-    assert_eq!(newer(stable, "0.9.9"), Some(Some("v0.10.0".into())));
-    assert_eq!(newer(stable, "0.10.0"), Some(None));
-    assert_eq!(newer(stable, "1.0.0"), Some(None));
-    assert_eq!(
-        newer(br#"{"draft":false,"prerelease":true}"#, "0.1.0"),
-        Some(None)
-    );
-    assert_eq!(newer(br#"{"draft":true}"#, "0.1.0"), Some(None));
-    assert_eq!(newer(br#"{"message":"limit reached"}"#, "0.1.0"), None);
-    for tag in ["0.2", "v0.2.1-rc1", "v1.0.0.0", "https://example.org/"] {
-        assert_eq!(version(tag), None);
+    #[test]
+    fn cleanup_keeps_pending_and_other_files() {
+        let dir = tempfile::tempdir().unwrap();
+        for n in ["v0.2.0", "v0.3.0", "v0.2.1", "other"] {
+            fs::create_dir(dir.path().join(n)).unwrap()
+        }
+        fs::write(dir.path().join("v0.3.0/pending"), "").unwrap();
+        clean(dir.path(), "v0.2.1");
+        assert!(!dir.path().join("v0.2.0").exists());
+        for n in ["v0.3.0", "v0.2.1", "other"] {
+            assert!(dir.path().join(n).exists())
+        }
     }
 }

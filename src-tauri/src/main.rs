@@ -35,6 +35,8 @@ fn handler() -> impl Fn(tauri::ipc::Invoke<tauri::Wry>) -> bool + Send + Sync + 
             projects::open_project,
             projects::save_project,
             releases::check_release,
+            releases::download_release,
+            releases::release_started,
             releases::install_release,
             releases::view_release,
             hardware::list_ports,

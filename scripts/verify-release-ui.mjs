@@ -20,37 +20,48 @@ try{
   await page.addStyleTag({content:readFileSync('src/styles/studio.css','utf8')});
   await page.evaluate(()=>{
     window.qaAttempts=[];
-    window.__TAURI_INTERNALS__={invoke:async(cmd,args)=>{
-      if(cmd==='check_release')return 'v0.2.0';
-      if(cmd!=='install_release')throw Error(cmd);
+    window.installed=[];
+    window.__TAURI_INTERNALS__={transformCallback:()=>1,invoke:async(cmd,args)=>{
+      if(cmd==='release_started')return null;
+      if(cmd==='check_release')return {tag:args.beta?'v0.3.0-beta.1':'v0.2.2',notes:'Changed files only.',size:120000000};
+      if(cmd==='install_release'){window.installed.push(args.tag);return}
+      if(cmd!=='download_release')throw Error(cmd);
       window.qaAttempts.push(args.tag);
       if(window.qaAttempts.length===1)throw 'Download interrupted.';
+      args.progress.onmessage({done:500000,total:1000000,speed:120000,phase:'Downloading'});
+      if(window.qaAttempts.length===2)await new Promise(r=>window.resume=r);
     }};
   });
+  page.setDefaultTimeout(6500);
   await page.addScriptTag({content:js.outputFiles[0].text});
-  assert.equal(await page.getByRole('checkbox').isChecked(),false);
-  await page.getByRole('checkbox').check();
-  const action=page.getByRole('button',{name:'Install v0.2.0'});
-  await action.waitFor();
-  await page.getByRole('button',{name:'Close'}).click();
-  await page.evaluate(()=>{
-    localStorage.setItem('pinflow.lastReleaseCheck',String(Date.now()-86400001));
-    window.dispatchEvent(new Event('focus'));
-  });
+  const button=name=>page.getByRole('button',{name,exact:true});
+  assert.ok(await page.getByRole('checkbox').isChecked());
+  await button('Close').click();
+  await page.evaluate(()=>window.dispatchEvent(new Event('focus')));
   const notice=page.locator('.release-toast');
   await notice.waitFor();
   assert.ok(await notice.evaluate(el=>getComputedStyle(el).position==='fixed'&&el.offsetLeft>innerWidth/2));
-  await page.getByRole('button',{name:'Review update'}).click();
-  await notice.waitFor({state:'hidden'});
-  await action.waitFor();
-  assert.deepEqual(await page.evaluate(()=>window.qaAttempts),[]);
-  assert.ok(await action.isDisabled());
-  await page.evaluate(()=>window.render(false));
-  await action.click();
+  await button('Review update').click();
+  await page.getByText('Changed files only.').waitFor();
+  await button('Skip this version').click();
+  assert.equal(await page.evaluate(()=>localStorage.getItem('pinflow.skipRelease.stable')),'v0.2.2');
+  await page.evaluate(()=>window.render(true));
+  await page.getByRole('combobox').selectOption('beta');
+  await button('Check now').click();
+  await page.getByText('PinFlow v0.3.0-beta.1').waitFor();
+  await button('Download').click();
   await page.getByText('Download interrupted.').waitFor();
-  await action.click();
-  await page.getByText(/Setup opened/).waitFor();
-  assert.deepEqual(await page.evaluate(()=>window.qaAttempts),['v0.2.0','v0.2.0']);
-  assert.ok(await action.isDisabled());
-  console.log('Update review, blocked project, interrupted download and retry passed.');
+  await button('Retry download').click();
+  await page.getByText('Downloading · 50%').waitFor();
+  await button('Continue working').click();
+  await page.evaluate(()=>window.resume());
+  await page.getByText('Ready to restart').waitFor();
+  await button('Review update').click();
+  assert.ok(await button('Restart to update').isDisabled());
+  assert.deepEqual(await page.evaluate(()=>window.installed),[]);
+  await page.evaluate(()=>window.render(false));
+  await button('Restart to update').click();
+  await page.waitForFunction(()=>window.installed.length===1);
+  assert.deepEqual(await page.evaluate(()=>window.installed),['v0.3.0-beta.1']);
+  console.log('Automatic notice, skip, beta, notes, progress, background download, blocked restart and retry passed.');
 }finally{await browser.close();}

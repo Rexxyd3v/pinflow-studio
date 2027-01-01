@@ -1,9 +1,10 @@
 {
   "name": "pinflow-studio",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "private": true,
   "type": "module",
   "scripts": {
+    "release:version": "node scripts/version.mjs",
     "dev": "vite --host 127.0.0.1",
     "build": "tsc --noEmit && vite build",
     "test": "node --test --test-isolation=none tests/*.test.ts",
